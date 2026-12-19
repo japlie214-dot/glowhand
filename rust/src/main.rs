@@ -796,12 +796,23 @@ fn dispatch(a: &Args) -> R<()> {
     }
 }
 
+/// A name of its own for every picture, so that one never replaces another still to be looked at.
+/// Those older than the longest MCP command are removed.
+fn new_shot() -> String {
+    let dir = glow::dir();
+    for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let old = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 900);
+        if old && f.file_name().to_string_lossy().starts_with("shot-") { let _ = std::fs::remove_file(f.path()); }
+    }
+    dir.join(format!("shot-{}.png", std::process::id())).display().to_string()
+}
+
 fn act(s: &X, w: u32, a: &Args) -> R<()> {
     match a.cmd.as_str() {
         "shot" => {
             let area = if w == 0 { let (wd, h) = s.screen_size(); Rect { x: 0, y: 0, w: wd, h } } else { s.focus(w)?; s.content(w)? };
             sleep(40);
-            let out = a.get("out").map(String::from).unwrap_or_else(|| glow::dir().join("shot.png").display().to_string());
+            let out = a.get("out").map(String::from).unwrap_or_else(new_shot);
             let max = if a.get("max-width").is_some() { a.num("max-width")?.max(100) as u32 } else { 1280 };
             let (area, max) = match a.get("region") {
                 None => (area, max),
@@ -826,6 +837,9 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
                 if own.is_none() { println!("NOTE {:?} covers part of this window and is in the picture", s.title(other)); }
             } }
             let (r, k) = s.shot(area, own, &out, max)?;
+            if let Some(list) = std::env::var_os("HAND_SHOTS_FILE") {
+                let _ = std::fs::OpenOptions::new().create(true).append(true).open(list).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{out}\n").as_bytes()));
+            }
             println!("SHOT {out}\nscreen_x = {} + image_x / {k:.4}\nscreen_y = {} + image_y / {k:.4}", r.x, r.y);
         }
         "focus" => { s.focus(w)?; println!("FOCUS_OK {}", s.title(w)) }
@@ -1018,6 +1032,7 @@ fn main() {
         }
         None | Some("help" | "--help" | "-h") => { println!("{HELP}"); return }
         Some("mcp") => { mcp::run(); return }
+        Some("__reap") => { mcp::reap(v.get(1).map(String::as_str)); return }
         Some("__glow") => glow::run(),
         Some("__clip") => {
             let mut t = vec![];

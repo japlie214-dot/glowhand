@@ -29,6 +29,9 @@ Both are the same program with the same guards.
 
       claude mcp add hand -- /path/to/skills/glowhand/bin/hand mcp
 
+  Cancelling a call, or stopping the server, stops its commands, background ones included. Apps opened with
+  `hand launch` stay open.
+
   **`exec` runs any command your user can**, not only `hand`. A client that may call it has a shell on your
   machine, and rules written for that client's own shell tool do not apply to it: allow it as you would a shell.
 

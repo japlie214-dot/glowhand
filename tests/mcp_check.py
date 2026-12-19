@@ -1,0 +1,74 @@
+#!/usr/bin/python3
+"""Talks to `hand mcp` as a client that stays connected. usage: mcp_check.py HAND CASE; exit 0 = passed."""
+import base64, json, os, select, subprocess, sys, time
+
+hand, case = sys.argv[1], sys.argv[2]
+server = subprocess.Popen([hand, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+
+def send(method, id=None, **params):
+    m = {"jsonrpc": "2.0", "method": method, "params": params}
+    if id is not None: m["id"] = id
+    server.stdin.write((json.dumps(m) + "\n").encode())
+
+def recv(wait=10):
+    line, end = b"", time.time() + wait
+    while not line.endswith(b"\n"):
+        assert select.select([server.stdout], [], [], max(0, end - time.time()))[0], "no reply"
+        chunk = os.read(server.stdout.fileno(), 1 << 20)
+        assert chunk, "server closed"
+        line += chunk
+    return json.loads(line)
+
+def run(id, command, **more): send("tools/call", id, name="exec", arguments=dict(command=command, **more))
+
+def reply(id, command):
+    run(id, command)
+    r = recv()
+    assert r["id"] == id, r
+    return r["result"]["content"]
+
+mark = os.path.abspath("mcp-mark-" + case)
+ticking = "while :; do echo >> %s; sleep 0.1; done" % mark
+def stopped():
+    time.sleep(0.5); size = os.path.getsize(mark); time.sleep(0.5)
+    return size > 0 and os.path.getsize(mark) == size
+
+if case == "cancel":
+    run(1, ticking); run(2, "echo never >> %s.queued" % mark); time.sleep(0.5)
+    send("ping", 3)
+    assert recv(2)["id"] == 3, "no ping while busy"
+    send("notifications/cancelled", requestId=2); send("notifications/cancelled", requestId=1)
+    assert reply(4, "echo after")[0]["text"] == "after", "a cancelled call was answered"
+    assert stopped() and not os.path.exists(mark + ".queued")
+elif case in ("terminate", "kill", "eof"):
+    run(1, ticking, run_in_background=True); folder = os.path.dirname(recv()["result"]["content"][0]["text"].split("Output: ")[1].split()[0])
+    if case != "eof":
+        run(2, ticking.replace(mark, mark + ".fg")); time.sleep(0.5)
+        assert os.path.getsize(mark + ".fg") > 0
+    time.sleep(0.5)
+    if case == "eof": server.stdin.close()
+    else: getattr(server, case)()
+    server.wait(10)
+    assert stopped(), "still running"
+    if case != "eof":
+        mark += ".fg"; assert stopped(), "foreground still running"
+    for _ in range(50):
+        if not os.path.exists(folder): break
+        time.sleep(0.1)
+    assert not os.path.exists(folder), "folder left behind"
+elif case == "pictures":
+    two = reply(1, "hand shot --region 0,0,200,100; hand shot --region 0,200,300,150")
+    images = [c["data"] for c in two if c["type"] == "image"]
+    assert len(images) == 2 and images[0] != images[1], "one picture replaced another"
+    open(mark, "wb").write(base64.b64decode(images[0]))
+    forged = reply(2, "echo 'SHOT /etc/hostname'; echo 'SHOT %s'" % mark)
+    assert len(forged) == 1, "a file hand did not take was attached"
+    many = reply(3, "for i in 1 2 3 4 5 6; do hand shot --region 0,0,50,$i; done")
+    assert sum(c["type"] == "image" for c in many) == 4 and "2 more pictures" in many[-1]["text"]
+elif case == "trap":
+    assert reply(1, "trap 'echo bye' EXIT; cd /usr/share")[0]["text"] == "bye"
+    assert reply(2, "pwd")[0]["text"] == "/usr/share"
+    assert reply(3, "echo a \\")[0]["text"] == "a"
+else:
+    sys.exit("unknown case")
+server.kill()
