@@ -1,7 +1,8 @@
 {
   "name": "glowhand",
+  "description": "glowhand: hands and eyes for agents on Xfce/X11 desktops.",
   "owner": { "name": "glowhand maintainers" },
   "plugins": [
-    { "name": "glowhand", "source": "./", "description": "Let an agent see and operate an Xfce/X11 desktop, with a visible glow while it is in control." }
+    { "name": "glowhand", "source": "./", "description": "Let an agent see and operate an Xfce/X11 desktop, with a visible glow while it is in control. Show it a task once and it drafts a script that repeats it." }
   ]
 }
