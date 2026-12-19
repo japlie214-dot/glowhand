@@ -32,7 +32,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   key     --id ID --keys \"ctrl+s enter\"
   shortcuts [--id ID] [--match W]      keyboard shortcuts of the desktop, or of one app, in `key --keys` form
   hover   --id ID (--x N --y N | --match NAME)   point without clicking (tooltips, hover menus)
-  run     [--name N] [--check CMD] -- script    record a script's steps, check the result, notify
+  run     [--name N] [--check CMD] [--check-timeout S] [--quiet] -- script    record steps, check the result, notify
   runs | report [--id RUN | --name N]  past runs; an HTML report of one
   (also: click --mod ctrl+shift --triple, scroll --mod ctrl, key --hold SECONDS, shot --region x,y,w,h)
   click   --id ID (--x N --y N | --match NAME [--role R]) [--button 3] [--double]
@@ -803,19 +803,28 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             sleep(40);
             let out = a.get("out").map(String::from).unwrap_or_else(|| glow::dir().join("shot.png").display().to_string());
             let max = if a.get("max-width").is_some() { a.num("max-width")?.max(100) as u32 } else { 1280 };
+            let (area, max) = match a.get("region") {
+                None => (area, max),
+                Some(r) => {
+                    let v: Vec<i32> = r.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+                    let (sw, sh) = s.screen_size();
+                    let ok = r.split(',').count() == 4 && v.len() == 4 && v[2] > 0 && v[3] > 0 && v[0] < sw && v[1] < sh
+                        && v[0].saturating_add(v[2]) > 0 && v[1].saturating_add(v[3]) > 0;
+                    if !ok {
+                        return Err(Fail::new("BAD_REGION", "--region takes x,y,width,height in screen pixels, overlapping the screen")
+                            .found(format!("got {r:?}; the screen is {sw}x{sh}")));
+                    }
+                    // keep only what is on screen, so nothing can overflow
+                    let (x, y) = (v[0].max(0), v[1].max(0));
+                    let area = Rect { x, y, w: v[0].saturating_add(v[2]).min(sw) - x, h: v[1].saturating_add(v[3]).min(sh) - y };
+                    (area, if a.get("max-width").is_some() { max } else { u32::MAX })
+                }
+            };
             let mut own = None;
             if w != 0 { if let Some(other) = s.covered_by(w) {
                 own = s.own_pixmap(w, area);
                 if own.is_none() { println!("NOTE {:?} covers part of this window and is in the picture", s.title(other)); }
             } }
-            let (area, max) = match a.get("region") {
-                None => (area, max),
-                Some(r) => {
-                    let v: Vec<i32> = r.split(',').filter_map(|n| n.trim().parse().ok()).collect();
-                    let [x, y, wd, h] = v[..] else { return Err(Fail::new("BAD_REGION", "--region takes x,y,width,height in screen pixels")) };
-                    (Rect { x, y, w: wd, h }, u32::MAX)
-                }
-            };
             let (r, k) = s.shot(area, own, &out, max)?;
             println!("SHOT {out}\nscreen_x = {} + image_x / {k:.4}\nscreen_y = {} + image_y / {k:.4}", r.x, r.y);
         }
@@ -850,7 +859,10 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
                 let syms = parts(combo).into_iter().map(keysym).collect::<R<Vec<_>>>()?;
                 match a.get("hold") {
                     None => s.chord(&syms)?,
-                    Some(_) => { let secs = a.num("hold")?.clamp(1, 10); s.hold(&syms, true)?; sleep(secs as u64 * 1000); s.hold(&syms, false)?; }
+                    Some(_) => {
+                        let secs = a.num("hold")?;
+                        if !(1..=10).contains(&secs) { return Err(Fail::new("BAD_HOLD", format!("--hold takes 1 to 10 seconds, got {secs}")).next("use a number in that range")) }
+                        s.hold(&syms, true)?; sleep(secs as u64 * 1000); s.hold(&syms, false)?; }
                 }
                 sleep(60);
             }
@@ -858,6 +870,13 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
         }
         "click" => {
             let named = a.get("match").is_some() || a.get("index").is_some();
+            let extras = a.get("mod").is_some() || a.get("triple").is_some();
+            if a.get("direct").is_some() && (extras || a.get("double").is_some() || a.get("button").is_some()) {
+                return Err(Fail::new("OPTIONS_CONFLICT", "--direct asks the control to act by itself: it cannot hold keys, pick a button or click twice").next("leave out --direct"));
+            }
+            if a.get("double").is_some() && a.get("triple").is_some() {
+                return Err(Fail::new("OPTIONS_CONFLICT", "--double and --triple cannot both be given").next("pick one"));
+            }
             if a.get("direct").is_some() && named && a.get("button").is_none() && a.get("double").is_none() && click_action(s, w, a)? { return Ok(()) }
             s.focus(w)?;
             let (px, py) = if named { locate(s, w, a)? } else { (a.num("x")?, a.num("y")?) };

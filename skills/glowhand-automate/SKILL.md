@@ -56,6 +56,7 @@ Run it through `hand run`, which records every `hand` step, checks the result an
   as "not checked", because reaching the last line proves nothing.
 - Then read `hand report` (or the JSON line it printed) and improve the journey, not just the ending: failed steps
   that were carried past, coordinate clicks, reading twice without acting, long waits.
+- The check is stopped after 120 s and counts as failed (`--check-timeout S` changes that). The newest 200 runs are kept.
 - `hand runs` lists past runs; the report compares the same `--name`.
 - Typed text and values are not recorded. A picture of the screen is kept at the first failure, readable by the user
   only: tell them, if the screen can show private things.

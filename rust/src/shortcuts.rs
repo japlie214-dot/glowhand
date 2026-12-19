@@ -89,8 +89,8 @@ pub fn run(window: Option<u32>, s: &crate::x::X, want: Option<String>, max: usiz
             if let Ok((ax, root)) = crate::quietly(|| crate::root_of(s, w)) {
                 for (name, keys, extra) in crate::quietly(|| ax.bindings(root)) {
                     let name = name.replace('\u{fffc}', "").trim().replace('\n', " ");
-                    if let Some(k) = keys.split(';').count().gt(&1).then(|| binding(&keys)).flatten() { shown.push((k, name.clone())); }
-                    else if let Some(k) = accel(&keys) { shown.push((k, name.clone())); }
+                    let found = if keys.contains(';') && keys.len() > 1 { binding(&keys) } else { accel(&keys) };
+                    if let Some(k) = found { shown.push((k, name.clone())); }
                     if !extra.is_empty() { shown.push((extra.to_lowercase(), name.clone())); }
                     if let Some(found) = in_label(&name) { shown.push(found); }
                 }
@@ -126,6 +126,7 @@ mod tests {
         assert_eq!(accel("<Super>e").unwrap(), "super+e");
         assert_eq!(accel("F11").unwrap(), "f11");
         assert_eq!(accel(""), None);
+        assert_eq!(binding(";;"), None);
         assert_eq!(binding("p;<Alt>f:p;<Control>p").unwrap(), "ctrl+p");
         assert_eq!(binding("o;<Alt>f:o;").unwrap(), "alt+f o");
         assert_eq!(in_label("New session Ctrl+N").unwrap(), ("ctrl+n".into(), "New session".into()));

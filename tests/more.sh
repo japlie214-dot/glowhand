@@ -56,6 +56,16 @@ cat > bad.sh <<S
 set -e; hand click --id $W --match Ping >/dev/null; hand click --id $W --match "No Such Button"
 S
 runs=$HOME/.local/state/glowhand/runs
+ok "--direct with --mod is refused"         '[[ $($D click --id "$W" --match Ping --direct --mod ctrl 2>&1) == *OPTIONS_CONFLICT* ]]'
+ok "--double with --triple is refused"      '[[ $($D click --id "$W" --match Ping --double --triple 2>&1) == *OPTIONS_CONFLICT* ]]'
+ok "a held shifted symbol is that symbol"   '$D click --id "$W" --match Field >/dev/null; $D set --id "$W" --match Field --value "" >/dev/null; $D key --id "$W" --keys "?" --hold 1 >/dev/null; sleep 0.3; [[ $(grep ^field main.log | tail -1) == "field ?"* && $(grep ^field main.log | tail -1) != */* ]]'
+ok "an impossible hold time is refused"     '[[ $($D key --id "$W" --keys a --hold 999 2>&1) == *BAD_HOLD* ]]'
+ok "a bad region is named as such"          '[[ $($D shot --region 10,10,0,0 2>&1) == *BAD_REGION* && $($D shot --region 5,5,2147483647,2147483647 --out big.png 2>&1) == SHOT* ]]'
+ok "a region obeys --max-width"             '$D shot --region 0,0,900,600 --max-width 300 --out s.png >/dev/null && /usr/bin/python3 -c "import struct,sys; d=open(\"s.png\",\"rb\").read(24); sys.exit(struct.unpack(\">II\",d[16:24])!=(300,200))"'
+ok "the check writes nothing to stdout"     '[[ $($D run --quiet --name t-noise --check "echo NOISE" -- true 2>/dev/null) == \{* ]]'
+ok "a hanging check is cut off"             's=$(date +%s); out=$($D run --quiet --name t-hang --check "sleep 60" --check-timeout 1 -- true); [[ $out == *failed* ]] && [ $(($(date +%s)-s)) -lt 10 ]'
+$D run --quiet --name t-stop -- bash -c 'sleep 33; true' >/dev/null 2>&1 & p=$!; sleep 1; kill $p; wait $p 2>/dev/null; sleep 0.5
+ok "stopping a run stops its script"        '[ -z "$(mine "sleep 33")" ] && [[ $($D runs | grep t-stop) == *failed* ]]'
 ok "a run with a passing check is done"     '[[ $($D run --quiet --name t-good --check "grep -q SECRETWORD main.log" -- bash good.sh) == *\"status\":\"done\"* ]]'
 ok "no check means not verified"            '[[ $($D run --quiet --name t-good -- bash good.sh) == *"finished, not checked"* ]]'
 ok "a failing check fails the run"          '$D run --quiet --name t-check --check false -- bash good.sh >/dev/null; [ $? = 1 ]'
@@ -69,6 +79,8 @@ $D launch -- /usr/bin/python3 "$A" hand-red red.log --red >/dev/null; R=$(win ha
 $D move --id "$R" --x 200 --y 250 --width 600 --height 400 >/dev/null; xdotool windowactivate "$R"; wmctrl -i -r "$R" -b add,above 2>/dev/null
 $D shot --id "$W" --out cov.png >/dev/null 2>&1
 red(){ /usr/bin/python3 -c 'import sys,gi; gi.require_version("GdkPixbuf","2.0"); from gi.repository import GdkPixbuf as G; p=G.Pixbuf.new_from_file(sys.argv[1]); d=p.get_pixels(); n=p.get_n_channels(); r=p.get_rowstride(); print(sum(1 for y in range(0,p.get_height(),4) for x in range(0,p.get_width(),4) if d[y*r+x*n]>240 and d[y*r+x*n+1]<15 and d[y*r+x*n+2]<15))' "$1"; }
+$D shot --id "$W" --out whole.png >/dev/null 2>&1; $D shot --id "$W" --region 105,400,400,120 --out part.png >/dev/null 2>&1
+ok "a region of a covered window is that region" '/usr/bin/python3 -c "import gi; gi.require_version(\"GdkPixbuf\",\"2.0\"); from gi.repository import GdkPixbuf as G; a=G.Pixbuf.new_from_file(\"part.png\"); d=a.get_pixels(); n=a.get_n_channels(); assert sum(1 for i in range(0,len(d)-n,n*7) if d[i]>240 and d[i+1]<15 and d[i+2]<15) < 20 and (a.get_width(),a.get_height())==(400,120)"'
 ok "covered window is shot without the cover" '[ -f cov.png ] && [ $(red cov.png) -lt 50 ]'
 $D close --id "$R" >/dev/null
 

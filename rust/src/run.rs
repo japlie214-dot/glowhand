@@ -177,18 +177,61 @@ pub fn notify(args: &[String]) {
     }
 }
 
-/// `hand run [--name N] [--check CMD] [--quiet] -- program args...`; returns the exit status to leave with.
+static STOP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+extern "C" fn on_stop(sig: libc::c_int) { STOP.store(sig, std::sync::atomic::Ordering::SeqCst); }
+fn watch_stop() {
+    for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] { unsafe { libc::signal(s, on_stop as extern "C" fn(libc::c_int) as libc::sighandler_t) }; }
+}
+
+/// Run to the end, passing on a stop request to it (and its children) and giving up after `limit` seconds.
+fn finish(mut c: std::process::Command, limit: Option<u64>) -> std::io::Result<i32> {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::sync::atomic::Ordering::SeqCst;
+    // its own group so all of it can be stopped, except at a terminal, where it must still read the keyboard
+    let grouped = unsafe { libc::isatty(0) } == 0;
+    if grouped { c.process_group(0); }
+    let mut child = c.spawn()?;
+    let target = if grouped { -(child.id() as i32) } else { child.id() as i32 };
+    let (start, mut asked) = (std::time::Instant::now(), None);
+    loop {
+        if let Some(s) = child.try_wait()? {
+            let code = s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0));
+            return Ok(if STOP.load(SeqCst) != 0 { 128 + STOP.load(SeqCst) } else if asked.is_some() { 124 } else { code });
+        }
+        let late = limit.is_some_and(|l| start.elapsed().as_secs() >= l);
+        if asked.is_none() && (STOP.load(SeqCst) != 0 || late) {
+            unsafe { libc::kill(target, libc::SIGTERM) };
+            asked = Some(std::time::Instant::now());
+        }
+        if asked.is_some_and(|t| t.elapsed().as_secs() >= 3) { unsafe { libc::kill(target, libc::SIGKILL) }; }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Keep the newest runs; their pictures and reports go with them.
+fn prune(folder: &Path, keep: usize) {
+    let mut ids: Vec<String> = std::fs::read_dir(folder).into_iter().flatten().flatten()
+        .filter_map(|f| f.file_name().to_str().and_then(|n| n.strip_suffix(".jsonl")).map(String::from)).collect();
+    ids.sort();
+    for id in ids.iter().take(ids.len().saturating_sub(keep)) {
+        for end in [".jsonl", ".html", ".png", "-chart.png"] { let _ = std::fs::remove_file(folder.join(format!("{id}{end}"))); }
+    }
+}
+
+/// `hand run [--name N] [--check CMD] [--check-timeout S] [--quiet] -- program args...`; returns the exit status to leave with.
 pub fn run(args: &[String]) -> R<i32> {
     let usage = || Fail::new("RUN_USAGE", "usage: hand run [--name NAME] [--check 'command'] [--quiet] -- program args").next("put the script to run after `--`");
     let split = args.iter().position(|a| a == "--").ok_or_else(usage)?;
     let (opts, cmd) = (&args[..split], &args[split + 1..]);
     let program = cmd.first().ok_or_else(usage)?;
-    let (mut name, mut check, mut quiet) = (None, None, false);
+    let (mut name, mut check, mut quiet, mut limit) = (None, None, false, 120);
     let mut it = opts.iter();
     while let Some(o) = it.next() {
-        match o.as_str() { "--name" => name = it.next().cloned(), "--check" => check = it.next().cloned(), "--quiet" => quiet = true, _ => return Err(usage()) }
+        match o.as_str() { "--name" => name = it.next().cloned(), "--check" => check = it.next().cloned(), "--quiet" => quiet = true,
+            "--check-timeout" => limit = it.next().and_then(|v| v.parse().ok()).ok_or_else(usage)?, _ => return Err(usage()) }
     }
-    let name = name.unwrap_or_else(|| Path::new(program).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "task".into()));
+    let name: String = name.unwrap_or_else(|| Path::new(program).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "task".into()))
+        .chars().map(|c| if c.is_control() { ' ' } else { c }).take(80).collect();
     let folder = dir();
     std::fs::create_dir_all(&folder).map_err(|e| Fail::new("CANNOT_RECORD", "could not create the runs folder").found(e.to_string()))?;
     let start = now_ms();
@@ -196,20 +239,28 @@ pub fn run(args: &[String]) -> R<i32> {
     let log = folder.join(format!("{id}.jsonl"));
     append(&log, &format!(r#"{{"run":{}}}"#, quote(&name)));
     // the script finds this same program as `hand`
-    let bin = std::env::temp_dir().join(format!("glowhand-bin-{}", std::process::id()));
+    let bin = crate::glow::dir().join(format!("bin-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&bin);
     if let Ok(me) = std::env::current_exe() { let _ = std::os::unix::fs::symlink(me, bin.join("hand")); }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    let status = std::process::Command::new(program).args(&cmd[1..]).env("HAND_RUN", &log).env("PATH", &path).status();
-    let code = match status {
-        Ok(s) => s.code().unwrap_or(1),
+    watch_stop();
+    let mut script = std::process::Command::new(program);
+    script.args(&cmd[1..]).env("HAND_RUN", &log).env("PATH", &path);
+    let code = match finish(script, None) {
+        Ok(code) => code,
         Err(e) => { eprintln!("ERROR PROGRAM_NOT_STARTED: {program}: {e}"); 127 }
     };
-    let checked = check.as_ref().filter(|_| code == 0).map(|c| std::process::Command::new("bash").args(["-c", c]).env("PATH", &path).status().map(|s| s.success()).unwrap_or(false));
+    let checked = check.as_ref().filter(|_| code == 0).map(|c| {
+        let mut test = std::process::Command::new("bash");
+        // only the result line belongs on stdout
+        test.args(["-c", c]).env("PATH", &path).stdout(std::io::stderr());
+        finish(test, Some(limit)).map(|c| c == 0).unwrap_or(false)
+    });
     let _ = std::fs::remove_dir_all(&bin);
     let verdict = match (code, checked) { (0, Some(true)) => "done", (0, None) => "finished, not checked", _ => "failed" };
     let ms = now_ms() - start;
     append(&log, &format!(r#"{{"end":{},"ms":{ms}}}"#, quote(verdict)));
+    prune(&folder, 200);
     let history = all();
     let Some(this) = history.iter().find(|r| r.id == id) else { return Ok(code) };
     let failed = this.steps.iter().filter(|s| s.code != "ok").count();

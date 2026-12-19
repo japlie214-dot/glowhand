@@ -243,7 +243,9 @@ impl X {
         let map = self.keymap()?;
         let mut codes = vec![];
         for &s in syms {
-            codes.push(Self::lookup(&map, s).ok_or_else(|| Fail::new("KEY_NOT_ON_LAYOUT", format!("keysym {s:#x} is not on the current keyboard layout")))?.0);
+            let (code, shifted) = Self::lookup(&map, s).ok_or_else(|| Fail::new("KEY_NOT_ON_LAYOUT", format!("keysym {s:#x} is not on the current keyboard layout")))?;
+            if shifted && !syms.contains(&0xffe1) { if let Some((shift, _)) = Self::lookup(&map, 0xffe1) { if !codes.contains(&shift) { codes.push(shift) } } }
+            if !codes.contains(&code) { codes.push(code) }
         }
         if !down { codes.reverse(); }
         for k in codes { self.fake(if down { KEY_PRESS_EVENT } else { KEY_RELEASE_EVENT }, k, 0, 0)?; }
