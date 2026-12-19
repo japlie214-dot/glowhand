@@ -167,7 +167,7 @@ fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std:
     let mut child = Command::new("bash")
         // the trap catches `exit`; the last line catches a command that sets an EXIT trap of its own
         .arg("-c").arg(format!("trap 'pwd > \"$HAND_CWD_FILE\"' EXIT\n{command}\n\n__hand=$?; pwd > \"$HAND_CWD_FILE\"; exit $__hand"))
-        .current_dir(here).env("PATH", path).env("HAND_CWD_FILE", dir.join("cwd")).env("HAND_SHOTS_FILE", &shots)
+        .current_dir(here).env("PATH", path).env("HAND_CWD_FILE", dir.join("cwd")).env("HAND_SHOTS_FILE", &shots).env("HAND_MCP", "1")
         .stdin(Stdio::null()).stdout(file.try_clone()?).stderr(file).process_group(0).spawn()?;
     if background {
         let pid = child.id();

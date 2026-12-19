@@ -439,6 +439,7 @@ impl X {
                 .found(format!("window {}, screen {sw}x{sh}", area.text()))
                 .next("`move` or `tile` it onto the screen, or `workspace` to where it is"));
         }
+        let _unlit = crate::glow::out_of_picture(self);
         let grab = |from: u32, px: i32, py: i32| self.c.get_image(ImageFormat::Z_PIXMAP, from, px as i16, py as i16, a.w as u16, a.h as u16, !0).ok().and_then(|c| c.reply().ok());
         let kept = own.and_then(|(pixmap, dx, dy)| { let i = grab(pixmap, dx + a.x - area.x, dy + a.y - area.y); let _ = self.c.free_pixmap(pixmap); i });
         let img = match kept {

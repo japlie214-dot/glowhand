@@ -92,6 +92,28 @@ fn lead() {
     let _ = fs::remove_file(dir().join("waiting"));
 }
 
+/// Held while the screen is being photographed; the glow stays off meanwhile. The kernel lets go if the holder dies.
+fn capture_lock(block: bool) -> Option<fs::File> {
+    let f = fs::OpenOptions::new().create(true).append(true).open(dir().join("capture.lock")).ok()?;
+    let how = if block { libc::LOCK_EX } else { libc::LOCK_EX | libc::LOCK_NB };
+    (unsafe { libc::flock(f.as_raw_fd(), how) } == 0).then_some(f)
+}
+
+/// Takes the glow out of the picture: keep the result until the screen has been read.
+pub fn out_of_picture(s: &X) -> Option<fs::File> {
+    let held = capture_lock(true);
+    let mut hid = false;
+    for w in s.c.query_tree(s.root).ok().and_then(|c| c.reply().ok()).map(|t| t.children).unwrap_or_default() {
+        let shown = s.c.get_window_attributes(w).ok().and_then(|c| c.reply().ok()).is_some_and(|a| a.map_state == MapState::VIEWABLE);
+        if shown && s.title(w) == TITLE { let _ = s.c.unmap_window(w); hid = true; }
+    }
+    if hid {
+        let _ = s.c.get_input_focus().ok().and_then(|c| c.reply().ok());
+        sleep(80); // the compositor has to paint the screen without it
+    }
+    held
+}
+
 /// Show the glow. If it was off, wait so a person can stop typing.
 pub fn acquire() -> R<()> {
     if locked_screen() {
@@ -173,16 +195,18 @@ pub fn run() -> R<()> {
     x(x(c.get_input_focus(), "showing the glow")?.reply(), "showing the glow")?;
     let _ = fs::write(dir().join("ready"), std::process::id().to_string());
     let start = std::time::Instant::now();
-    let mut shown = true;
     while now() < deadline() {
         // solid while an agent is in control; blinking before it starts and while it cools down
         let blink = dir().join("waiting").exists() || deadline() - now() <= LINGER;
-        let show = !blink || (start.elapsed().as_millis() / BLINK_MS) % 2 == 0;
-        if show != shown {
-            for &w in &wins { let _ = if show { c.map_window(w) } else { c.unmap_window(w) }; }
-            shown = show;
+        // asked every time round, as a screenshot unmaps the glow itself
+        if let Some(_capture) = capture_lock(false) {
+            let show = !blink || (start.elapsed().as_millis() / BLINK_MS) % 2 == 0;
+            for &w in &wins {
+                let _ = if show { c.map_window(w) } else { c.unmap_window(w) };
+                let _ = c.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+            }
+            let _ = c.get_input_focus().ok().and_then(|c| c.reply().ok()); // done before the lock is let go
         }
-        for &w in &wins { let _ = c.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE)); }
         // a command killed mid-action leaves keys or a button down: let go as soon as its lock is free
         if fs::metadata(dir().join("held")).map(|m| m.len() > 0).unwrap_or(false) {
             if let Ok(f) = fs::OpenOptions::new().append(true).open(dir().join("input.lock")) {

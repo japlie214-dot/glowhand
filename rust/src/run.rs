@@ -245,7 +245,7 @@ pub fn run(args: &[String]) -> R<i32> {
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
     watch_stop();
     let mut script = std::process::Command::new(program);
-    script.args(&cmd[1..]).env("HAND_RUN", &log).env("PATH", &path);
+    script.args(&cmd[1..]).env_remove("HAND_MCP").env("HAND_RUN", &log).env("PATH", &path);
     let code = match finish(script, None) {
         Ok(code) => code,
         Err(e) => { eprintln!("ERROR PROGRAM_NOT_STARTED: {program}: {e}"); 127 }

@@ -46,6 +46,12 @@ for c in cancel terminate kill eof pictures trap; do
   ok "MCP: $c" "timeout 40 /usr/bin/python3 $here/mcp_check.py $D $c"
 done
 
+crate=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../rust/Cargo.toml")
+ok "plugin, crate and shipped binary agree on the version" '[[ -n $crate && $(echo "$hello" | $D mcp) == *\"version\":\"$crate\"* ]] && grep -q "\"version\": \"$crate\"" "$here/../.claude-plugin/plugin.json"'
+ok "a screenshot leaves the glow out" '$D begin >/dev/null; sleep 0.5; $D shot --region 0,0,40,40 --out lit.png >/dev/null; /usr/bin/python3 "$here/no_blue.py" lit.png'
+ok "a wait settles while the glow cools down" '$D end >/dev/null; [[ $($D wait --id "$W" --timeout 4) == SETTLED* ]]; r=$?; $D begin >/dev/null; [ $r = 0 ]'
+ok "MCP warns when a password box could not be noticed" 'grep -q HAND_MCP <<<"$(mcp "env")"'
+
 # shortcuts, extra input, and recorded runs
 ok "shortcuts lists an app's keys"          '[[ $($D shortcuts --id "$W") == *"ctrl+e"*"Export report"* ]]'
 ok "click holds modifiers"                  '$D click --id "$W" --match Ping --mod ctrl+shift >/dev/null; sleep 0.3; grep -q "press ctrl=1 shift=1" main.log'

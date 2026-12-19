@@ -585,7 +585,13 @@ fn set(s: &X, w: u32, a: &Args) -> R<()> {
 /// The focused text field, for checking that typed or pasted text really arrived.
 /// Refuses when a password box has the focus: passwords are for the person to type.
 fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
-    let Ok((ax, nodes)) = access(s, w) else { return Ok(None) };
+    let Ok((ax, nodes)) = access(s, w) else {
+        // only an agent on MCP is warned: it can look first, a saved script cannot
+        if std::env::var_os("HAND_MCP").is_some() {
+            println!("WARNING this app's controls cannot be read, so a password box would not be noticed. Look with `shot`; if the text is going into one, stop and ask the user to type it.");
+        }
+        return Ok(None)
+    };
     let mut found = None;
     for n in nodes.into_iter().rev() {
         if !matches!(n.role.as_str(), "password text" | "text" | "entry") || !ax.has_state(n.obj, a11y::FOCUSED) { continue }
@@ -633,6 +639,9 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
     let limit = if a.get("timeout").is_some() { a.num("timeout")?.clamp(1, 300) as u64 } else { 10 };
     let start = std::time::Instant::now();
     let (text, gone) = (a.get("text").map(|t| t.to_lowercase()), a.get("gone").map(|t| t.to_lowercase()));
+    // the agent is still in control: keep the glow solid, or its blinking looks like the window changing
+    glow::stamp("until", limit as f64 + glow::LINGER)?;
+    sleep(120);
     let first = s.pixels(w)?;
     let watcher = quietly(|| A11y::load().ok());
     if let Some(ax) = &watcher { quietly(|| ax.watch(s.pid(w))); }
@@ -774,7 +783,7 @@ fn dispatch(a: &Args) -> R<()> {
             Ok(())
         }
         "tree" => tree(&s, target(&s, a)?, a),
-        "wait" => wait(&s, target(&s, a)?, a),
+        "wait" => { let r = wait(&s, target(&s, a)?, a); let _ = glow::stamp("until", glow::LINGER); r }
         "shortcuts" => {
             let w = if a.get("id").is_some() || a.get("title").is_some() { Some(target(&s, a)?) } else { None };
             let max = if a.get("max").is_some() { a.num("max")? as usize } else { 120 };
