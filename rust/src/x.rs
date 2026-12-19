@@ -190,17 +190,28 @@ impl X {
         else { let (w, h) = self.screen_size(); Rect { x: 0, y: 0, w, h } }
     }
     pub fn minimize(&self, w: Window) -> R<()> { self.tell_wm(w, "WM_CHANGE_STATE", [3, 0, 0, 0, 0]) }
-    pub fn pixels(&self, w: Window) -> R<u64> {
+    /// What is on screen where the window is, 4 bytes a pixel; None when it is wholly off screen.
+    pub fn image(&self, w: Window) -> R<Option<(Rect, Vec<u8>)>> {
         let g = self.geometry(w)?;
         let (sw, sh) = self.screen_size();
         let (px, py) = (g.x.max(0), g.y.max(0));
         let (wd, h) = ((g.x + g.w).min(sw) - px, (g.y + g.h).min(sh) - py);
-        if wd <= 0 || h <= 0 { return Ok(0) }
+        if wd <= 0 || h <= 0 { return Ok(None) }
         let img = x(x(self.c.get_image(ImageFormat::Z_PIXMAP, self.root, px as i16, py as i16, wd as u16, h as u16, !0), "watching the window")?.reply(), "watching the window")?;
+        Ok((img.data.len() >= wd as usize * h as usize * 4).then(|| (Rect { x: px, y: py, w: wd, h }, img.data)))
+    }
+    pub fn pixels(&self, w: Window) -> R<u64> {
+        let Some((_, data)) = self.image(w)? else { return Ok(0) };
         use std::hash::{Hash, Hasher};
         let mut s = std::collections::hash_map::DefaultHasher::new();
-        img.data.hash(&mut s);
+        data.hash(&mut s);
         Ok(s.finish())
+    }
+    /// Where the shown windows of this title are.
+    pub fn windows_titled(&self, title: &str) -> Vec<Rect> {
+        let children = self.c.query_tree(self.root).ok().and_then(|c| c.reply().ok()).map(|t| t.children).unwrap_or_default();
+        children.into_iter().filter(|&w| self.c.get_window_attributes(w).ok().and_then(|c| c.reply().ok()).is_some_and(|a| a.map_state == MapState::VIEWABLE))
+            .filter(|&w| self.title(w) == title).filter_map(|w| self.geometry(w).ok()).collect()
     }
     pub fn close(&self, w: Window) -> R<()> { crate::held::mark_sent(); self.tell_wm(w, "_NET_CLOSE_WINDOW", [0, 2, 0, 0, 0]) }
     pub fn desktops(&self) -> u32 { self.prop32(self.root, "_NET_NUMBER_OF_DESKTOPS").first().copied().unwrap_or(1) }

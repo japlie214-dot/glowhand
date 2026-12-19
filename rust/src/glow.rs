@@ -2,6 +2,7 @@
 use crate::error::{x, Fail, R};
 use crate::x::{sleep, X};
 use std::fs;
+use std::io::Write as _;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -46,11 +47,22 @@ pub fn doing(text: &str) {
 pub fn drop_hold() { let _ = fs::remove_file(dir().join("hold")); }
 pub fn held() -> bool { dir().join("hold").exists() }
 fn read(name: &str) -> f64 { fs::read_to_string(dir().join(name)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0.0) }
+/// Whether the time stamped under this name is still to come.
+pub fn running(name: &str) -> bool { now() < read(name) }
 fn deadline() -> f64 { read("until").max(read("hold")) }
 
 fn lock() -> Option<fs::File> {
     let f = fs::OpenOptions::new().create(true).append(true).open(dir().join("lock")).ok()?;
     (unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(f)
+}
+
+/// What the holder of the screen wrote about itself, as a sentence.
+fn holder(note: &str, now: u64) -> String {
+    let mut parts = note.split(' ');
+    match (parts.next().and_then(|p| p.parse::<u32>().ok()), parts.next().and_then(|t| t.parse::<u64>().ok()), parts.next()) {
+        (Some(pid), Some(since), Some(command)) => format!("`{command}` (pid {pid}) has had it for {} s", now.saturating_sub(since)),
+        _ => "the holder did not say who it is".into(),
+    }
 }
 
 /// One command drives the screen at a time; others queue, so keystrokes never interleave.
@@ -60,10 +72,18 @@ pub fn input_lock() -> R<fs::File> {
     fs::create_dir_all(&d).map_err(|e| fail(e.to_string()))?;
     let f = fs::OpenOptions::new().create(true).append(true).open(d.join("input.lock")).map_err(|e| fail(e.to_string()))?;
     for _ in 0..600 {
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 { crate::held::recover(); return Ok(f) }
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            // say who has it, for whoever has to wait: the command's name only, never what it was given
+            let command = std::env::args().nth(1).unwrap_or_default();
+            let _ = f.set_len(0).and_then(|_| (&f).write_all(format!("{} {} {}", std::process::id(), now() as u64, command).as_bytes()));
+            crate::held::recover();
+            return Ok(f)
+        }
         sleep(50);
     }
+    let by = holder(&fs::read_to_string(d.join("input.lock")).unwrap_or_default(), now() as u64);
     Err(Fail::new("SCREEN_BUSY", "another glowhand command has held the screen for 30 s; nothing was sent")
+        .found(by)
         .next("wait for it to finish, or find it with `pgrep -af glowhand` and ask the user before stopping it"))
 }
 
@@ -261,6 +281,11 @@ pub fn run() -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_busy_screen_names_its_holder() {
+        assert_eq!(holder("42 100 type", 131), "`type` (pid 42) has had it for 31 s");
+        assert_eq!(holder("", 131), "the holder did not say who it is");
+    }
     #[test]
     fn the_warning_lasts_longer_while_someone_is_busy() {
         assert_eq!(lead_ms(false, Some(0)), 2000);

@@ -49,7 +49,7 @@ themselves. Use it, not `launch`, for that browser.
 | Click a control | `hand click --id ID --match Save` (`--index n`, `--role button`) |
 | Its other actions | `hand press --id ID --match Folder --action expand` |
 | Write a field or slider | `hand set --id ID --match Name --value "Ann"` |
-| Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = window stops changing) |
+| Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = window stops changing). It adds `CHANGED x,y,w,h …`, the places where the window differs from before your last input: look at just one with `shot --region` |
 | Screenshot window / screen | `hand shot --id ID` / `hand shot` |
 | Show the user something | `hand shot --id ID --mark 100,200,300,80="Press this" --show` (red box and note) |
 | Terminal in tmux, no focus needed | `hand panes`, `hand panes --pane %1`, `hand send --pane %1 --text "ls"`, `--keys enter` |

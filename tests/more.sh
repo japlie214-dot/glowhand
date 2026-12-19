@@ -49,6 +49,8 @@ done
 crate=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../rust/Cargo.toml")
 ok "plugin, crate and shipped binary agree on the version" '[[ -n $crate && $(echo "$hello" | $D mcp) == *\"version\":\"$crate\"* ]] && grep -q "\"version\": \"$crate\"" "$here/../.claude-plugin/plugin.json"'
 ok "a screenshot leaves the glow out" '$D begin >/dev/null; sleep 0.5; $D shot --region 0,0,40,40 --out lit.png >/dev/null; /usr/bin/python3 "$here/no_blue.py" lit.png'
+ok "an accessibility client stays connected" '$D tree --id "$W" >/dev/null; ! flock -n "$XDG_RUNTIME_DIR/glowhand/a11y.lock" true'
+ok "wait says where the screen changed"    '$D click --id "$W" --match Load >/dev/null; [[ $($D wait --id "$W" --text "all finished" --timeout 8) == *"CHANGED "[0-9]*,*"shot --region "* ]]'
 ok "a wait settles while the glow cools down" '$D end >/dev/null; [[ $($D wait --id "$W" --timeout 4) == SETTLED* ]]; r=$?; $D begin >/dev/null; [ $r = 0 ]'
 ok "MCP warns when a password box could not be noticed" 'grep -q HAND_MCP <<<"$(mcp "env")"'
 

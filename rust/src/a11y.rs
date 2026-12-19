@@ -93,6 +93,10 @@ pub fn setting_on() -> Option<bool> {
 
 impl A11y {
     pub fn load() -> R<A11y> {
+        hold();
+        A11y::open()
+    }
+    fn open() -> R<A11y> {
         let missing = |e: String| Fail::new("A11Y_LIBRARY_MISSING", "the accessibility library is not available, so `tree` and `press` cannot run")
             .found(e)
             .next("everything else works: use `shot` to see the window and `click` to act")
@@ -425,6 +429,53 @@ impl A11y {
     pub fn apps(&self) -> Vec<String> {
         unsafe { self.children((self.desktop)(0)).into_iter().map(|a| take((self.name)(a, std::ptr::null_mut()))).collect() }
     }
+}
+
+/// GTK 3 can crash (in gtk_main_do_event) when a key arrives while an accessibility client is coming or going, and
+/// each command here is such a client. So one more stays connected while this tool is being used, and then the
+/// apps' list of listeners never empties under their feet.
+const HOLD_SECONDS: f64 = 600.0;
+
+fn hold() {
+    use std::os::fd::AsRawFd;
+    let dir = crate::glow::dir();
+    if crate::glow::stamp("a11y.until", HOLD_SECONDS).is_err() { return }
+    let Ok(lock) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("a11y.lock")) else { return };
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { return } // one is there
+    drop(lock);
+    let ready = dir.join("a11y.ready");
+    let _ = std::fs::remove_file(&ready);
+    let Ok(exe) = std::env::current_exe() else { return };
+    let null = std::process::Stdio::null;
+    let Ok(mut child) = std::process::Command::new(exe).arg("__a11y").stdin(null()).stdout(null()).stderr(null()).spawn() else { return };
+    // it has to be listening before this process starts to read
+    for _ in 0..100 {
+        if ready.exists() || matches!(child.try_wait(), Ok(Some(_))) { return }
+        crate::x::sleep(20);
+    }
+}
+
+/// The `__a11y` process: listens to one rare event until the tool has been idle for a while or the screen is gone.
+pub fn keep_listening() -> R<()> {
+    use std::os::fd::AsRawFd;
+    use x11rb::protocol::xproto::ConnectionExt as _;
+    let dir = crate::glow::dir();
+    let Ok(lock) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("a11y.lock")) else { return Ok(()) };
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { return Ok(()) }
+    unsafe { libc::setsid() };
+    let screen = crate::x::X::open()?;
+    let ax = A11y::open()?;
+    unsafe {
+        let listener = (ax.listener_new)(on_event, std::ptr::null_mut(), std::ptr::null_mut());
+        (ax.listen)(listener, b"window:activate\0".as_ptr().cast(), std::ptr::null_mut());
+    }
+    ax.apps();
+    let _ = std::fs::write(dir.join("a11y.ready"), "");
+    while crate::glow::running("a11y.until") && screen.c.get_input_focus().ok().and_then(|c| c.reply().ok()).is_some() {
+        ax.events();
+        crate::x::sleep(200);
+    }
+    Ok(())
 }
 
 /// libatspi opens a private connection into every app it reads, and the app never closes its end when we

@@ -651,6 +651,82 @@ fn read_back(field: Option<(A11y, a11y::Node, String)>, sent: &str) -> R<&'stati
     Ok("not verified: the field changed but reads differently (the app may reformat input), check with shot")
 }
 
+/// A window as it looks, coarsely: every 4th pixel each way as grey, and where the glow was (never a change).
+struct Look { area: x::Rect, glow: Vec<x::Rect>, grey: Vec<u8> }
+const STEP: i32 = 4;
+
+fn look(s: &X, w: u32) -> Option<Look> {
+    let (area, image) = s.image(w).ok()??;
+    let glow = s.windows_titled(glow::TITLE);
+    let row = area.w as usize * 4;
+    let grey = (0..area.h).step_by(STEP as usize).flat_map(|y| {
+        let line = &image[y as usize * row..][..row];
+        (0..area.w).step_by(STEP as usize).map(move |x| { let p = &line[x as usize * 4..]; ((u16::from(p[0]) + u16::from(p[1]) * 2 + u16::from(p[2])) / 4) as u8 })
+    }).collect();
+    Some(Look { area, glow, grey })
+}
+
+/// Boxes around what differs, top to bottom, in screen pixels: separate places stay separate, four at most.
+/// Empty when nothing differs or the window moved or resized.
+fn difference(before: &Look, after: &Look) -> Vec<x::Rect> {
+    if before.area.text() != after.area.text() || before.grey.len() != after.grey.len() { return vec![] }
+    let across = (before.area.w + STEP - 1) / STEP;
+    // (left, top, right, bottom); rows are visited in order, so a box only ever grows downwards
+    let mut boxes: Vec<(i32, i32, i32, i32)> = vec![];
+    for (i, (a, b)) in before.grey.iter().zip(&after.grey).enumerate() {
+        if a.abs_diff(*b) < 8 { continue }
+        let (px, py) = (before.area.x + (i as i32 % across) * STEP, before.area.y + (i as i32 / across) * STEP);
+        if before.glow.iter().chain(&after.glow).any(|g| g.has(px, py)) { continue }
+        match boxes.last_mut() {
+            Some(f) if py - f.3 <= 6 * STEP => *f = (f.0.min(px), f.1, f.2.max(px), py),
+            _ => boxes.push((px, py, px, py)),
+        }
+    }
+    while boxes.len() > 4 { // join the two with the least between them
+        let i = (1..boxes.len()).min_by_key(|&i| boxes[i].1 - boxes[i - 1].3).unwrap_or(1);
+        let next = boxes.remove(i);
+        let f = &mut boxes[i - 1];
+        *f = (f.0.min(next.0), f.1, f.2.max(next.2), next.3);
+    }
+    let (right, bottom) = (before.area.x + before.area.w, before.area.y + before.area.h);
+    boxes.into_iter().map(|(l, t, r, b)| x::Rect { x: l, y: t, w: (r - l + STEP).min(right - l), h: (b - t + STEP).min(bottom - t) }).collect()
+}
+
+/// Kept just before input is sent, so that the next `wait` can say what it changed.
+fn keep_look(s: &X, w: u32) {
+    let Some(l) = look(s, w) else { return };
+    let rects = std::iter::once(&l.area).chain(&l.glow).map(|r| format!("{} {} {} {}", r.x, r.y, r.w, r.h)).collect::<Vec<_>>().join(";");
+    let mut out = format!("{rects}\n").into_bytes();
+    out.extend(&l.grey);
+    let _ = std::fs::create_dir_all(glow::dir());
+    let _ = std::fs::write(glow::dir().join(format!("look-{w}")), out);
+}
+
+/// The look kept for this window in the last minute, used up by reading it.
+fn kept_look(w: u32) -> Option<Look> {
+    let path = glow::dir().join(format!("look-{w}"));
+    let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() < 60);
+    let data = std::fs::read(&path).ok();
+    let _ = std::fs::remove_file(&path);
+    let data = data.filter(|_| fresh)?;
+    let end = data.iter().position(|&b| b == b'\n')?;
+    let mut rects = std::str::from_utf8(&data[..end]).ok()?.split(';').filter_map(|r| {
+        let v: Vec<i32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
+        (v.len() == 4).then(|| x::Rect { x: v[0], y: v[1], w: v[2], h: v[3] })
+    });
+    Some(Look { area: rects.next()?, glow: rects.collect(), grey: data[end + 1..].to_vec() })
+}
+
+/// The line `wait` adds about where the window changed.
+fn say_changed(s: &X, w: u32, before: Option<Look>) {
+    let (Some(before), Some(after)) = (before, look(s, w)) else { return };
+    let boxes = difference(&before, &after);
+    if boxes.is_empty() { return }
+    if boxes.iter().map(|c| i64::from(c.w) * i64::from(c.h)).sum::<i64>() * 5 > i64::from(after.area.w) * i64::from(after.area.h) * 3 { println!("CHANGED most of the window"); return }
+    let each = boxes.iter().map(|c| format!("{},{},{},{}", c.x, c.y, c.w, c.h)).collect::<Vec<_>>().join("  ");
+    println!("CHANGED {each} (screen x,y,width,height; to see one: shot --region x,y,w,h)");
+}
+
 fn wait(s: &X, w: u32, a: &Args) -> R<()> {
     let limit = if a.get("timeout").is_some() { a.num("timeout")?.clamp(1, 300) as u64 } else { 10 };
     let start = std::time::Instant::now();
@@ -659,6 +735,8 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
     glow::stamp("until", limit as f64 + glow::LINGER)?;
     sleep(120);
     let first = s.pixels(w)?;
+    // against the window as it was before the last input, if there was one: the change may already be there
+    let before = kept_look(w).or_else(|| if text.is_none() && gone.is_none() { look(s, w) } else { None });
     let watcher = quietly(|| A11y::load().ok());
     if let Some(ax) = &watcher { quietly(|| ax.watch(s.pid(w))); }
     let mut seen = 0;
@@ -667,14 +745,14 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
         if let Some(t) = text.as_ref().or(gone.as_ref()) {
             let (ax, nodes) = access(s, w)?;
             let here = quietly(|| nodes.iter().any(|n| n.name.to_lowercase().contains(t) || ax.text(n).to_lowercase().contains(t)));
-            if here == text.is_some() { println!("{} after {} ms", if here { "APPEARED" } else { "GONE" }, start.elapsed().as_millis()); return Ok(()) }
+            if here == text.is_some() { println!("{} after {} ms", if here { "APPEARED" } else { "GONE" }, start.elapsed().as_millis()); say_changed(s, w, before); return Ok(()) }
             sleep(250);
         } else {
             sleep(90);
             let now = s.pixels(w)?;
             let events = watcher.as_ref().map(|ax| quietly(|| ax.events())).unwrap_or(0);
             if now == last && events == seen { same += 1 } else { same = 0; changed = true; last = now; seen = events }
-            if same >= 4 { println!("SETTLED after {} ms ({})", start.elapsed().as_millis(), if changed { "it changed, then stopped" } else { "nothing moved" }); return Ok(()) }
+            if same >= 4 { println!("SETTLED after {} ms ({})", start.elapsed().as_millis(), if changed { "it changed, then stopped" } else { "nothing moved" }); say_changed(s, w, before); return Ok(()) }
         }
     }
     let what = match (&text, &gone) { (Some(t), _) => format!("{t:?} did not appear"), (_, Some(t)) => format!("{t:?} did not go away"), _ => "the window never stopped changing".into() };
@@ -831,7 +909,7 @@ fn dispatch(a: &Args) -> R<()> {
             let max = if a.get("max").is_some() { a.num("max")? as usize } else { 120 };
             shortcuts::run(w, &s, a.get("match").map(|m| m.to_lowercase()), max)
         }
-        "press" | "set" => { let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; let _ = glow::stamp("until", glow::LINGER); r }
+        "press" | "set" => { let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; keep_look(&s, w); let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; let _ = glow::stamp("until", glow::LINGER); r }
         _ => {
             // check arguments before showing the glow
             let w = if cmd == "workspace" || cmd == "shot" && a.get("id").is_none() && a.get("title").is_none() { 0 } else { target(&s, a)? };
@@ -846,6 +924,7 @@ fn dispatch(a: &Args) -> R<()> {
             }
             let _turn = glow::input_lock()?;
             glow::acquire()?;
+            if w != 0 && cmd != "shot" { keep_look(&s, w) }
             let r = act(&s, w, a);
             let _ = glow::stamp("until", glow::LINGER);
             r
@@ -1150,6 +1229,7 @@ fn main() {
         Some("browser") => screen::browser_command(&v[1..]).and_then(|a| match a { Some(a) => { glow::doing("open the shared browser"); launch(&a) } None => Ok(()) }),
         Some("__reap") => { mcp::reap(v.get(1).map(String::as_str)); return }
         Some("__glow") => glow::run(),
+        Some("__a11y") => a11y::keep_listening(),
         Some("__clip") => {
             let mut t = vec![];
             let _ = std::io::stdin().read_to_end(&mut t);
