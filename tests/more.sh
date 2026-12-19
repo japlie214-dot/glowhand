@@ -52,6 +52,40 @@ ok "a screenshot leaves the glow out" '$D begin >/dev/null; sleep 0.5; $D shot -
 ok "a wait settles while the glow cools down" '$D end >/dev/null; [[ $($D wait --id "$W" --timeout 4) == SETTLED* ]]; r=$?; $D begin >/dev/null; [ $r = 0 ]'
 ok "MCP warns when a password box could not be noticed" 'grep -q HAND_MCP <<<"$(mcp "env")"'
 
+$D shot --region 0,0,400,300 --out plain.png >/dev/null
+$D shot --region 0,0,400,300 --mark '50,100,200,80=Héllo 漢字' --mark '20,250=note' --out marked.png >/dev/null
+ok "marks are drawn in red"                  '/usr/bin/python3 "$here/red.py" marked.png 150 180 && ! /usr/bin/python3 "$here/red.py" plain.png 150 180'
+ok "a control can be marked by name"         '[[ $($D shot --id "$W" --mark "Ping=this one" --out m2.png) == SHOT* ]]'
+ok "a bad mark is named"                     '[[ $($D shot --mark 1,2 2>&1) == *BAD_MARK* ]]'
+/usr/bin/python3 "$here/fake_devtools.py" port & fake=$!; for _ in $(seq 30); do [ -s port ] && break; sleep 0.1; done
+ok "a page is read over DevTools"            '[[ $($D page --port $(cat port)) == *"hello from the page"*"button \"Go\""* ]]'
+ok "a long page is cut and says so"          '[[ $($D page --port $(cat port) --max 30) == *"cut at 30"* ]]'
+ok "no DevTools port is explained"           '[[ $($D page --port 1 2>&1) == *NO_DEVTOOLS* ]]'
+kill $fake
+if command -v tmux >/dev/null; then
+  export TMUX_TMPDIR=$tmp; unset TMUX
+  tmux new-session -d -s t -x 80 -y 20 "bash --norc --noprofile"; sleep 0.5; P=$(tmux list-panes -t t -F '#{pane_id}')
+  $D send --pane "$P" --text 'echo sent-$((40+2))' >/dev/null; $D send --pane "$P" --keys enter >/dev/null; sleep 0.5
+  ok "tmux: text goes into a pane"           '[[ $($D panes --pane "$P") == *sent-42* && $($D panes) == *"$P"* ]]'
+  $D send --pane "$P" --text 'read -s secret' >/dev/null; $D send --pane "$P" --keys enter >/dev/null; sleep 0.5
+  ok "tmux: hidden input is refused"         '[[ $($D send --pane "$P" --text x 2>&1) == *PASSWORD_PROMPT* ]]'
+  tmux kill-server
+fi
+
+printf 'PNGDATA%.0s' $(seq 100000) > pic.bin   # large enough to travel in pieces
+xclip -selection clipboard -t image/png -i pic.bin >/dev/null 2>&1
+$D paste --id "$W" --text borrowed >/dev/null
+ok "paste puts a picture back on the clipboard" 'timeout 3 xclip -selection clipboard -t image/png -o | cmp -s - pic.bin'
+echo old | xclip -selection clipboard -i >/dev/null 2>&1
+$D paste --id "$W" --text during >/dev/null & p=$!
+for _ in $(seq 200); do grep -q during main.log && break; sleep 0.02; done; echo newer | xclip -selection clipboard -i >/dev/null 2>&1; wait $p
+ok "something copied during a paste is kept"  '[[ $(timeout 3 xclip -selection clipboard -o) == newer ]]'
+$D key --id "$W" --keys ctrl+s >/dev/null
+ok "the caption says what was done"           '[[ $(cat "$XDG_RUNTIME_DIR/glowhand/doing") == "press ctrl+s" ]]'
+$D type --id "$W" --text TOPSECRET >/dev/null
+ok "the caption never shows typed text"       '[[ $(cat "$XDG_RUNTIME_DIR/glowhand/doing") == "typing 9 characters" ]]'
+ok "doctor marks what it did not try"         '[[ $($D doctor) == *"untested input"*"ok       screenshots"* ]]'
+
 # shortcuts, extra input, and recorded runs
 ok "shortcuts lists an app's keys"          '[[ $($D shortcuts --id "$W") == *"ctrl+e"*"Export report"* ]]'
 ok "click holds modifiers"                  '$D click --id "$W" --match Ping --mod ctrl+shift >/dev/null; sleep 0.3; grep -q "press ctrl=1 shift=1" main.log'

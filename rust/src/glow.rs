@@ -38,6 +38,11 @@ pub fn stamp(name: &str, secs: f64) -> R<()> {
     }).map_err(|e| Fail::new("STATE_NOT_WRITABLE", format!("cannot write the control state in {}", d.display())).found(e.to_string())
         .next("check the folder's owner; if it belongs to root, someone ran this with sudo: ask the user to delete that folder, then run without sudo"))
 }
+/// What the caption under the glow says. Never anything typed.
+pub fn doing(text: &str) {
+    let _ = fs::create_dir_all(dir());
+    let _ = fs::write(dir().join("doing"), text);
+}
 pub fn drop_hold() { let _ = fs::remove_file(dir().join("hold")); }
 pub fn held() -> bool { dir().join("hold").exists() }
 fn read(name: &str) -> f64 { fs::read_to_string(dir().join(name)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0.0) }
@@ -146,6 +151,25 @@ pub fn acquire() -> R<()> {
     Err(fail("the glow process did not become ready within 3 s".into()).next("run `doctor`; a hung X server or compositor is the likely cause"))
 }
 
+fn label(s: &X, text: &str, (mx, my, mw): (i32, i32, i32), depth: u8, visual: u32, cmap: u32) -> R<Window> {
+    let c = &s.c;
+    let (w, h, pixels) = crate::mark::pill(text, mw, (RGB.0 / 255.0 * 0.6, RGB.1 / 255.0 * 0.6, RGB.2 / 255.0 * 0.6))?;
+    let win = x(c.generate_id(), "making the caption")?;
+    let pix = x(c.generate_id(), "making the caption")?;
+    x(c.create_pixmap(depth, pix, s.root, w, h), "making the caption")?;
+    let gc = x(c.generate_id(), "drawing the caption")?;
+    x(c.create_gc(gc, pix, &CreateGCAux::new()), "drawing the caption")?;
+    x(c.put_image(ImageFormat::Z_PIXMAP, pix, gc, w, h, 0, 0, 0, depth, &pixels), "drawing the caption")?;
+    let aux = CreateWindowAux::new().override_redirect(1).border_pixel(0).colormap(cmap).background_pixmap(pix);
+    let (left, top) = (mx + (mw - i32::from(w)) / 2, my + 40);
+    x(c.create_window(depth, win, s.root, left as i16, top as i16, w, h, 0, WindowClass::INPUT_OUTPUT, visual, &aux), "making the caption")?;
+    x(c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, TITLE.as_bytes()), "naming the caption")?;
+    x(c.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, &[]), "making the caption click-through")?;
+    let _ = c.free_gc(gc);
+    let _ = c.free_pixmap(pix);
+    Ok(win)
+}
+
 pub fn run() -> R<()> {
     let _ = fs::create_dir_all(dir());
     let Some(_lock) = lock() else { return Ok(()) };
@@ -195,13 +219,26 @@ pub fn run() -> R<()> {
     x(x(c.get_input_focus(), "showing the glow")?.reply(), "showing the glow")?;
     let _ = fs::write(dir().join("ready"), std::process::id().to_string());
     let start = std::time::Instant::now();
+    let (mut caption, mut said): (Option<Window>, String) = (None, String::new());
+    let middle = c.randr_get_monitors(s.root, true).ok().and_then(|k| k.reply().ok())
+        .and_then(|r| r.monitors.iter().find(|m| m.primary).or(r.monitors.first()).map(|m| (i32::from(m.x), i32::from(m.y), i32::from(m.width))))
+        .unwrap_or((0, 0, i32::from(screen.width_in_pixels)));
     while now() < deadline() {
         // solid while an agent is in control; blinking before it starts and while it cools down
         let blink = dir().join("waiting").exists() || deadline() - now() <= LINGER;
+        // a label near the top saying what the agent is doing
+        let says = if dir().join("waiting").exists() { "An agent is about to use this computer".to_string() }
+            else { fs::read_to_string(dir().join("doing")).unwrap_or_default() };
+        if says != said {
+            if let Some(w) = caption.take() { let _ = c.destroy_window(w); }
+            said = says;
+            // the caption is a courtesy: the glow goes on without it
+            if !said.is_empty() { caption = label(&s, &said, middle, depth, visual, cmap).ok(); }
+        }
         // asked every time round, as a screenshot unmaps the glow itself
         if let Some(_capture) = capture_lock(false) {
             let show = !blink || (start.elapsed().as_millis() / BLINK_MS) % 2 == 0;
-            for &w in &wins {
+            for &w in wins.iter().chain(caption.iter()) {
                 let _ = if show { c.map_window(w) } else { c.unmap_window(w) };
                 let _ = c.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
             }

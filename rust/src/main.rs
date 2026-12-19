@@ -1,12 +1,16 @@
 mod a11y;
+mod clip;
 mod error;
 mod glow;
 mod held;
 mod json;
+mod mark;
 mod mcp;
 mod menu;
+mod page;
 mod run;
 mod shortcuts;
+mod term;
 mod x;
 
 use a11y::A11y;
@@ -28,6 +32,10 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   press   --id ID --match NAME [--role R] [--action A]   do a control's action without the pointer
   set     --id ID [--match NAME] --value V   write a field or slider directly (default: the focused one)
   shot    [--id ID] [--out f.png] [--max-width 1280]
+  shot ... --mark x,y,w,h=NOTE [--mark ...] [--show]   red boxes and notes (or x,y=NOTE, or \"Control=NOTE\"); --show opens it
+  panes   [--pane %N] [--lines N]      tmux panes, or what one shows
+  send    --pane %N (--text T | --keys K)     type into a tmux pane without taking the focus
+  page    [--port 9222] [--tab N]      read a Chrome/Chromium page through its DevTools port
   type    --id ID --text T             never presses Enter
   paste   --id ID (--text T | --file F) [--keys ctrl+v]
   key     --id ID --keys \"ctrl+s enter\"
@@ -48,7 +56,8 @@ A window may be given as --title TEXT instead of --id.";
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index"]),
     ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index"]),
     ("wait", &["id", "title", "text", "gone", "timeout"]), ("set", &["id", "title", "match", "role", "value", "index"]),
-    ("shot", &["id", "title", "out", "max-width", "region"]), ("type", &["id", "title", "text", "direct"]),
+    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
+    ("page", &["port", "tab", "max"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple"]), ("drag", &["id", "title", "x", "y", "x2", "y2"]),
     ("scroll", &["id", "title", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
@@ -72,9 +81,11 @@ impl Args {
                 return Err(usage(Fail::new("UNKNOWN_OPTION", format!("{cmd} does not take {:?}", v[i]))
                     .found(format!("options for {cmd}: {}", allowed.iter().map(|a| format!("--{a}")).collect::<Vec<_>>().join(" ")))));
             };
-            if k == "double" || k == "compact" || k == "changes" || k == "sideways" || k == "direct" || k == "json" || k == "triple" { opt.insert(k.into(), String::new()); i += 1; continue }
+            if k == "double" || k == "compact" || k == "changes" || k == "sideways" || k == "direct" || k == "json" || k == "triple" || k == "show" { opt.insert(k.into(), String::new()); i += 1; continue }
             let val = v.get(i + 1).ok_or_else(|| usage(Fail::new("MISSING_VALUE", format!("--{k} needs a value"))))?;
-            opt.insert(k.into(), val.clone());
+            // --mark may be given several times
+            if k == "mark" { opt.entry(k.into()).and_modify(|v: &mut String| { v.push('\u{1f}'); v.push_str(val) }).or_insert_with(|| val.clone()); }
+            else { opt.insert(k.into(), val.clone()); }
             i += 2;
         }
         Ok(Args { cmd, opt })
@@ -198,11 +209,11 @@ fn paste_keys(s: &X, w: u32) -> String {
     if ["terminal", "ptyxis", "alacritty", "tilix", "konsole"].iter().any(|t| cls.contains(t)) { "ctrl+shift+v".into() } else { "ctrl+v".into() }
 }
 
-fn serve_clipboard(text: &str) -> R<()> {
+fn serve_clipboard(items: &[clip::Item]) -> R<()> {
     let fail = |e: std::io::Error| Fail::new("CLIPBOARD_HELPER", "could not start the clipboard helper; nothing was pasted").found(e.to_string()).next("use `type` for short text");
     let mut child = Command::new(std::env::current_exe().map_err(fail)?).arg("__clip")
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(fail)?;
-    child.stdin.take().unwrap().write_all(text.as_bytes()).map_err(fail)?;
+    child.stdin.take().unwrap().write_all(&clip::encode(items)).map_err(fail)?;
     Ok(())
 }
 
@@ -211,23 +222,25 @@ fn paste(s: &X, w: u32, text: &str, keys: Option<&str>) -> R<()> {
         return Err(Fail::new("TEXT_TOO_LARGE", format!("{} bytes is more than the 1 MiB paste limit", text.len())).next("write the file to disk and open it in the app instead"));
     }
     s.focus(w)?;
-    let had_nothing = s.owner(s.atom("CLIPBOARD")?) == 0;
-    let old = s.clipboard_get()?;
-    serve_clipboard(text)?;
+    let (old, lost) = s.clipboard_save()?;
+    serve_clipboard(&s.clipboard_text_items(text)?)?;
     let mut ok = false;
     for _ in 0..20 { sleep(30); if s.clipboard_get()?.as_deref() == Some(text) { ok = true; break } }
     if !ok {
         return Err(Fail::new("CLIPBOARD_MISMATCH", "the clipboard did not hold the text, so nothing was pasted")
             .found("a clipboard manager may be overriding it").next("retry once; if it repeats, use `type`"));
     }
+    let ours = s.owner(s.atom("CLIPBOARD")?);
     s.focus(w)?;
     let combo = keys.map(String::from).unwrap_or_else(|| paste_keys(s, w));
     let syms = parts(&combo).into_iter().map(keysym).collect::<R<Vec<_>>>()?;
     s.chord(&syms)?;
     sleep(500);
-    let had_other = old.is_none() && s.owner(s.atom("CLIPBOARD")?) != 0 && !had_nothing;
-    serve_clipboard(old.as_deref().unwrap_or(""))?;   // never leave the pasted text behind
-    if had_other { println!("NOTE the previous clipboard was not text and could not be kept") }
+    // never leave the pasted text behind, and never overwrite what has been copied since
+    if s.owner(s.atom("CLIPBOARD")?) != ours && s.clipboard_get()?.as_deref() != Some(text) {
+        println!("NOTE something new was copied during the paste; it was left on the clipboard");
+    } else if old.is_empty() { s.clipboard_clear()? } else { serve_clipboard(&old)? }
+    if lost { println!("NOTE part of the previous clipboard could not be kept") }
     println!("PASTED {} chars with {combo} (no Enter sent)", text.chars().count());
     Ok(())
 }
@@ -668,15 +681,15 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
 
 fn doctor(json: bool) -> R<()> {
     let mut report: Vec<(&str, String)> = vec![];
-    let mut say = |status: &'static str, what: String| { if !json { println!("{status:<6}{what}") } report.push((status, what)) };
+    let mut say = |status: &'static str, what: String| { if !json { println!("{status:<9}{what}") } report.push((status, what)) };
     let s = X::open()?;
     let (w, h) = s.screen_size();
     say("ok", format!("X11 display {w}x{h}"));
     use x11rb::connection::RequestConnection;
-    for (name, ext) in [("XTEST (input)", "XTEST"), ("SHAPE (click-through glow)", "SHAPE")] {
+    for (name, ext) in [("input (XTEST is there; nothing was sent to try it)", "XTEST"), ("click-through glow (SHAPE is there; not shown)", "SHAPE")] {
         let have = s.c.extension_information(ext).ok().flatten().is_some();
         if !have { return Err(Fail::new("X_EXTENSION_MISSING", format!("the X server lacks {ext}")).next("this is unusual on Xorg; check that you are not on a remote or nested display")) }
-        say("ok", name.to_string());
+        say("untested", name.to_string());
     }
     if s.windows().is_empty() {
         say("warn", "the window manager lists no windows: open one, or check an EWMH window manager (xfwm4) is running".into());
@@ -691,6 +704,16 @@ fn doctor(json: bool) -> R<()> {
         Err(e) => say("warn", format!("no accessibility (optional): {}", e.found.join("; "))),
     }
     if glow::locked_screen() { say("warn", "screen is locked: input is refused until unlocked".into()) } else { say("ok", "screen unlocked".into()) }
+    // tried for real where trying changes nothing
+    use x11rb::protocol::xproto::ConnectionExt as _;
+    let picture = s.c.get_image(x11rb::protocol::xproto::ImageFormat::Z_PIXMAP, s.root, 0, 0, 8, 8, !0).ok().and_then(|c| c.reply().ok());
+    if picture.is_some() { say("ok", "screenshots (read a few pixels)".into()) } else { say("warn", "the screen cannot be read: shot will not work".into()) }
+    match mark::pill("ok", 400, mark::RED) { Ok(_) => say("ok", "marks and captions (drew a test label)".into()), Err(e) => say("warn", format!("no marks or captions: {}", e.found.join("; "))) }
+    say("untested", "clipboard (paste borrows it; not touched here)".into());
+    let tmux = std::env::var("PATH").unwrap_or_default().split(':').any(|d| std::path::Path::new(d).join("tmux").is_file());
+    if tmux { say("untested", "terminal typing (tmux is installed)".into()) } else { say("warn", "no tmux: `send` cannot reach terminals".into()) }
+    let browser = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], 9222).into(), std::time::Duration::from_millis(300)).is_ok();
+    say("untested", if browser { "page reading (something listens on port 9222)".into() } else { "page reading (no browser has port 9222 open)".into() });
     if json {
         let items = report.iter().map(|(st, what)| format!("{{\"status\":{},\"check\":{}}}", json::quote(st), json::quote(what))).collect::<Vec<_>>();
         println!("{{\"ok\":true,\"checks\":[{}]}}", items.join(","));
@@ -772,6 +795,22 @@ fn dispatch(a: &Args) -> R<()> {
         println!("IN_CONTROL (call end when finished)");
         return Ok(());
     }
+    match cmd {
+        "panes" => return term::panes(a.get("pane"), if a.get("lines").is_some() { a.num("lines")? } else { 0 }),
+        "page" => {
+            let port = if a.get("port").is_some() { u16::try_from(a.num("port")?).unwrap_or(0) } else { 9222 };
+            let tab = if a.get("tab").is_some() { Some(a.num("tab")?.max(0) as usize) } else { None };
+            return page::run(port, tab, if a.get("max").is_some() { a.num("max")?.max(0) as usize } else { 6000 });
+        }
+        "send" => {
+            let pane = a.need("pane")?;
+            X::open()?; glow::acquire()?;
+            let r = term::send(pane, a.get("text"), a.get("keys"));
+            let _ = glow::stamp("until", glow::LINGER);
+            return r;
+        }
+        _ => {}
+    }
     let s = X::open()?;
     match cmd {
         "windows" => {
@@ -822,13 +861,38 @@ fn new_shot() -> String {
     dir.join(format!("shot-{}.png", std::process::id())).display().to_string()
 }
 
+/// The marks asked for, with controls looked up by name.
+fn marks(s: &X, w: u32, a: &Args) -> R<Vec<mark::Mark>> {
+    let Some(all) = a.get("mark") else { return Ok(vec![]) };
+    let mut out = vec![];
+    for spec in all.split('\u{1f}') {
+        match mark::parse(spec)? {
+            mark::Asked::At(m) => out.push(m),
+            mark::Asked::Control(name, label) => {
+                if w == 0 { return Err(Fail::new("NO_TARGET", "marking a control by name needs --id or --title")) }
+                let (ax, nodes) = access(s, w)?;
+                let (found, _) = controls(&ax, &nodes, s.geometry(w)?);
+                let wanted = name.to_lowercase();
+                let rects: Vec<_> = found.iter().filter(|c| c.2.to_lowercase() == wanted).map(|c| nodes[c.0].rect).collect();
+                let [r] = rects[..] else {
+                    return Err(Fail::new("CONTROL_NOT_FOUND", format!("{} controls are named {name:?}", rects.len())).next("give the box as x,y,width,height; `tree` shows sizes"));
+                };
+                out.push(mark::Mark { area: Rect { x: r.0, y: r.1, w: r.2, h: r.3 }, label });
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn act(s: &X, w: u32, a: &Args) -> R<()> {
     match a.cmd.as_str() {
         "shot" => {
             let area = if w == 0 { let (wd, h) = s.screen_size(); Rect { x: 0, y: 0, w: wd, h } } else { s.focus(w)?; s.content(w)? };
             sleep(40);
             let out = a.get("out").map(String::from).unwrap_or_else(new_shot);
-            let max = if a.get("max-width").is_some() { a.num("max-width")?.max(100) as u32 } else { 1280 };
+            // a picture for the person to look at keeps its full size
+            let max = if a.get("max-width").is_some() { a.num("max-width")?.max(100) as u32 } else if a.get("show").is_some() { u32::MAX } else { 1280 };
+            let marks = marks(s, w, a)?;
             let (area, max) = match a.get("region") {
                 None => (area, max),
                 Some(r) => {
@@ -851,9 +915,13 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
                 own = s.own_pixmap(w, area);
                 if own.is_none() { println!("NOTE {:?} covers part of this window and is in the picture", s.title(other)); }
             } }
-            let (r, k) = s.shot(area, own, &out, max)?;
+            let (r, k) = s.shot(area, own, &out, max, &marks)?;
             if let Some(list) = std::env::var_os("HAND_SHOTS_FILE") {
                 let _ = std::fs::OpenOptions::new().create(true).append(true).open(list).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{out}\n").as_bytes()));
+            }
+            if a.get("show").is_some() {
+                let _ = Command::new("xdg-open").arg(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+                println!("OPENED for the user");
             }
             println!("SHOT {out}\nscreen_x = {} + image_x / {k:.4}\nscreen_y = {} + image_y / {k:.4}", r.x, r.y);
         }
@@ -994,6 +1062,33 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
 
 /// Actions are logged without any typed or pasted text.
 /// What a step was aimed at, for the run record: control names and keys, never typed text or values.
+/// The caption for a command that acts: what and where, but never the text typed or a lone key, which could
+/// spell out a password.
+fn caption(a: &Args) -> Option<String> {
+    let name = |k: &str| a.get(k).map(|v| v.chars().take(60).collect::<String>());
+    let target = || name("match").map(|n| format!("{n:?}")).or_else(|| name("index").map(|i| format!("control #{i}")))
+        .or_else(|| Some(format!("at {},{}", a.get("x")?, a.get("y")?))).unwrap_or_default();
+    let count = |k: &str| a.get(k).map_or(0, |t| t.chars().count());
+    Some(match a.cmd.as_str() {
+        "begin" => "An agent is in control".into(),
+        "end" => "The agent has finished".into(),
+        "click" | "hover" | "press" | "set" => format!("{} {}", a.cmd, target()),
+        "type" => format!("typing {}", characters(count("text"))),
+        "paste" => if a.get("file").is_some() { "pasting a file".into() } else { format!("pasting {}", characters(count("text"))) },
+        "key" => format!("press {}", a.get("keys").unwrap_or_default().split_whitespace().map(masked).collect::<Vec<_>>().join(" ")),
+        "send" => "typing into a terminal".into(),
+        "drag" | "scroll" | "focus" | "maximize" | "minimize" | "close" | "tile" | "move" => format!("{} a window or its contents", a.cmd),
+        "workspace" => "switching workspace".into(),
+        _ => return None,
+    })
+}
+fn characters(n: usize) -> String { format!("{n} character{}", if n == 1 { "" } else { "s" }) }
+fn masked(chord: &str) -> String {
+    let p = parts(chord);
+    let tells = |k: &str| k.chars().count() == 1;
+    if p.iter().any(|m| matches!(m.to_lowercase().as_str(), "ctrl" | "control" | "alt" | "super" | "win" | "meta" | "cmd")) || !p.last().is_some_and(|k| tells(k)) { chord.into() } else { "\u{2022}".into() }
+}
+
 fn described(a: &Args) -> String {
     let mut out = vec![];
     if let Some(m) = a.get("match") { out.push(format!("{m:?}")); }
@@ -1011,7 +1106,7 @@ fn failure_picture(a: &Args, path: &std::path::Path) {
     let Ok(s) = X::open() else { return };
     let window = a.get("id").and_then(|i| i.parse::<u32>().ok()).and_then(|w| s.content(w).ok());
     let (w, h) = s.screen_size();
-    if quietly(|| s.shot(window.unwrap_or(Rect { x: 0, y: 0, w, h }), None, &path.display().to_string(), 1280)).is_ok() {
+    if quietly(|| s.shot(window.unwrap_or(Rect { x: 0, y: 0, w, h }), None, &path.display().to_string(), 1280, &[])).is_ok() {
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
 }
@@ -1040,6 +1135,7 @@ fn main() {
         Some("__notify") => { run::notify(&v[1..]); return }
         Some("launch") => {
             let t = std::time::Instant::now();
+            if let Some(p) = v.iter().skip_while(|x| *x != "--").nth(1) { glow::doing(&format!("open {}", p.rsplit('/').next().unwrap_or(p))); }
             let r = launch(&v[1..]);
             let program = v.iter().skip_while(|x| *x != "--").nth(1).map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_default();
             run::step("launch", &program, t.elapsed().as_millis() as u64, r.as_ref().map(|_| "ok").unwrap_or_else(|e| e.code));
@@ -1053,7 +1149,7 @@ fn main() {
             let mut t = vec![];
             let _ = std::io::stdin().read_to_end(&mut t);
             unsafe { libc::setsid() };
-            X::open().and_then(|s| s.clipboard_serve(&t))
+            X::open().and_then(|s| s.clipboard_serve(&clip::decode(&t)))
         }
         _ => Args::parse(v).and_then(|a| {
             held::watch_signals();
@@ -1061,8 +1157,9 @@ fn main() {
             let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0);
             let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             unsafe { libc::alarm(90 + text + extra.min(300)) };
-            acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts");
+            acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page");
             let started = std::time::Instant::now();
+            if let Some(c) = caption(&a) { glow::doing(&c); }
             let r = dispatch(&a);
             let code = r.as_ref().map(|_| "ok").unwrap_or_else(|e| e.code);
             log(&a, code);
@@ -1083,6 +1180,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{keysym, parts};
+    #[test]
+    fn lone_keys_are_not_shown() {
+        assert_eq!(super::masked("a"), "\u{2022}");
+        assert_eq!(super::masked("shift+a"), "\u{2022}");
+        assert_eq!(super::masked("ctrl+s"), "ctrl+s");
+        assert_eq!(super::masked("enter"), "enter");
+    }
     #[test]
     fn chords_split_and_plus_is_a_key() {
         assert_eq!(parts("ctrl+shift+t"), ["ctrl", "shift", "t"]);

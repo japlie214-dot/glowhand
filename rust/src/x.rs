@@ -7,11 +7,10 @@ use x11rb::protocol::xproto::*;
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
-use x11rb::wrapper::ConnectionExt as _;
 
 pub fn sleep(ms: u64) { std::thread::sleep(Duration::from_millis(ms)) }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect { pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
 impl Rect {
     pub fn has(&self, px: i32, py: i32) -> bool { px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h }
@@ -357,6 +356,11 @@ impl X {
         x(self.c.flush(), "creating a helper window")?;
         Ok(w)
     }
+    pub fn clipboard_clear(&self) -> R<()> {
+        x(self.c.set_selection_owner(0u32, self.atom("CLIPBOARD")?, x11rb::CURRENT_TIME), "clearing the clipboard")?;
+        x(self.c.flush(), "clearing the clipboard")?;
+        Ok(())
+    }
     pub fn clipboard_get(&self) -> R<Option<String>> {
         let (clip, utf8, dest) = (self.atom("CLIPBOARD")?, self.atom("UTF8_STRING")?, self.atom("GLOWHAND_PASTE")?);
         let w = self.helper_window()?;
@@ -375,33 +379,6 @@ impl X {
         }
         Ok(None)
     }
-    /// Own the clipboard and answer requests until another program takes it. Runs in a background process.
-    pub fn clipboard_serve(&self, text: &[u8]) -> R<()> {
-        let (clip, utf8, targets) = (self.atom("CLIPBOARD")?, self.atom("UTF8_STRING")?, self.atom("TARGETS")?);
-        let w = self.helper_window()?;
-        x(self.c.set_selection_owner(w, clip, x11rb::CURRENT_TIME), "taking the clipboard")?;
-        x(self.c.flush(), "taking the clipboard")?;
-        loop {
-            match x(self.c.wait_for_event(), "serving the clipboard")? {
-                Event::SelectionClear(_) => return Ok(()),
-                Event::SelectionRequest(q) => {
-                    let prop = if q.property == 0 { q.target } else { q.property };
-                    let mut ok = true;
-                    if q.target == targets {
-                        let _ = self.c.change_property32(PropMode::REPLACE, q.requestor, prop, AtomEnum::ATOM, &[targets, utf8]);
-                    } else if q.target == utf8 || q.target == u32::from(AtomEnum::STRING) {
-                        let _ = self.c.change_property8(PropMode::REPLACE, q.requestor, prop, q.target, text);
-                    } else { ok = false; }
-                    let n = SelectionNotifyEvent { response_type: SELECTION_NOTIFY_EVENT, sequence: 0, time: q.time,
-                        requestor: q.requestor, selection: q.selection, target: q.target, property: if ok { prop } else { 0 } };
-                    let _ = self.c.send_event(false, q.requestor, EventMask::NO_EVENT, n);
-                    let _ = self.c.flush();
-                }
-                _ => {}
-            }
-        }
-    }
-
     // ----- screenshots -----
     /// Another app's window lying over `w`.
     pub fn covered_by(&self, w: Window) -> Option<Window> {
@@ -430,7 +407,7 @@ impl X {
         let g = self.geometry(top).ok()?;
         Some((pixmap, area.x - g.x, area.y - g.y))
     }
-    pub fn shot(&self, area: Rect, own: Option<(u32, i32, i32)>, path: &str, max_width: u32) -> R<(Rect, f64)> {
+    pub fn shot(&self, area: Rect, own: Option<(u32, i32, i32)>, path: &str, max_width: u32, marks: &[crate::mark::Mark]) -> R<(Rect, f64)> {
         let (sw, sh) = self.screen_size();
         let (x0, y0) = (area.x.max(0), area.y.max(0));
         let a = Rect { x: x0, y: y0, w: (area.x + area.w).min(sw) - x0, h: (area.y + area.h).min(sh) - y0 };
@@ -455,6 +432,10 @@ impl X {
             .found(format!("image depth {}", img.depth)).next("ask the user to set 24-bit colour in display settings"))?;
         let k = (max_width as f64 / a.w as f64).min(1.0);
         if k < 1.0 { pic = image::imageops::resize(&pic, max_width, (a.h as f64 * k).round() as u32, image::imageops::FilterType::Triangle); }
+        if !marks.is_empty() {
+            let (pw, ph) = (pic.width() as i32, pic.height() as i32);
+            crate::mark::draw(&mut pic, pw, ph, (a.x, a.y), k, marks, crate::mark::RED)?;
+        }
         let saved = std::fs::File::create(path).map_err(image::ImageError::IoError).and_then(|f| {
             use image::codecs::png::{CompressionType, FilterType, PngEncoder};
             pic.write_with_encoder(PngEncoder::new_with_quality(std::io::BufWriter::new(f), CompressionType::Fast, FilterType::Adaptive))

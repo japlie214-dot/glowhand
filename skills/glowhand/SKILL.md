@@ -19,7 +19,8 @@ Shell variables last one call; the working directory carries over.
 ## Control session
 Tell the user you are taking the keyboard and mouse, then `hand begin`, work, and `hand end`.
 A blue glow shows you are in control. It blinks for 2 s before you start (up to 15 s while the user is using the
-computer), stays solid while you work, and blinks again for the 5 s after your last action. Open apps only with `hand launch -- program args`, so the warning comes first.
+computer), stays solid while you work, and blinks again for the 5 s after your last action. A label at the top of the screen
+says what you are doing, without any text you type. Open apps only with `hand launch -- program args`, so the warning comes first.
 
 ## Commands (target a window with `--id` from `windows`, or `--title`)
 | Task | Command |
@@ -35,6 +36,9 @@ computer), stays solid while you work, and blinks again for the 5 s after your l
 | Write a field or slider | `hand set --id ID --match Name --value "Ann"` |
 | Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = window stops changing) |
 | Screenshot window / screen | `hand shot --id ID` / `hand shot` |
+| Show the user something | `hand shot --id ID --mark 100,200,300,80="Press this" --show` (red box and note) |
+| Terminal in tmux, no focus needed | `hand panes`, `hand panes --pane %1`, `hand send --pane %1 --text "ls"`, `--keys enter` |
+| Read a Chrome page | `hand page` (needs the browser started with `--remote-debugging-port=9222`; ask first) |
 | Type / paste | `hand type --id ID --text "..."` / `hand paste --id ID --file f` |
 | Keys | `hand key --id ID --keys "ctrl+s enter"` |
 | Click a point / drag / scroll | `hand click --id ID --x 1 --y 2`, `drag ... --x2 3 --y2 4`, `scroll --id ID --amount -3` (`--sideways`) |
