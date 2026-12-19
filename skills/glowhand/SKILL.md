@@ -53,7 +53,7 @@ themselves. Use it, not `launch`, for that browser.
 | Screenshot window / screen | `hand shot --id ID` / `hand shot` |
 | Show the user something | `hand shot --id ID --mark 100,200,300,80="Press this" --show` (red box and note) |
 | Terminal in tmux, no focus needed | `hand panes`, `hand panes --pane %1`, `hand send --pane %1 --text "ls"`, `--keys enter` |
-| Read a Chrome page | `hand page` (needs the browser started with `--remote-debugging-port=9222`; ask first) |
+| Read a Chromium page | `hand page` (Markdown with links; `--full` keeps menus and side bars, `--max N`). To act on it, use `tree` and `click --match` |
 | Type / paste | `hand type --id ID --text "..."` / `hand paste --id ID --file f` |
 | Keys | `hand key --id ID --keys "ctrl+s enter"` |
 | Click a point / drag / scroll | `hand click --id ID --x 1 --y 2`, `drag ... --x2 3 --y2 4`, `scroll --id ID --amount -3` (`--sideways`) |

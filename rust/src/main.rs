@@ -38,7 +38,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   shot ... --mark x,y,w,h=NOTE [--mark ...] [--show]   red boxes and notes (or x,y=NOTE, or \"Control=NOTE\"); --show opens it
   panes   [--pane %N] [--lines N]      tmux panes, or what one shows
   send    --pane %N (--text T | --keys K)     type into a tmux pane without taking the focus
-  page    [--port 9222] [--tab N]      read a Chrome/Chromium page through its DevTools port
+  page    [--tab N] [--full] [--max N]   read a Chromium page as Markdown through its DevTools port (--port 9222)
   type    --id ID --text T             never presses Enter
   paste   --id ID (--text T | --file F) [--keys ctrl+v]
   key     --id ID --keys \"ctrl+s enter\"
@@ -60,7 +60,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index"]),
     ("wait", &["id", "title", "text", "gone", "timeout"]), ("set", &["id", "title", "match", "role", "value", "index"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
-    ("page", &["port", "tab", "max"]), ("type", &["id", "title", "text", "direct"]),
+    ("page", &["port", "tab", "max", "full"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple"]), ("drag", &["id", "title", "x", "y", "x2", "y2"]),
     ("scroll", &["id", "title", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
@@ -84,7 +84,7 @@ impl Args {
                 return Err(usage(Fail::new("UNKNOWN_OPTION", format!("{cmd} does not take {:?}", v[i]))
                     .found(format!("options for {cmd}: {}", allowed.iter().map(|a| format!("--{a}")).collect::<Vec<_>>().join(" ")))));
             };
-            if k == "double" || k == "compact" || k == "changes" || k == "sideways" || k == "direct" || k == "json" || k == "triple" || k == "show" { opt.insert(k.into(), String::new()); i += 1; continue }
+            if k == "double" || k == "compact" || k == "changes" || k == "sideways" || k == "direct" || k == "json" || k == "triple" || k == "show" || k == "full" { opt.insert(k.into(), String::new()); i += 1; continue }
             let val = v.get(i + 1).ok_or_else(|| usage(Fail::new("MISSING_VALUE", format!("--{k} needs a value"))))?;
             // --mark may be given several times
             if k == "mark" { opt.entry(k.into()).and_modify(|v: &mut String| { v.push('\u{1f}'); v.push_str(val) }).or_insert_with(|| val.clone()); }
@@ -803,7 +803,7 @@ fn dispatch(a: &Args) -> R<()> {
         "page" => {
             let port = if a.get("port").is_some() { u16::try_from(a.num("port")?).unwrap_or(0) } else { 9222 };
             let tab = if a.get("tab").is_some() { Some(a.num("tab")?.max(0) as usize) } else { None };
-            return page::run(port, tab, if a.get("max").is_some() { a.num("max")?.max(0) as usize } else { 6000 });
+            return page::run(port, tab, if a.get("max").is_some() { a.num("max")?.max(0) as usize } else { 8000 }, a.get("full").is_none());
         }
         "send" => {
             let pane = a.need("pane")?;

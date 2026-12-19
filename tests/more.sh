@@ -61,6 +61,7 @@ ok "a bad mark is named"                     '[[ $($D shot --mark 1,2 2>&1) == *
 ok "a page is read over DevTools"            '[[ $($D page --port $(cat port)) == *"hello from the page"*"button \"Go\""* ]]'
 ok "a long page is cut and says so"          '[[ $($D page --port $(cat port) --max 30) == *"cut at 30"* ]]'
 ok "no DevTools port is explained"           '[[ $($D page --port 1 2>&1) == *NO_DEVTOOLS* ]]'
+ok "a browser on another screen is not read" '[[ $($D screen -- $D page --port $(cat port) 2>&1) == *BROWSER_ON_OTHER_SCREEN* ]]'; $D screen stop >/dev/null
 kill $fake
 if command -v tmux >/dev/null; then
   export TMUX_TMPDIR=$tmp; unset TMUX
@@ -92,7 +93,7 @@ ok "it is a different screen"                '[[ $($D screen -- bash -c "echo \$
 mkdir -p sys/applications; printf '[Desktop Entry]\nType=Application\nName=Fake\nExec=%s/fakebrowser %%U\n' "$tmp" > sys/applications/fakebrowser.desktop
 export XDG_DATA_DIRS=$tmp/sys:/usr/share
 said=$(GLOWHAND_BROWSER=$tmp/fakebrowser $D screen -- $D browser http://x/); entry=$HOME/.local/share/applications/fakebrowser.desktop
-ok "the menu icon opens the same profile"    '[[ $said == *"port 9222"* ]] && grep -qx "Exec=$tmp/fakebrowser --user-data-dir=$HOME/.local/share/glowhand/browser --password-store=basic --remote-debugging-port=9222 %U" "$entry"'
+ok "the menu icon opens the same profile"    '[[ $said == *"port 9222"* ]] && grep -qx "Exec=$tmp/fakebrowser --user-data-dir=$HOME/.local/share/glowhand/browser --password-store=basic --remote-debugging-port=9222 --force-renderer-accessibility %U" "$entry"'
 ok "its browser has the profile and port"    'grep -q -- "--user-data-dir=$HOME/.local/share/glowhand/browser" browser.args && grep -q -- --remote-debugging-port=9222 browser.args && grep -qx http://x/ browser.args'
 ok "the app is on the private screen only"   '[[ $($D screen -- $D windows) == *hand-browser* && $($D windows) != *hand-browser* ]]'
 ok "no glow or warning there"                's=$(date +%s%N); $D screen -- $D key --title hand-browser --keys tab >/dev/null && [ $(( ($(date +%s%N)-s)/1000000 )) -lt 1500 ] && [[ $($D screen -- xdotool search --name glowhand-glow) == "" ]]'

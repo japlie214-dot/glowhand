@@ -113,6 +113,18 @@ fn stop() -> usize {
     n
 }
 
+/// Is this process on the screen this command works on? Chromium browsers overwrite their environment, so when
+/// DISPLAY cannot be read the screen itself is asked whether the process has a window there.
+pub fn on_this_screen(pid: u32) -> bool {
+    // ":1.0" and ":1" are the same screen
+    let base = |d: &str| d.split('.').next().unwrap_or("").to_string();
+    let here = base(&std::env::var("DISPLAY").unwrap_or_default());
+    if let Some(there) = environ(pid).iter().find_map(|v| v.strip_prefix("DISPLAY=")) { return base(there) == here }
+    if crate::x::X::open().is_ok_and(|x| x.windows().into_iter().any(|w| x.pid(w) == pid)) { return true }
+    // a browser without windows belongs to no screen
+    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains("--headless"))
+}
+
 fn real_size() -> String {
     crate::x::X::open().map(|s| { let (w, h) = s.screen_size(); format!("{w}x{h}") }).unwrap_or_else(|_| "1920x1200".into())
 }
@@ -176,9 +188,11 @@ fn profile_of(program: &str) -> PathBuf {
     let name = program.rsplit('/').next().unwrap_or(program);
     if snap(program) { PathBuf::from(real_home()).join("snap").join(name).join("common/glowhand-browser") } else { data().join("browser") }
 }
-fn flags(profile: &std::path::Path) -> [String; 3] {
+fn flags(profile: &std::path::Path) -> [String; 4] {
     // the same password store on both screens, or cookies saved on one could not be read on the other
-    [format!("--user-data-dir={}", profile.display()), "--password-store=basic".into(), "--remote-debugging-port=9222".into()]
+    [format!("--user-data-dir={}", profile.display()), "--password-store=basic".into(), "--remote-debugging-port=9222".into(),
+     // or the page's buttons and fields are missing from `tree`
+     "--force-renderer-accessibility".into()]
 }
 
 const MARK: &str = "X-Glowhand=shared";
@@ -226,7 +240,8 @@ fn share(program: &str, profile: &std::path::Path) {
     }
     let Some((file, text)) = menu_entry(program) else { return };
     let path = own_applications().join(file);
-    if path.exists() { return } // the person's own entry is theirs
+    // the person's own entry is theirs; one made by glowhand is kept up to date
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == text || !old.lines().any(|l| l == MARK)) { return }
     let _ = std::fs::create_dir_all(own_applications());
     if std::fs::write(&path, text).is_ok() {
         println!("NOTE {program} in the application menu now opens the same profile as this command ({}).", path.display());
@@ -252,8 +267,7 @@ pub fn browser_command(args: &[String]) -> R<Option<Vec<String>>> {
     // one profile can be open in one place only; a second start would be handed to the first, on its screen
     let holder = std::fs::read_link(profile.join("SingletonLock")).ok().and_then(|l| l.to_string_lossy().rsplit('-').next()?.parse::<u32>().ok());
     if let Some(pid) = holder.filter(|p| PathBuf::from(format!("/proc/{p}")).exists()) {
-        let here = format!("DISPLAY={}", std::env::var("DISPLAY").unwrap_or_default());
-        if !environ(pid).contains(&here) {
+        if !on_this_screen(pid) {
             return Err(Fail::new("BROWSER_OPEN_ELSEWHERE", "the browser with this profile is already open on the other screen")
                 .next(if private() { "ask the user to close it there, then try again" } else { "stop it with `hand screen stop`, then try again" }));
         }

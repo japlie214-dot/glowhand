@@ -3,7 +3,7 @@
 import json, socket, sys
 s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(); port = s.getsockname()[1]
 open(sys.argv[1], "w").write(str(port))
-page = {"title": "Fake", "url": "http://x/", "text": "hello from the page " * 20, "controls": ['button "Go"']}
+page = {"title": "Fake", "url": "http://x/", "text": "hello from the page " * 20, "note": "", "controls": ['button "Go"']}
 while True:
     c, _ = s.accept(); head = b""
     while not head.endswith(b"\r\n\r\n"): head += c.recv(1)
