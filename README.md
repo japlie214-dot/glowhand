@@ -35,6 +35,13 @@ Both are the same program with the same guards.
   **`exec` runs any command your user can**, not only `hand`. A client that may call it has a shell on your
   machine, and rules written for that client's own shell tool do not apply to it: allow it as you would a shell.
 
+## A private screen
+`hand screen -- COMMAND` runs on an invisible screen of the agent's own, so you and it can both type and click.
+`hand browser` opens a Chromium-based browser with a separate, lasting profile (`~/.local/share/glowhand/browser`):
+the first of Helium, Chromium, Chrome, Brave, Edge or Vivaldi found, or whatever `~/.config/glowhand/browser` names.
+Its cookies are stored with Chromium's basic password store, readable by any program of your user, and on the private
+screen it listens on DevTools port 9222, so keep important accounts out of it. Needs `xvfb dbus-x11`.
+
 ## Requirements
 - Xfce on X11 (not Wayland)
 - x86_64, glibc 2.39 or newer (Ubuntu 24.04 and later)

@@ -86,6 +86,18 @@ $D type --id "$W" --text TOPSECRET >/dev/null
 ok "the caption never shows typed text"       '[[ $(cat "$XDG_RUNTIME_DIR/glowhand/doing") == "typing 9 characters" ]]'
 ok "doctor marks what it did not try"         '[[ $($D doctor) == *"untested input"*"ok       screenshots"* ]]'
 
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > %s/browser.args\nexec /usr/bin/python3 %s hand-browser browser.log\n' "$tmp" "$A" > fakebrowser; chmod +x fakebrowser
+ok "a private screen starts"                 '[[ $($D screen start 1280x800) == SCREEN_UP* && $($D screen status) == UP* ]]'
+ok "it is a different screen"                '[[ $($D screen -- bash -c "echo \$DISPLAY") != "$DISPLAY" && $($D screen -- $D windows) != *hand-test* ]]'
+GLOWHAND_BROWSER=$tmp/fakebrowser $D screen -- $D browser http://x/ >/dev/null
+ok "its browser has a profile and a port"    'grep -q -- "--user-data-dir=$HOME/.local/share/glowhand/browser" browser.args && grep -q -- --remote-debugging-port=9222 browser.args && grep -qx http://x/ browser.args'
+ok "the app is on the private screen only"   '[[ $($D screen -- $D windows) == *hand-browser* && $($D windows) != *hand-browser* ]]'
+ok "no glow or warning there"                's=$(date +%s%N); $D screen -- $D key --title hand-browser --keys tab >/dev/null && [ $(( ($(date +%s%N)-s)/1000000 )) -lt 1500 ] && [[ $($D screen -- xdotool search --name glowhand-glow) == "" ]]'
+$D screen -- bash -c 'echo kept > $HOME/note'
+ok "stopping ends its programs"              '[[ $($D screen stop) == SCREEN_DOWN* && $($D screen status) == DOWN && -z $(pgrep -f "[h]and-browser") ]]'
+ok "its home folder is kept"                 '[[ $($D screen -- bash -c "cat \$HOME/note") == kept ]]'
+$D screen stop >/dev/null
+
 # shortcuts, extra input, and recorded runs
 ok "shortcuts lists an app's keys"          '[[ $($D shortcuts --id "$W") == *"ctrl+e"*"Export report"* ]]'
 ok "click holds modifiers"                  '$D click --id "$W" --match Ping --mod ctrl+shift >/dev/null; sleep 0.3; grep -q "press ctrl=1 shift=1" main.log'

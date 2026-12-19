@@ -121,6 +121,8 @@ pub fn out_of_picture(s: &X) -> Option<fs::File> {
 
 /// Show the glow. If it was off, wait so a person can stop typing.
 pub fn acquire() -> R<()> {
+    // nobody is looking at the private screen, so there is nobody to warn
+    if crate::screen::private() { return Ok(()) }
     if locked_screen() {
         return Err(Fail::new("SCREEN_LOCKED", "the screen is locked or blanked by the screensaver; nothing was sent")
             .found("xfce4-screensaver reports it is active")
