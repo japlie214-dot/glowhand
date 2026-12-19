@@ -1,20 +1,22 @@
 #!/bin/bash
 # Run the tests (or any command) on a private, invisible X screen with its own D-Bus, window manager and
 # accessibility bus. Your own screen, pointer and clipboard are not touched.
-# usage: tests/virtual.sh [command...]     default: the whole suite, run.sh and more.sh side by side
+# usage: tests/virtual.sh [command...]     default: the whole suite, its nine parts side by side
 # Needs: xvfb dbus-x11 xfwm4 xfce4-panel at-spi2-core
 here=$(dirname "$(readlink -f "$0")")
-if [ $# = 0 ]; then   # both halves of the suite, each on its own screen, at the same time
+if [ $# = 0 ]; then   # every part of the suite, each on its own screen, at the same time
   out=$(mktemp -d)
-  "$0" "$here/run.sh" > "$out/1" & "$0" "$here/more.sh" > "$out/2"; wait
-  grep -hE '^(PASS|FAIL)|ERROR' "$out/1" "$out/2"
-  cat "$out/1" "$out/2" | awk '/passed, .* failed/{p+=$1; f+=$3; n++} END{printf "%d passed, %d failed\n", p, f; exit !(n==2 && f==0)}'
+  for part in run more runs real ported busy record record2 record3; do "$0" "$here/$part.sh" > "$out/$part" & done; wait
+  grep -hE '^(PASS|FAIL|SKIP)|ERROR' "$out"/*
+  cat "$out"/* | awk '/passed, .* failed/{p+=$1; f+=$3; n++} END{printf "%d passed, %d failed\n", p, f; exit !(n==9 && f==0)}'
   rc=$?; rm -rf "$out"; exit $rc
 fi
 if [ "$1" != --inside ]; then
   for b in Xvfb dbus-run-session xfwm4; do command -v $b >/dev/null || { echo "missing $b (sudo apt install xvfb dbus-x11 xfwm4)"; exit 1; }; done
   box=$(mktemp -d); mkdir -p "$box/home" "$box/run"; chmod 700 "$box/run"
-  trap 'kill $xvfb 2>/dev/null; rm -rf "$box" 2>/dev/null' EXIT
+  # a run that is stopped halfway leaves nothing behind either, such as a second screen of its own
+  left(){ local p; for p in $(pgrep -u "$(id -u)"); do [ "$p" != $$ ] && grep -qsF "=$box/" /proc/$p/environ && echo "$p"; done; }
+  trap 'kill $xvfb $(left) 2>/dev/null; rm -rf "$box" 2>/dev/null' EXIT; trap 'exit 130' INT TERM
   exec 3>"$box/display"
   Xvfb -displayfd 3 -screen 0 2880x1800x24 -nolisten tcp >/dev/null 2>&1 & xvfb=$!
   for _ in $(seq 50); do [ -s "$box/display" ] && break; sleep 0.1; done
@@ -28,6 +30,8 @@ shift
 xfwm4 --compositor=on >/dev/null 2>&1 &
 xfce4-panel >/dev/null 2>&1 &
 gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null
+# file windows would start wsdd, which AppArmor lets nobody but root stop: it would outlive the test and hold its output open
+gsettings set org.gnome.system.wsdd display-mode disabled 2>/dev/null
 for _ in $(seq 40); do xdotool search --class xfce4-panel >/dev/null 2>&1 && break; sleep 0.1; done
 sleep 1
 "$@" 2>&1

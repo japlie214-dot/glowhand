@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">glowhand: a pointing hand on a screen whose edge glows blue</title>
+  <defs>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#14263f"/>
+      <stop offset="1" stop-color="#0a1526"/>
+    </linearGradient>
+    <radialGradient id="touch" gradientUnits="userSpaceOnUse" cx="194" cy="116" r="150">
+      <stop offset="0" stop-color="#3b9eff" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#3b9eff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="22"/></filter>
+    <clipPath id="edge"><rect x="16" y="16" width="480" height="480" rx="112"/></clipPath>
+  </defs>
+  <!-- the screen, and the glow that fades inwards from its edge -->
+  <g clip-path="url(#edge)">
+    <rect x="16" y="16" width="480" height="480" fill="url(#screen)"/>
+    <g fill="none" stroke="#3b9eff">
+      <rect x="16" y="16" width="480" height="480" rx="112" stroke-width="84" opacity=".8" filter="url(#soft)"/>
+      <rect x="16" y="16" width="480" height="480" rx="112" stroke-width="36"/>
+    </g>
+    <circle cx="194" cy="116" r="150" fill="url(#touch)"/>
+  </g>
+  <!-- the hand -->
+  <g transform="translate(-21 -16)">
+    <path fill="#fff" d="M187 138a28 28 0 0 1 56 0v92a27 27 0 0 1 52 6a27 27 0 0 1 51 10a25 25 0 0 1 48 10v62c0 62-38 102-98 102h-28c-38 0-62-16-82-46l-52-78c-10-15-6-33 8-42c13-8 29-5 39 8l6 8z"/>
+    <path fill="none" stroke="#14263f" stroke-width="10" stroke-linecap="round" d="M243 234v48M295 242v42M346 252v36"/>
+  </g>
+</svg>

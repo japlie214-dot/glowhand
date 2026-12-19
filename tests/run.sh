@@ -1,6 +1,6 @@
 #!/bin/bash
 # End-to-end tests on the real screen, against test windows only. Leave the machine alone.
-# Part 1 of 2 (more.sh is the other); tests/virtual.sh runs both at once on private screens.
+# Part 1; tests/virtual.sh runs every part at once on private screens.
 # Needs: an Xfce/X11 session, /usr/bin/python3 with gi, xdotool and xclip (tests only).
 . "$(dirname "$(readlink -f "$0")")/lib.sh"
 

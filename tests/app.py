@@ -24,6 +24,7 @@ box = Gtk.Box(orientation=1, spacing=8); w.add(box)
 def add(x, grow=False): box.pack_start(x, grow, grow, 0); return x
 b = add(Gtk.Button(label="Ping")); b.connect("clicked", lambda *_: print("clicked", file=log))
 d = add(Gtk.Button(label="Disabled")); d.set_sensitive(False)
+b.connect("button-press-event", lambda x, e: print("button %d" % e.button, file=log))
 b.connect("button-press-event", lambda x, e: print("press ctrl=%d shift=%d" % (bool(e.state & 4), bool(e.state & 1)), file=log))
 acc = Gtk.AccelGroup(); w.add_accel_group(acc)
 bar = add(Gtk.MenuBar()); top = Gtk.MenuItem(label="Tools"); bar.append(top); menu = Gtk.Menu(); top.set_submenu(menu)

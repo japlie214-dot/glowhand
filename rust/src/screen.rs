@@ -110,6 +110,7 @@ fn stop() -> usize {
         signal(libc::SIGKILL, last);
     }
     let _ = std::fs::remove_file(runtime().join("env"));
+    let _ = std::fs::remove_file(runtime().join("glowhand/doing"));
     n
 }
 
@@ -129,7 +130,7 @@ fn real_size() -> String {
     crate::x::X::open().map(|s| { let (w, h) = s.screen_size(); format!("{w}x{h}") }).unwrap_or_else(|_| "1920x1200".into())
 }
 
-/// `screen start [WIDTHxHEIGHT] | stop | status | -- COMMAND...`
+/// `screen start [WIDTHxHEIGHT] | view | stop | status | -- COMMAND...`
 pub fn run(args: &[String]) -> R<i32> {
     if private() { return Err(Fail::new("ALREADY_PRIVATE", "this command is already on the private screen").next("run it without `screen`")) }
     match args.first().map(String::as_str) {
@@ -142,6 +143,10 @@ pub fn run(args: &[String]) -> R<i32> {
             println!("SCREEN_UP display {}\nRun on it with: hand screen -- COMMAND", v["DISPLAY"]);
         }
         Some("stop") => println!("SCREEN_DOWN ({} processes ended)", stop()),
+        Some("view") => match running() {
+            Some(v) => crate::view::open(&v["DISPLAY"], &runtime())?,
+            None => return Err(Fail::new("SCREEN_DOWN", "the second screen is not running, so there is nothing to view").next("start it with `hand screen start`, or by running something on it")),
+        },
         Some("status") | None => match running() {
             Some(v) => println!("UP display {}", v["DISPLAY"]),
             None => println!("DOWN"),
@@ -157,7 +162,7 @@ pub fn run(args: &[String]) -> R<i32> {
                 .status().map_err(|e| Fail::new("PROGRAM_NOT_FOUND", format!("could not run {:?}", args[1])).found(e.to_string()))?;
             return Ok(status.code().unwrap_or(1));
         }
-        _ => return Err(Fail::new("BAD_SCREEN_COMMAND", "screen takes: start [WxH] | stop | status | -- COMMAND...")),
+        _ => return Err(Fail::new("BAD_SCREEN_COMMAND", "screen takes: start [WxH] | view | stop | status | -- COMMAND...")),
     }
     Ok(0)
 }

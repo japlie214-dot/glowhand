@@ -51,14 +51,65 @@ fn find(dirs: &[PathBuf], program: &str) -> Extra {
     Extra::default()
 }
 
-pub fn extra(program: &str) -> Extra {
+/// An `Exec=` line as words, without the places for files (%U and the like). Quotes as the format has them.
+fn words(exec: &str) -> Vec<String> {
+    let (mut out, mut word, mut quoted, mut some) = (vec![], String::new(), false, false);
+    let mut chars = exec.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => { quoted = !quoted; some = true }
+            '\\' if quoted => word.extend(chars.next()),
+            c if c.is_whitespace() && !quoted => if some { out.push(std::mem::take(&mut word)); some = false },
+            '%' if !quoted => if chars.next() == Some('%') { word.push('%'); some = true },
+            c => { word.push(c); some = true }
+        }
+    }
+    if some { out.push(word) }
+    out.retain(|w| !w.is_empty() && w != "@@" && w != "@@u"); // Flatpak's marks around files
+    out
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct App { pub id: String, pub name: String, pub command: Vec<String> }
+
+/// What the application menu holds, an entry of the person's own hiding the system's of the same file name.
+fn scan(dirs: &[PathBuf]) -> Vec<App> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    for path in dirs.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path())) {
+        if path.extension().is_none_or(|x| x != "desktop") || !seen.insert(path.file_name().map(|n| n.to_owned())) { continue }
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let entry: Vec<&str> = text.lines().skip_while(|l| l.trim() != "[Desktop Entry]").skip(1).take_while(|l| !l.starts_with('[')).collect();
+        let get = |k: &str| entry.iter().find_map(|l| l.strip_prefix(k)?.trim_start().strip_prefix('=')).map(str::trim);
+        if ["Hidden", "NoDisplay", "Terminal"].iter().any(|k| get(k) == Some("true")) { continue }
+        let (Some(name), Some(exec)) = (get("Name"), get("Exec")) else { continue };
+        let command = words(exec);
+        if command.is_empty() { continue }
+        out.push(App { id: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), name: name.into(), command });
+    }
+    out.sort_by_key(|a| a.name.to_lowercase());
+    out
+}
+
+pub fn apps() -> Vec<App> { scan(&folders()) }
+
+/// The apps an agent may mean by `asked`: exactly that id or name, else whatever contains it.
+pub fn meant(apps: &[App], asked: &str) -> Vec<App> {
+    let asked = asked.to_lowercase();
+    let pick = |f: &dyn Fn(&App) -> bool| apps.iter().filter(|a| f(a)).cloned().collect::<Vec<_>>();
+    for found in [pick(&|a| a.id.to_lowercase() == asked), pick(&|a| a.name.to_lowercase() == asked)] { if !found.is_empty() { return found } }
+    pick(&|a| a.name.to_lowercase().contains(&asked) || a.id.to_lowercase().contains(&asked))
+}
+
+pub fn extra(program: &str) -> Extra { find(&folders(), program) }
+
+fn folders() -> Vec<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_default();
     let own = std::env::var("XDG_DATA_HOME").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| format!("{home}/.local/share"));
     let shared = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let dirs: Vec<PathBuf> = std::iter::once(own.as_str()).chain(shared.split(':'))
+    std::iter::once(own.as_str()).chain(shared.split(':'))
         .chain(["/var/lib/snapd/desktop", "/var/lib/flatpak/exports/share"])
-        .map(|d| Path::new(d).join("applications")).collect();
-    find(&dirs, program)
+        .map(|d| Path::new(d).join("applications")).collect()
 }
 
 #[cfg(test)]
@@ -71,6 +122,17 @@ mod tests {
         assert_eq!(got.flags, ["--force-device-scale-factor=2"]);
         assert_eq!(parse("app %F", "/usr/bin/app"), Some(Extra::default()));
         assert!(parse("env A=1 other", "app").is_none() && parse("/opt/app", "/usr/bin/app").is_none());
+    }
+    #[test]
+    fn a_menu_entry_becomes_a_command() {
+        assert_eq!(words(r#"env A=1 "/opt/my app/run" --x="a b" %U"#), ["env", "A=1", "/opt/my app/run", "--x=a b"]);
+        assert_eq!(words("app @@u %u @@ 100%%"), ["app", "100%"]);
+        let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), command: vec!["x".into()] };
+        let all = [app("org.gnome.Calculator", "Calculator"), app("a", "Files"), app("b", "Files backup")];
+        assert_eq!(meant(&all, "calculator").len(), 1);
+        assert_eq!(meant(&all, "files")[0].id, "a");
+        assert_eq!(meant(&all, "file").len(), 2);
+        assert!(meant(&all, "nope").is_empty());
     }
     #[test]
     fn the_users_entry_wins_and_a_disagreement_adds_nothing() {

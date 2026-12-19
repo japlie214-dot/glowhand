@@ -32,6 +32,8 @@ if needed:
 
 No glow or waiting there. A program already open on one screen may refuse to open on the other (browsers hold their
 profile), and files are shared, so do not edit what the user is editing. `hand screen stop` when done.
+`hand screen view` opens a small window on the user's screen that shows the second one live: offer it, so they can
+watch. It is view only and does not take their focus.
 
 `hand browser` is the Chromium browser you share with the user: one profile, on either screen, one at a time. On first
 use it makes the browser's menu icon open that profile too, and prints a note: pass it on. The user signs in there
@@ -41,7 +43,7 @@ themselves. Use it, not `launch`, for that browser.
 | Task | Command |
 |---|---|
 | Keyboard shortcuts | `hand shortcuts` (desktop), `hand shortcuts --id ID` (`--match save`) |
-| Open an app | `hand launch -- mousepad notes.txt` |
+| Open an app | `hand launch -- mousepad notes.txt`, or its menu name: `hand launch -- "Calculator"` (`hand apps --match calc` lists them) |
 | List windows | `hand windows` (taskbar and open menus included) |
 | List usable controls (cheap) | `hand tree --id ID --compact` (`--match word`) |
 | Read controls and text | `hand tree --id ID --match word` (`--max 400`) |
@@ -50,7 +52,10 @@ themselves. Use it, not `launch`, for that browser.
 | Its other actions | `hand press --id ID --match Folder --action expand` |
 | Write a field or slider | `hand set --id ID --match Name --value "Ann"` |
 | Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = window stops changing). It adds `CHANGED x,y,w,h …`, the places where the window differs from before your last input: look at just one with `shot --region` |
-| Screenshot window / screen | `hand shot --id ID` / `hand shot` |
+| Screenshot window / screen | `hand shot --id ID` / `hand shot` (`--pointer` shows where the pointer is) |
+| Wait for a window, get its id | `hand find --app mousepad --timeout 10` (`--dialog`, `--not ID`) |
+| Let the user show you a task once | `hand record start --name N`, then `hand record wait` (see glowhand-automate) |
+| Read text off the screen | `hand text --id ID` (`--match word`, `--region x,y,w,h`, `--lang`) |
 | Show the user something | `hand shot --id ID --mark 100,200,300,80="Press this" --show` (red box and note) |
 | Terminal in tmux, no focus needed | `hand panes`, `hand panes --pane %1`, `hand send --pane %1 --text "ls"`, `--keys enter` |
 | Read a Chromium page | `hand page` (Markdown with links; `--full` keeps menus and side bars, `--max N`). To act on it, use `tree` and `click --match` |
@@ -58,7 +63,7 @@ themselves. Use it, not `launch`, for that browser.
 | Keys | `hand key --id ID --keys "ctrl+s enter"` |
 | Click a point / drag / scroll | `hand click --id ID --x 1 --y 2`, `drag ... --x2 3 --y2 4`, `scroll --id ID --amount -3` (`--sideways`) |
 | Tile / place | `hand tile --id ID --to left`, `hand move --id ID --x 0 --y 0 --width 900 --height 700` |
-| Focus, maximize, minimize, close | `hand focus` / `maximize` / `minimize` / `close` `--id ID` |
+| Focus, maximize, minimize, close | `hand focus` / `maximize` / `unmaximize` / `fullscreen` (`--off`) / `minimize` / `close` `--id ID` |
 | Workspace | `hand workspace --to 2` |
 | Point without clicking | `hand hover --id ID --match Name` |
 | Modified or triple click, scroll | `hand click ... --mod ctrl+shift` / `--triple`, `hand scroll ... --mod ctrl` |
@@ -84,10 +89,18 @@ only when you need the text on a window: it can be ten times longer.
   (`set`, `press`, `--direct`) only when the ordinary way fails or cannot reach, and say that you did.
 - `tree` coordinates go straight into `click`; for screenshot pixels use the formula `shot` prints.
 - `type`, `paste` and `set` read the field back and say whether it was verified. None of them presses Enter.
+- An app that `tree` cannot read, a canvas or a picture: `text` gives each line with its point to click. Letters can be
+  misread, so check with `shot` before relying on a number or a name.
 - Start menu: click its taskbar button, then `type` into the menu window `windows` lists.
 - If `launch` prints `ALSO OPENED`, deal with that dialog first.
+- `click`, `press`, `key` and `type` end with what could be seen within half a second: `OPENED` (a window or menu, with its
+  id), `CLOSED`, `CHANGED x,y,w,h`, or `NO_CHANGE`. Use `wait` as well when the app needs longer.
 
 Every error states its diagnosis, next step, and whether anything was sent. Follow it.
+
+**Stop and ask.** The same error twice, or two `NO_CHANGE` in a row for the same step: do not try a third time. Look
+(`shot`), work out why, and take a different way. If that fails too, stop and tell the user what you tried, what you
+see, and what you need from them.
 
 ## Rules
 - Permission prompts in Claude windows and terminals, and Claude's permission settings, are the owner's to click.

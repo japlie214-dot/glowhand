@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="" width="96" align="right">
+
 # glowhand
 
 A Claude Code skill that lets an agent see and operate an Xfce/X11 desktop. A blue glow around the screen
@@ -38,7 +40,7 @@ Both are the same program with the same guards.
 ## Working in parallel
 `hand screen -- COMMAND` runs on a second, invisible screen with the same programs, files and settings as yours, so
 you and the agent can both type and click. A program already open on one screen may refuse to open on the other.
-Needs `xvfb dbus-x11`.
+Needs `xvfb dbus-x11`. `hand screen view` opens a window on your screen that shows it live (view only).
 
 ## A shared browser
 `hand browser` opens a Chromium-based browser (the first of Helium, Chromium, Chrome, Brave, Edge or Vivaldi, or what
@@ -52,6 +54,20 @@ and its cookies use Chromium's basic password store. Use another browser for acc
 ## Requirements
 - Xfce on X11 (not Wayland)
 - x86_64, glibc 2.39 or newer (Ubuntu 24.04 and later)
+
+## Show it once, get a script
+Say "watch me do this" and do the task once. A red label shows what was understood; click it when you are done.
+
+![Recording a task, then the drafted script doing it with other text](assets/record.gif)
+
+You get a script that finds controls by name and waits for each window, not a replay of mouse positions. What you type is
+never kept: it becomes the script's arguments. Passwords stay with you, and anything that sends, deletes or buys
+asks first. Recordings stay on this computer (`hand record forget all` deletes them).
+
+## Optional: reading text off the screen
+`hand text` reads canvases, pictures and apps without accessibility, on your machine only, with
+`sudo apt install tesseract-ocr` (add `tesseract-ocr-ind`, `-deu` and so on for other languages, then `--lang ind`).
+Everything else works without it.
 
 ## Recommended: turn accessibility on
 glowhand works without it, using screenshots and clicks. With it on, the agent can read a window's
@@ -69,8 +85,9 @@ buttons and text directly, which is faster and more accurate.
     tests/virtual.sh
     cargo test --release --manifest-path rust/Cargo.toml
 Runs on a private invisible screen with its own D-Bus session, so your screen, pointer and clipboard are not
-touched. Needs `xvfb dbus-x11 xfwm4 xfce4-panel xdotool xclip`. The suite is in two halves, `run.sh` and `more.sh`, which run side by side.
-Either one can run alone on your real screen: leave the keyboard and mouse alone while it does.
+touched. Needs `xvfb dbus-x11 xfwm4 xfce4-panel xdotool xclip`. The suite is in nine parts which run side by side:
+`run.sh`, `more.sh`, `runs.sh`, `real.sh` (Mousepad and your Chromium browser with an empty profile, where installed), `ported.sh`, `busy.sh` and `record.sh`, `record2.sh`, `record3.sh` for the recorder.
+`run.sh`, `more.sh` and `runs.sh` can also run alone on your real screen: leave the keyboard and mouse alone while they do.
 
 ## Safety
 This gives an agent control of your real desktop. The glow is a notice, not a lock: your keyboard and

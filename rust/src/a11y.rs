@@ -40,6 +40,7 @@ pub struct A11y {
     max_value: unsafe extern "C" fn(O, E) -> f64,
     min_value: unsafe extern "C" fn(O, E) -> f64,
     forget: unsafe extern "C" fn(O),
+    unref: unsafe extern "C" fn(O),
     caret: unsafe extern "C" fn(O, E) -> c_int,
     set_caret: unsafe extern "C" fn(O, c_int, E) -> c_int,
     selections: unsafe extern "C" fn(O, E) -> c_int,
@@ -58,6 +59,7 @@ pub struct A11y {
 pub const CHECKED: c_int = 4;
 pub const FOCUSED: c_int = 12;
 pub const EDITABLE: c_int = 7;
+pub const MULTI_LINE: c_int = 17;
 pub const SELECTED: c_int = 23;
 pub const SENSITIVE: c_int = 24;
 const SHOWING: c_int = 25;
@@ -125,7 +127,7 @@ impl A11y {
                 parent: f!(b"atspi_accessible_get_parent"), max_value: f!(b"atspi_value_get_maximum_value"),
                 min_value: f!(b"atspi_value_get_minimum_value"), listener_new: f!(b"atspi_event_listener_new"),
                 listen: f!(b"atspi_event_listener_register"), iterate: f!(b"g_main_context_iteration"),
-                forget: f!(b"atspi_accessible_clear_cache"),
+                forget: f!(b"atspi_accessible_clear_cache"), unref: f!(b"g_object_unref"),
                 caret: f!(b"atspi_text_get_caret_offset"), set_caret: f!(b"atspi_text_set_caret_offset"),
                 selections: f!(b"atspi_text_get_n_selections"), insert: f!(b"atspi_editable_text_insert_text"),
                 key_binding: f!(b"atspi_action_get_key_binding"), attributes: f!(b"atspi_accessible_get_attributes_as_array"),
@@ -141,7 +143,13 @@ impl A11y {
             .map(|i| (self.child)(n, i, std::ptr::null_mut())).filter(|c| !c.is_null()).collect()
     }
     pub fn has_state(&self, n: O, s: c_int) -> bool {
-        unsafe { let set = (self.states)(n); !set.is_null() && (self.has)(set, s) != 0 }
+        unsafe {
+            let set = (self.states)(n);
+            if set.is_null() { return false }
+            let has = (self.has)(set, s) != 0;
+            (self.unref)(set); // ours to free, and the recorder asks for a great many
+            has
+        }
     }
     fn rect(&self, n: O) -> (i32, i32, i32, i32) { self.extents_in(n, 0) }
     /// kind 0 = screen coordinates, 1 = window coordinates
@@ -165,8 +173,12 @@ impl A11y {
             (self.forget)(d); // the library caches states, and with no main loop running they go stale
             let mut best: Option<(i32, O)> = None;
             let mut twins: Vec<(i32, O)> = vec![];
-            for app in self.children(d) {
-                let mine = (self.pid)(app, std::ptr::null_mut()) == pid;
+            // the window's own program first, so that others which have frozen cannot hold this up for long
+            let mut apps: Vec<(bool, O)> = self.children(d).into_iter().map(|a| ((self.pid)(a, std::ptr::null_mut()) == pid, a)).collect();
+            apps.sort_by_key(|a| !a.0);
+            let started = std::time::Instant::now();
+            for (mine, app) in apps {
+                if !mine && started.elapsed().as_secs() >= 5 { break }
                 for top in self.children(app) {
                     let r = self.rect(top);
                     // toolkits report logical or physical pixels
@@ -366,6 +378,10 @@ impl A11y {
             t
         }
     }
+    /// Where the app says the control is right now, in its own terms: only good for telling whether it moves.
+    pub fn place(&self, n: &Node) -> [(i32, i32, i32, i32); 2] { [self.extents_in(n.obj, 0), self.extents_in(n.obj, 1)] }
+    /// How many characters a field holds, without reading them.
+    pub fn length(&self, n: &Node) -> Option<i32> { unsafe { let i = (self.text_iface)(n.obj); (!i.is_null()).then(|| (self.chars)(i, std::ptr::null_mut())) } }
     pub fn actionable(&self, n: &Node) -> bool { unsafe { !(self.action_iface)(n.obj).is_null() } }
     pub fn do_action(&self, n: &Node, index: usize) -> bool {
         crate::held::mark_sent();

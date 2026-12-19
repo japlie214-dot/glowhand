@@ -20,7 +20,9 @@ impl Rect {
 pub struct X { pub c: RustConnection, pub root: Window, pub screen: usize }
 
 impl X {
-    pub fn open() -> R<X> {
+    pub fn open() -> R<X> { X::open_on(None) }
+    /// A named display, or the one this command runs on.
+    pub fn open_on(named: Option<&str>) -> R<X> {
         let display = std::env::var("DISPLAY").unwrap_or_default();
         let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
         if session == "wayland" {
@@ -28,7 +30,7 @@ impl X {
                 .found("XDG_SESSION_TYPE=wayland")
                 .next("ask the user to log out and choose \"Xfce Session\" (not the Wayland one) on the login screen"));
         }
-        match x11rb::connect(None) {
+        match x11rb::connect(named) {
             Ok((c, screen)) => { let root = c.setup().roots[screen].root; Ok(X { c, root, screen }) }
             Err(e) => {
                 let mut f = Fail::new("NO_DISPLAY", "could not connect to the X display").found(format!("connect error: {e}"));
@@ -71,6 +73,20 @@ impl X {
     }
     pub fn class(&self, w: Window) -> String {
         String::from_utf8_lossy(&self.prop_bytes(w, AtomEnum::WM_CLASS.into())).to_lowercase().replace('\0', " ")
+    }
+    /// A dialog or other helper window, rather than a program's main one.
+    pub fn is_dialog(&self, w: Window) -> bool {
+        if self.prop32(w, "WM_TRANSIENT_FOR").first().is_some_and(|&p| p != 0 && p != self.root) { return true }
+        let kinds = self.prop32(w, "_NET_WM_WINDOW_TYPE");
+        !kinds.is_empty() && !self.atom("_NET_WM_WINDOW_TYPE_NORMAL").is_ok_and(|n| kinds.contains(&n))
+    }
+    pub fn is_tooltip(&self, w: Window) -> bool { self.atom("_NET_WM_WINDOW_TYPE_TOOLTIP").is_ok_and(|t| self.prop32(w, "_NET_WM_WINDOW_TYPE").contains(&t)) }
+    /// The open menus of the program that has this window, topmost first.
+    pub fn menus_of(&self, w: Window) -> Vec<Window> {
+        let pid = self.pid(w);
+        let mut all: Vec<Window> = self.popups().into_iter().filter(|&p| p != w && pid != 0 && self.pid(p) == pid).collect();
+        all.reverse();
+        all
     }
     pub fn pid(&self, w: Window) -> u32 { self.prop32(w, "_NET_WM_PID").first().copied().unwrap_or(0) }
     pub fn windows(&self) -> Vec<Window> { self.prop32(self.root, "_NET_CLIENT_LIST") }
@@ -217,6 +233,61 @@ impl X {
     pub fn desktops(&self) -> u32 { self.prop32(self.root, "_NET_NUMBER_OF_DESKTOPS").first().copied().unwrap_or(1) }
     pub fn set_desktop(&self, n: u32) -> R<()> { self.tell_wm(self.root, "_NET_CURRENT_DESKTOP", [n, 0, 0, 0, 0]) }
 
+    pub fn set_fullscreen(&self, w: Window, on: bool) -> R<()> {
+        self.tell_wm(w, "_NET_WM_STATE", [on as u32, self.atom("_NET_WM_STATE_FULLSCREEN")?, 0, 2, 0])?; sleep(350); Ok(())
+    }
+    pub fn fullscreen(&self, w: Window) -> bool {
+        self.atom("_NET_WM_STATE_FULLSCREEN").map(|a| self.prop32(w, "_NET_WM_STATE").contains(&a)).unwrap_or(false)
+    }
+    /// The workspace a window is on, from 1, where it is on just one and not the current one.
+    pub fn elsewhere(&self, w: Window) -> Option<u32> {
+        let on = self.prop32(w, "_NET_WM_DESKTOP").first().copied().filter(|&d| d != u32::MAX)?;
+        (Some(&on) != self.prop32(self.root, "_NET_CURRENT_DESKTOP").first()).then_some(on + 1)
+    }
+    /// The child of the root that holds this window: its frame, where the window manager gave it one.
+    pub fn top(&self, w: Window) -> Window {
+        let mut top = w;
+        for _ in 0..8 {
+            match self.c.query_tree(top).ok().and_then(|c| c.reply().ok()) { Some(t) if t.parent != self.root && t.parent != 0 => top = t.parent, _ => break }
+        }
+        top
+    }
+    pub fn pointer_at(&self) -> Option<(i32, i32)> {
+        self.c.query_pointer(self.root).ok()?.reply().ok().map(|p| (i32::from(p.root_x), i32::from(p.root_y)))
+    }
+    /// Asked after the pointer has moved and before anything is pressed: is it where it was sent, and over the target?
+    /// A window can have appeared there since the first look, and the person may have moved the mouse. From conux.
+    pub fn still_over(&self, w: Window, px: i32, py: i32) -> R<()> {
+        let p = x(x(self.c.query_pointer(self.root), "reading the pointer")?.reply(), "reading the pointer")?;
+        let (ax, ay) = (i32::from(p.root_x), i32::from(p.root_y));
+        if (ax - px).abs() > 3 || (ay - py).abs() > 3 {
+            return Err(Fail::new("POINTER_MOVED", format!("the pointer was sent to {px},{py} but is at {ax},{ay}; nothing was pressed"))
+                .next("the person is probably using the mouse: wait, or ask them").next("if they are not, check that the point is on the screen"));
+        }
+        let under = p.child;
+        if under == 0 || under == w || under == self.top(w) { return Ok(()) }
+        // a menu or dialog of the same program, or a popup that does not say whose it is
+        let pid = self.pid(w);
+        let owner = self.windows().into_iter().find(|&o| self.top(o) == under).unwrap_or(under);
+        if self.pid(owner) == pid || self.pid(owner) == 0 { return Ok(()) }
+        Err(Fail::new("COVERED", format!("another window came up over {px},{py}; nothing was pressed"))
+            .found(format!("on top: {owner} ({:?})", self.title(owner))).next("look with `shot`, deal with that window, then try again"))
+    }
+    /// Whether the window manager or the desktop has taken this shortcut for itself, so that no app ever sees it.
+    /// Tried by taking it too, for the instant between two requests. From conux.
+    pub fn taken_by_desktop(&self, syms: &[u32]) -> bool {
+        let Ok(map) = self.keymap() else { return false };
+        let Some((&last, held)) = syms.split_last() else { return false };
+        let Some((code, shifted)) = Self::lookup(&map, last) else { return false };
+        let mut mask = if shifted { ModMask::SHIFT } else { ModMask::from(0u16) };
+        for m in held { mask |= match m { 0xffe1 => ModMask::SHIFT, 0xffe3 => ModMask::CONTROL, 0xffe9 => ModMask::M1, 0xffeb => ModMask::M4, _ => return false } }
+        let grab = self.c.grab_key(false, self.root, mask, code, GrabMode::ASYNC, GrabMode::ASYNC);
+        let free = self.c.ungrab_key(code, self.root, mask);
+        let refused = matches!(grab.map(|g| g.check()), Ok(Err(x11rb::errors::ReplyError::X11Error(e))) if e.error_kind == x11rb::protocol::ErrorKind::Access);
+        let _ = free.map(|f| f.check());
+        refused
+    }
+
     // ----- input -----
     fn fake(&self, kind: u8, detail: u8, px: i32, py: i32) -> R<()> {
         // record a press before it is sent, forget a release after
@@ -336,6 +407,11 @@ impl X {
                     .found("the person is probably using the computer, or a popup appeared")
                     .next(format!("take a `shot`, then send only the remaining {} characters; do not resend the whole text", total - n)));
             }
+            // the person may have pressed a modifier or changed the layout since the start
+            if let Err(e) = self.check_keyboard() {
+                return Err(Fail::new("KEYBOARD_CHANGED_MIDSEND", format!("after {n} of {total} characters: {}; typing stopped", e.what))
+                    .next(format!("take a `shot`, then send only the remaining {} characters; do not resend the whole text", total - n)));
+            }
             let sym = match ch as u32 { 9 => 0xff09, c @ 0x20..=0x7e | c @ 0xa0..=0xff => c, c => 0x0100_0000 | c };
             let (code, shifted) = match Self::lookup(map, sym) {
                 Some(found) => found,
@@ -418,7 +494,8 @@ impl X {
         let g = self.geometry(top).ok()?;
         Some((pixmap, area.x - g.x, area.y - g.y))
     }
-    pub fn shot(&self, area: Rect, own: Option<(u32, i32, i32)>, path: &str, max_width: u32, marks: &[crate::mark::Mark]) -> R<(Rect, f64)> {
+    /// The screen as it is there, at full size, without the glow.
+    pub fn picture(&self, area: Rect, own: Option<(u32, i32, i32)>) -> R<(Rect, image::RgbImage)> {
         let (sw, sh) = self.screen_size();
         let (x0, y0) = (area.x.max(0), area.y.max(0));
         let a = Rect { x: x0, y: y0, w: (area.x + area.w).min(sw) - x0, h: (area.y + area.h).min(sh) - y0 };
@@ -439,10 +516,18 @@ impl X {
         };
         let mut rgb = Vec::with_capacity(a.w as usize * a.h as usize * 3);
         for p in img.data.chunks_exact(4) { rgb.extend_from_slice(&[p[2], p[1], p[0]]) }
-        let mut pic = image::RgbImage::from_raw(a.w as u32, a.h as u32, rgb).ok_or_else(|| Fail::new("UNSUPPORTED_DEPTH", "the screen is not in 24/32-bit colour")
+        let pic = image::RgbImage::from_raw(a.w as u32, a.h as u32, rgb).ok_or_else(|| Fail::new("UNSUPPORTED_DEPTH", "the screen is not in 24/32-bit colour")
             .found(format!("image depth {}", img.depth)).next("ask the user to set 24-bit colour in display settings"))?;
+        Ok((a, pic))
+    }
+    pub fn shot(&self, area: Rect, own: Option<(u32, i32, i32)>, path: &str, max_width: u32, marks: &[crate::mark::Mark], pointer: bool) -> R<(Rect, f64)> {
+        let (a, mut pic) = self.picture(area, own)?;
         let k = (max_width as f64 / a.w as f64).min(1.0);
         if k < 1.0 { pic = image::imageops::resize(&pic, max_width, (a.h as f64 * k).round() as u32, image::imageops::FilterType::Triangle); }
+        if let Some((px, py)) = if pointer { self.pointer_at() } else { None } {
+            let size = pic.dimensions();
+            crate::view::dot(size, ((px - a.x) as f64 * k) as i32, ((py - a.y) as f64 * k) as i32, |x, y, c| pic.put_pixel(x, y, image::Rgb([c[2], c[1], c[0]])));
+        }
         if !marks.is_empty() {
             let (pw, ph) = (pic.width() as i32, pic.height() as i32);
             crate::mark::draw(&mut pic, pw, ph, (a.x, a.y), k, marks, crate::mark::RED)?;
