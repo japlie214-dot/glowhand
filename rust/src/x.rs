@@ -1,0 +1,484 @@
+//! Native X11: windows, input, clipboard and screenshots.
+use crate::error::{x, Fail, R};
+use crate::held::{self, Held};
+use std::time::{Duration, Instant};
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::*;
+use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::protocol::Event;
+use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
+
+pub fn sleep(ms: u64) { std::thread::sleep(Duration::from_millis(ms)) }
+
+#[derive(Clone, Copy)]
+pub struct Rect { pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
+impl Rect {
+    pub fn has(&self, px: i32, py: i32) -> bool { px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h }
+    pub fn text(&self) -> String { format!("{},{} {}x{}", self.x, self.y, self.w, self.h) }
+}
+
+pub struct X { pub c: RustConnection, pub root: Window, pub screen: usize }
+
+impl X {
+    pub fn open() -> R<X> {
+        let display = std::env::var("DISPLAY").unwrap_or_default();
+        let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+        if session == "wayland" {
+            return Err(Fail::new("WAYLAND_SESSION", "this tool only works on X11; Wayland forbids controlling other apps")
+                .found("XDG_SESSION_TYPE=wayland")
+                .next("ask the user to log out and choose \"Xfce Session\" (not the Wayland one) on the login screen"));
+        }
+        match x11rb::connect(None) {
+            Ok((c, screen)) => { let root = c.setup().roots[screen].root; Ok(X { c, root, screen }) }
+            Err(e) => {
+                let mut f = Fail::new("NO_DISPLAY", "could not connect to the X display").found(format!("connect error: {e}"));
+                if display.is_empty() {
+                    let socks: Vec<String> = std::fs::read_dir("/tmp/.X11-unix").map(|d| d.filter_map(|e| e.ok())
+                        .map(|e| e.file_name().to_string_lossy().replacen('X', ":", 1)).collect()).unwrap_or_default();
+                    f = f.found("DISPLAY is not set (typical for SSH, cron or a TTY)");
+                    f = match socks.first() {
+                        Some(s) => f.found(format!("running X displays: {}", socks.join(" "))).next(format!("export DISPLAY={s} and retry")),
+                        None => f.found("no X display is running").next("ask the user to log in to the Xfce desktop"),
+                    };
+                } else {
+                    f = f.found(format!("DISPLAY={display}"))
+                        .next("check XAUTHORITY points to the desktop user's cookie (usually ~/.Xauthority) and that you run as that user, not root");
+                }
+                Err(f)
+            }
+        }
+    }
+
+    pub fn atom(&self, name: &str) -> R<u32> {
+        Ok(x(x(self.c.intern_atom(false, name.as_bytes()), "naming an atom")?.reply(), "naming an atom")?.atom)
+    }
+    fn prop32(&self, w: Window, name: &str) -> Vec<u32> {
+        let Ok(a) = self.atom(name) else { return vec![] };
+        self.c.get_property(false, w, a, AtomEnum::ANY, 0, 1024).ok().and_then(|c| c.reply().ok())
+            .and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default()
+    }
+    fn prop_bytes(&self, w: Window, atom: u32) -> Vec<u8> {
+        self.c.get_property(false, w, atom, AtomEnum::ANY, 0, 1024).ok().and_then(|c| c.reply().ok())
+            .map(|r| r.value).unwrap_or_default()
+    }
+    pub fn owner(&self, selection: u32) -> Window {
+        self.c.get_selection_owner(selection).ok().and_then(|c| c.reply().ok()).map(|r| r.owner).unwrap_or(0)
+    }
+    pub fn title(&self, w: Window) -> String {
+        let mut v = self.atom("_NET_WM_NAME").map(|a| self.prop_bytes(w, a)).unwrap_or_default();
+        if v.is_empty() { v = self.prop_bytes(w, AtomEnum::WM_NAME.into()); }
+        String::from_utf8_lossy(&v).into_owned()
+    }
+    pub fn class(&self, w: Window) -> String {
+        String::from_utf8_lossy(&self.prop_bytes(w, AtomEnum::WM_CLASS.into())).to_lowercase().replace('\0', " ")
+    }
+    pub fn pid(&self, w: Window) -> u32 { self.prop32(w, "_NET_WM_PID").first().copied().unwrap_or(0) }
+    pub fn windows(&self) -> Vec<Window> { self.prop32(self.root, "_NET_CLIENT_LIST") }
+    pub fn is_popup(&self, w: Window) -> bool {
+        self.c.get_window_attributes(w).ok().and_then(|c| c.reply().ok())
+            .map(|a| a.override_redirect && a.map_state == MapState::VIEWABLE).unwrap_or(false)
+    }
+    /// Menus and launchers that bypass the window manager, topmost last.
+    pub fn popups(&self) -> Vec<Window> {
+        let Some(tree) = self.c.query_tree(self.root).ok().and_then(|c| c.reply().ok()) else { return vec![] };
+        tree.children.into_iter().filter(|&w| self.is_popup(w)).collect()
+    }
+    pub fn active(&self) -> Window { self.prop32(self.root, "_NET_ACTIVE_WINDOW").first().copied().unwrap_or(0) }
+    pub fn screen_size(&self) -> (i32, i32) {
+        let s = &self.c.setup().roots[self.screen];
+        match self.c.get_geometry(self.root).ok().and_then(|c| c.reply().ok()) {
+            Some(g) => (g.width as i32, g.height as i32),
+            None => (s.width_in_pixels as i32, s.height_in_pixels as i32),
+        }
+    }
+    /// Client area in screen pixels.
+    /// Client area minus the invisible shadow that client-side-decorated (GTK) windows add.
+    pub fn content(&self, w: Window) -> R<Rect> {
+        let g = self.geometry(w)?;
+        let v = self.prop32(w, "_GTK_FRAME_EXTENTS");
+        Ok(if v.len() == 4 { let [l, r, t, b] = [v[0] as i32, v[1] as i32, v[2] as i32, v[3] as i32]; Rect { x: g.x + l, y: g.y + t, w: g.w - l - r, h: g.h - t - b } } else { g })
+    }
+    pub fn geometry(&self, w: Window) -> R<Rect> {
+        let g = x(x(self.c.get_geometry(w), "reading a window's size")?.reply(), "reading a window's size")?;
+        let p = x(x(self.c.translate_coordinates(w, self.root, 0, 0), "reading a window's position")?.reply(), "reading a window's position")?;
+        Ok(Rect { x: p.dst_x as i32, y: p.dst_y as i32, w: g.width as i32, h: g.height as i32 })
+    }
+    /// left, right, top, bottom decoration sizes
+    pub fn frame(&self, w: Window) -> [i32; 4] {
+        let v = self.prop32(w, "_NET_FRAME_EXTENTS");
+        if v.len() == 4 { [v[0] as i32, v[1] as i32, v[2] as i32, v[3] as i32] } else { [0; 4] }
+    }
+    pub fn outer(&self, w: Window) -> R<Rect> {
+        let g = self.geometry(w)?; let [l, r, t, b] = self.frame(w);
+        Ok(Rect { x: g.x - l, y: g.y - t, w: g.w + l + r, h: g.h + t + b })
+    }
+    /// Rectangles that belong to the target: its frame plus the same process's menus and dialogs.
+    pub fn own_rects(&self, w: Window) -> R<Vec<Rect>> {
+        let mut rects = vec![self.outer(w)?];
+        let pid = self.pid(w);
+        if pid != 0 {
+            if let Some(tree) = self.c.query_tree(self.root).ok().and_then(|c| c.reply().ok()) {
+                for child in tree.children {
+                    let Some(a) = self.c.get_window_attributes(child).ok().and_then(|c| c.reply().ok()) else { continue };
+                    if a.map_state == MapState::VIEWABLE && a.override_redirect && self.pid(child) == pid {
+                        if let Ok(g) = self.geometry(child) { rects.push(g) }
+                    }
+                }
+            }
+            for o in self.windows() { if o != w && self.pid(o) == pid { if let Ok(g) = self.outer(o) { rects.push(g) } } }
+        }
+        Ok(rects)
+    }
+    pub fn window_at(&self, px: i32, py: i32) -> Option<Window> {
+        let a = self.atom("_NET_CLIENT_LIST_STACKING").ok()?;
+        let list: Vec<u32> = self.c.get_property(false, self.root, a, AtomEnum::ANY, 0, 1024).ok()?.reply().ok()?.value32()?.collect();
+        list.into_iter().rev().find(|&w| self.c.get_window_attributes(w).ok().and_then(|c| c.reply().ok())
+            .map(|a| a.map_state == MapState::VIEWABLE).unwrap_or(false) && self.outer(w).map(|r| r.has(px, py)).unwrap_or(false))
+    }
+
+    fn tell_wm(&self, w: Window, kind: &str, data: [u32; 5]) -> R<()> {
+        let ev = ClientMessageEvent::new(32, w, self.atom(kind)?, data);
+        x(self.c.send_event(false, self.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev), "asking the window manager")?;
+        x(self.c.flush(), "asking the window manager")
+    }
+    pub fn focus(&self, w: Window) -> R<()> {
+        // an open menu already holds the keyboard; activating anything would close it
+        if self.active() == w || self.is_popup(w) { return Ok(()) }
+        self.tell_wm(w, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0])?;
+        for _ in 0..40 { sleep(25); if self.active() == w { sleep(150); return Ok(()) } }
+        let a = self.active();
+        if a != 0 && a != w && self.pid(a) == self.pid(w) {
+            return Err(Fail::new("DIALOG_IN_FRONT", format!("window {w} is blocked by its own dialog; nothing was sent"))
+                .found(format!("in front: {a} ({:?})", self.title(a)))
+                .next(format!("deal with the dialog first: tree --id {a} --compact")));
+        }
+        Err(Fail::new("FOCUS_FAILED", format!("window {w} ({:?}) did not come to the front, so nothing was sent", self.title(w)))
+            .found(if a == 0 { "no window currently has focus".into() } else { format!("focus is on {a} ({:?})", self.title(a)) })
+            .found("usual causes: a fullscreen app or an open menu holds focus, or the person is clicking elsewhere")
+            .next("run `shot` with no --id to see what is in the way, then retry; if the person is using the computer, stop and tell them"))
+    }
+    /// A modal dialog of the same app. Accessibility actions reach past it, to places the person cannot.
+    pub fn modal_over(&self, w: Window) -> Option<Window> {
+        let modal = self.atom("_NET_WM_STATE_MODAL").ok()?;
+        let pid = self.pid(w);
+        if pid == 0 || self.prop32(w, "_NET_WM_STATE").contains(&modal) { return None }
+        self.windows().into_iter().find(|&o| o != w && self.pid(o) == pid && self.prop32(o, "_NET_WM_STATE").contains(&modal))
+    }
+    pub fn maximized(&self, w: Window) -> bool {
+        self.atom("_NET_WM_STATE_MAXIMIZED_VERT").map(|a| self.prop32(w, "_NET_WM_STATE").contains(&a)).unwrap_or(false)
+    }
+    pub fn minimized(&self, w: Window) -> bool {
+        self.atom("_NET_WM_STATE_HIDDEN").map(|a| self.prop32(w, "_NET_WM_STATE").contains(&a)).unwrap_or(false)
+    }
+    pub fn set_maximized(&self, w: Window, on: bool) -> R<()> {
+        let (v, h) = (self.atom("_NET_WM_STATE_MAXIMIZED_VERT")?, self.atom("_NET_WM_STATE_MAXIMIZED_HORZ")?);
+        self.tell_wm(w, "_NET_WM_STATE", [on as u32, v, h, 2, 0])?; sleep(350); Ok(())
+    }
+    pub fn place(&self, w: Window, outer: Rect) -> R<Rect> {
+        self.focus(w)?;
+        if self.maximized(w) { self.set_maximized(w, false)?; }
+        let [l, r, t, b] = self.frame(w);
+        let aux = ConfigureWindowAux::new().x(outer.x).y(outer.y)
+            .width((outer.w - l - r).max(1) as u32).height((outer.h - t - b).max(1) as u32);
+        x(self.c.configure_window(w, &aux), "moving a window")?; x(self.c.flush(), "moving a window")?;
+        sleep(350);
+        self.geometry(w)
+    }
+    pub fn workarea(&self) -> Rect {
+        let v = self.prop32(self.root, "_NET_WORKAREA");
+        if v.len() >= 4 { Rect { x: v[0] as i32, y: v[1] as i32, w: v[2] as i32, h: v[3] as i32 } }
+        else { let (w, h) = self.screen_size(); Rect { x: 0, y: 0, w, h } }
+    }
+    pub fn minimize(&self, w: Window) -> R<()> { self.tell_wm(w, "WM_CHANGE_STATE", [3, 0, 0, 0, 0]) }
+    pub fn pixels(&self, w: Window) -> R<u64> {
+        let g = self.geometry(w)?;
+        let (sw, sh) = self.screen_size();
+        let (px, py) = (g.x.max(0), g.y.max(0));
+        let (wd, h) = ((g.x + g.w).min(sw) - px, (g.y + g.h).min(sh) - py);
+        if wd <= 0 || h <= 0 { return Ok(0) }
+        let img = x(x(self.c.get_image(ImageFormat::Z_PIXMAP, self.root, px as i16, py as i16, wd as u16, h as u16, !0), "watching the window")?.reply(), "watching the window")?;
+        use std::hash::{Hash, Hasher};
+        let mut s = std::collections::hash_map::DefaultHasher::new();
+        img.data.hash(&mut s);
+        Ok(s.finish())
+    }
+    pub fn close(&self, w: Window) -> R<()> { crate::held::mark_sent(); self.tell_wm(w, "_NET_CLOSE_WINDOW", [0, 2, 0, 0, 0]) }
+    pub fn desktops(&self) -> u32 { self.prop32(self.root, "_NET_NUMBER_OF_DESKTOPS").first().copied().unwrap_or(1) }
+    pub fn set_desktop(&self, n: u32) -> R<()> { self.tell_wm(self.root, "_NET_CURRENT_DESKTOP", [n, 0, 0, 0, 0]) }
+
+    // ----- input -----
+    fn fake(&self, kind: u8, detail: u8, px: i32, py: i32) -> R<()> {
+        // record a press before it is sent, forget a release after
+        let press = match kind { KEY_PRESS_EVENT => Some(Held::Key(detail)), BUTTON_PRESS_EVENT => Some(Held::Button(detail)), _ => None };
+        if let Some(h) = press { held::mark_sent(); held::set(h, true); }
+        x(self.c.xtest_fake_input(kind, detail, 0, self.root, px as i16, py as i16, 0), "sending input")?;
+        x(x(self.c.get_input_focus(), "sending input")?.reply(), "sending input")?;
+        match kind { KEY_RELEASE_EVENT => held::set(Held::Key(detail), false), BUTTON_RELEASE_EVENT => held::set(Held::Button(detail), false), _ => {} }
+        Ok(())
+    }
+    pub fn pointer(&self, px: i32, py: i32) -> R<()> { self.fake(MOTION_NOTIFY_EVENT, 0, px, py) }
+    pub fn button(&self, b: u8, down: bool) -> R<()> {
+        self.fake(if down { BUTTON_PRESS_EVENT } else { BUTTON_RELEASE_EVENT }, b, 0, 0)
+    }
+    pub fn click(&self, b: u8) -> R<()> { self.button(b, true)?; sleep(30); self.button(b, false) }
+
+    fn keymap(&self) -> R<(u8, u8, Vec<u32>)> {
+        let s = self.c.setup(); let (min, max) = (s.min_keycode, s.max_keycode);
+        let m = x(x(self.c.get_keyboard_mapping(min, max - min + 1), "reading the keyboard layout")?.reply(), "reading the keyboard layout")?;
+        Ok((min, m.keysyms_per_keycode, m.keysyms))
+    }
+    /// keycode and whether Shift is needed; None if the layout has no such key
+    fn lookup(map: &(u8, u8, Vec<u32>), sym: u32) -> Option<(u8, bool)> {
+        let per = map.1 as usize;
+        for col in 0..2.min(per) {
+            if let Some(i) = map.2.chunks(per).position(|k| k[col] == sym) { return Some((map.0 + i as u8, col == 1)) }
+        }
+        None
+    }
+    /// Hold these keys down, or let them go (in reverse order). Anything held is released if we are stopped.
+    pub fn hold(&self, syms: &[u32], down: bool) -> R<()> {
+        if syms.is_empty() { return Ok(()) }
+        if down { self.check_keyboard()?; }
+        let map = self.keymap()?;
+        let mut codes = vec![];
+        for &s in syms {
+            codes.push(Self::lookup(&map, s).ok_or_else(|| Fail::new("KEY_NOT_ON_LAYOUT", format!("keysym {s:#x} is not on the current keyboard layout")))?.0);
+        }
+        if !down { codes.reverse(); }
+        for k in codes { self.fake(if down { KEY_PRESS_EVENT } else { KEY_RELEASE_EVENT }, k, 0, 0)?; }
+        Ok(())
+    }
+    /// Press the last keysym while holding the ones before it.
+    pub fn chord(&self, syms: &[u32]) -> R<()> {
+        self.check_keyboard()?;
+        let map = self.keymap()?;
+        let mut codes = vec![];
+        for (i, &s) in syms.iter().enumerate() {
+            let (code, shift) = Self::lookup(&map, s).ok_or_else(|| Fail::new("KEY_NOT_ON_LAYOUT", format!("keysym {s:#x} is not on the current keyboard layout"))
+                .next("use `type` or `paste` for text; `key` is for shortcuts and named keys"))?;
+            if shift && i == syms.len() - 1 && !syms[..i].contains(&0xffe1) { if let Some((sh, _)) = Self::lookup(&map, 0xffe1) { codes.push(sh) } }
+            codes.push(code);
+        }
+        for &k in &codes { self.fake(KEY_PRESS_EVENT, k, 0, 0)?; }
+        sleep(20);
+        for &k in codes.iter().rev() { self.fake(KEY_RELEASE_EVENT, k, 0, 0)?; }
+        Ok(())
+    }
+    /// Another layout or a held modifier would turn the keys into other characters or shortcuts, and releasing
+    /// a key the person is holding would be interfering with them. Caps Lock is handled separately.
+    fn check_keyboard(&self) -> R<()> {
+        let p = x(x(self.c.query_pointer(self.root), "reading the keyboard state")?.reply(), "reading the keyboard state")?;
+        let mask = u16::from(p.mask);
+        let Some(why) = keyboard_busy(mask) else { return Ok(()) };
+        Err(Fail::new("KEYBOARD_BUSY", format!("{why}, so keys would mean something else; no key was sent"))
+            .next("the person may be typing: wait, or ask them to release it or switch to their first layout; `set` writes a field without keys"))
+    }
+    /// Caps Lock would invert the case of typed letters: switch it off and say whether it was on.
+    fn caps_off(&self) -> R<bool> {
+        let p = x(x(self.c.query_pointer(self.root), "reading Caps Lock")?.reply(), "reading Caps Lock")?;
+        let on = u16::from(p.mask) & u16::from(KeyButMask::LOCK) != 0;
+        if on { self.tap_caps()?; }
+        Ok(on)
+    }
+    fn tap_caps(&self) -> R<()> {
+        if let Some((code, _)) = Self::lookup(&self.keymap()?, 0xffe5) { self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?; sleep(30); }
+        Ok(())
+    }
+    pub fn type_text(&self, w: Window, text: &str) -> R<usize> {
+        self.check_keyboard()?;
+        let caps = self.caps_off()?;
+        if caps { held::set(Held::CapsOff, true); }
+        let r = self.type_chars(w, text);
+        if caps { self.tap_caps()?; held::set(Held::CapsOff, false); }
+        r
+    }
+    /// Characters not on the layout each get their own free keycode for the whole text: a key that changes
+    /// meaning while its events are still queued is how toolkits end up typing the wrong character.
+    fn type_chars(&self, w: Window, text: &str) -> R<usize> {
+        let map = self.keymap()?;
+        let spares: Vec<u8> = map.2.chunks(map.1 as usize).enumerate().rev()
+            .filter(|(_, k)| k.iter().all(|&s| s == 0)).map(|(i, _)| map.0 + i as u8).collect();
+        let mut used = std::collections::HashMap::new();
+        let r = self.type_each(w, text, &map, &spares, &mut used);
+        let back = self.restore_spares(&mut used);
+        r.and_then(|n| back.map(|_| n))
+    }
+    fn restore_spares(&self, used: &mut std::collections::HashMap<u32, u8>) -> R<()> {
+        if used.is_empty() { return Ok(()) }
+        sleep(80); // let the app read the queued keys first
+        for &code in used.values() {
+            x(self.c.change_keyboard_mapping(1, code, 2, &[0, 0]), "returning a key")?; x(self.c.flush(), "returning a key")?;
+            held::set(Held::Borrowed(code), false);
+        }
+        used.clear();
+        Ok(())
+    }
+    fn type_each(&self, w: Window, text: &str, map: &(u8, u8, Vec<u32>), spares: &[u8], used: &mut std::collections::HashMap<u32, u8>) -> R<usize> {
+        let shift = Self::lookup(map, 0xffe1).map(|k| k.0).unwrap_or(50);
+        let total = text.chars().count();
+        for (n, ch) in text.chars().enumerate() {
+            if self.active() != w {
+                return Err(Fail::new("FOCUS_LOST_MIDSEND", format!("focus moved after {n} of {total} characters; typing stopped"))
+                    .found(format!("focus is now on {:?}", self.title(self.active())))
+                    .found("the person is probably using the computer, or a popup appeared")
+                    .next(format!("take a `shot`, then send only the remaining {} characters; do not resend the whole text", total - n)));
+            }
+            let sym = match ch as u32 { 9 => 0xff09, c @ 0x20..=0x7e | c @ 0xa0..=0xff => c, c => 0x0100_0000 | c };
+            let (code, shifted) = match Self::lookup(map, sym) {
+                Some(found) => found,
+                None => {
+                    if !used.contains_key(&sym) {
+                        if used.len() == spares.len() { self.restore_spares(used)?; }
+                        let code = *spares.get(used.len()).ok_or_else(|| Fail::new("NO_SPARE_KEY", format!("cannot type {ch:?}: the layout has no free key to borrow"))
+                            .next("use `paste`, which handles any character"))?;
+                        held::set(Held::Borrowed(code), true);
+                        x(self.c.change_keyboard_mapping(1, code, 2, &[sym, sym]), "borrowing a key")?; x(self.c.flush(), "borrowing a key")?;
+                        used.insert(sym, code);
+                        sleep(30);
+                    }
+                    (used[&sym], false)
+                }
+            };
+            if shifted { self.fake(KEY_PRESS_EVENT, shift, 0, 0)?; }
+            self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
+            if shifted { self.fake(KEY_RELEASE_EVENT, shift, 0, 0)?; }
+            sleep(8);
+        }
+        Ok(total)
+    }
+
+    // ----- clipboard -----
+    fn helper_window(&self) -> R<Window> {
+        let w = x(self.c.generate_id(), "creating a helper window")?;
+        x(self.c.create_window(0, w, self.root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new()), "creating a helper window")?;
+        x(self.c.flush(), "creating a helper window")?;
+        Ok(w)
+    }
+    pub fn clipboard_get(&self) -> R<Option<String>> {
+        let (clip, utf8, dest) = (self.atom("CLIPBOARD")?, self.atom("UTF8_STRING")?, self.atom("GLOWHAND_PASTE")?);
+        let w = self.helper_window()?;
+        x(self.c.convert_selection(w, clip, utf8, dest, x11rb::CURRENT_TIME), "reading the clipboard")?;
+        x(self.c.flush(), "reading the clipboard")?;
+        let end = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < end {
+            match x(self.c.poll_for_event(), "reading the clipboard")? {
+                Some(Event::SelectionNotify(e)) if e.requestor == w => {
+                    if e.property == 0 { return Ok(None) }
+                    let r = x(x(self.c.get_property(true, w, dest, AtomEnum::ANY, 0, 1 << 22), "reading the clipboard")?.reply(), "reading the clipboard")?;
+                    return Ok((r.type_ == utf8).then(|| String::from_utf8_lossy(&r.value).into_owned()));
+                }
+                _ => sleep(5),
+            }
+        }
+        Ok(None)
+    }
+    /// Own the clipboard and answer requests until another program takes it. Runs in a background process.
+    pub fn clipboard_serve(&self, text: &[u8]) -> R<()> {
+        let (clip, utf8, targets) = (self.atom("CLIPBOARD")?, self.atom("UTF8_STRING")?, self.atom("TARGETS")?);
+        let w = self.helper_window()?;
+        x(self.c.set_selection_owner(w, clip, x11rb::CURRENT_TIME), "taking the clipboard")?;
+        x(self.c.flush(), "taking the clipboard")?;
+        loop {
+            match x(self.c.wait_for_event(), "serving the clipboard")? {
+                Event::SelectionClear(_) => return Ok(()),
+                Event::SelectionRequest(q) => {
+                    let prop = if q.property == 0 { q.target } else { q.property };
+                    let mut ok = true;
+                    if q.target == targets {
+                        let _ = self.c.change_property32(PropMode::REPLACE, q.requestor, prop, AtomEnum::ATOM, &[targets, utf8]);
+                    } else if q.target == utf8 || q.target == u32::from(AtomEnum::STRING) {
+                        let _ = self.c.change_property8(PropMode::REPLACE, q.requestor, prop, q.target, text);
+                    } else { ok = false; }
+                    let n = SelectionNotifyEvent { response_type: SELECTION_NOTIFY_EVENT, sequence: 0, time: q.time,
+                        requestor: q.requestor, selection: q.selection, target: q.target, property: if ok { prop } else { 0 } };
+                    let _ = self.c.send_event(false, q.requestor, EventMask::NO_EVENT, n);
+                    let _ = self.c.flush();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // ----- screenshots -----
+    /// Another app's window lying over `w`.
+    pub fn covered_by(&self, w: Window) -> Option<Window> {
+        let a = self.atom("_NET_CLIENT_LIST_STACKING").ok()?;
+        let list: Vec<u32> = self.c.get_property(false, self.root, a, AtomEnum::ANY, 0, 1024).ok()?.reply().ok()?.value32()?.collect();
+        let (g, pid) = (self.geometry(w).ok()?, self.pid(w));
+        let at = list.iter().position(|&o| o == w)?;
+        list[at + 1..].iter().copied().find(|&o| self.pid(o) != pid && !self.minimized(o)
+            && self.c.get_window_attributes(o).ok().and_then(|c| c.reply().ok()).map(|a| a.map_state == MapState::VIEWABLE).unwrap_or(false)
+            && self.outer(o).map(|r| r.x < g.x + g.w && g.x < r.x + r.w && r.y < g.y + g.h && g.y < r.y + r.h).unwrap_or(false))
+    }
+    /// The window's own pixels, which a compositor keeps even where something covers it.
+    /// Returns the pixmap and where the screen area starts inside it.
+    pub fn own_pixmap(&self, w: Window, area: Rect) -> Option<(u32, i32, i32)> {
+        use x11rb::protocol::composite::ConnectionExt as _;
+        if self.owner(self.atom(&format!("_NET_WM_CM_S{}", self.screen)).ok()?) == 0 { return None }
+        let mut top = w;
+        for _ in 0..8 {
+            let tree = self.c.query_tree(top).ok()?.reply().ok()?;
+            if tree.parent == self.root { break }
+            top = tree.parent;
+        }
+        self.c.composite_query_version(0, 4).ok()?.reply().ok()?;
+        let pixmap = self.c.generate_id().ok()?;
+        self.c.composite_name_window_pixmap(top, pixmap).ok()?.check().ok()?;
+        let g = self.geometry(top).ok()?;
+        Some((pixmap, area.x - g.x, area.y - g.y))
+    }
+    pub fn shot(&self, area: Rect, own: Option<(u32, i32, i32)>, path: &str, max_width: u32) -> R<(Rect, f64)> {
+        let (sw, sh) = self.screen_size();
+        let (x0, y0) = (area.x.max(0), area.y.max(0));
+        let a = Rect { x: x0, y: y0, w: (area.x + area.w).min(sw) - x0, h: (area.y + area.h).min(sh) - y0 };
+        if a.w <= 0 || a.h <= 0 {
+            return Err(Fail::new("WINDOW_OFFSCREEN", "that window is entirely outside the screen")
+                .found(format!("window {}, screen {sw}x{sh}", area.text()))
+                .next("`move` or `tile` it onto the screen, or `workspace` to where it is"));
+        }
+        let grab = |from: u32, px: i32, py: i32| self.c.get_image(ImageFormat::Z_PIXMAP, from, px as i16, py as i16, a.w as u16, a.h as u16, !0).ok().and_then(|c| c.reply().ok());
+        let kept = own.and_then(|(pixmap, dx, dy)| { let i = grab(pixmap, dx + a.x - area.x, dy + a.y - area.y); let _ = self.c.free_pixmap(pixmap); i });
+        let img = match kept {
+            Some(i) => i,
+            None => {
+                if own.is_some() { println!("NOTE the window's own picture could not be read: whatever covers it is in the shot"); }
+                x(x(self.c.get_image(ImageFormat::Z_PIXMAP, self.root, a.x as i16, a.y as i16, a.w as u16, a.h as u16, !0), "capturing the screen")?.reply(), "capturing the screen")?
+            }
+        };
+        let mut rgb = Vec::with_capacity(a.w as usize * a.h as usize * 3);
+        for p in img.data.chunks_exact(4) { rgb.extend_from_slice(&[p[2], p[1], p[0]]) }
+        let mut pic = image::RgbImage::from_raw(a.w as u32, a.h as u32, rgb).ok_or_else(|| Fail::new("UNSUPPORTED_DEPTH", "the screen is not in 24/32-bit colour")
+            .found(format!("image depth {}", img.depth)).next("ask the user to set 24-bit colour in display settings"))?;
+        let k = (max_width as f64 / a.w as f64).min(1.0);
+        if k < 1.0 { pic = image::imageops::resize(&pic, max_width, (a.h as f64 * k).round() as u32, image::imageops::FilterType::Triangle); }
+        let saved = std::fs::File::create(path).map_err(image::ImageError::IoError).and_then(|f| {
+            use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+            pic.write_with_encoder(PngEncoder::new_with_quality(std::io::BufWriter::new(f), CompressionType::Fast, FilterType::Adaptive))
+        });
+        saved.map_err(|e| Fail::new("SHOT_NOT_SAVED", format!("could not write {path}")).found(e.to_string())
+            .next("pass --out with a .png path in a folder that exists and is writable"))?;
+        Ok((a, k))
+    }
+}
+
+/// Why keys would not mean what they say, from the core state mask: another layout, or a held modifier.
+fn keyboard_busy(mask: u16) -> Option<String> {
+    let group = (mask >> 13) & 3;
+    let held: Vec<&str> = [(1, "Shift"), (4, "Control"), (8, "Alt"), (64, "Super"), (128, "AltGr")].iter()
+        .filter(|(bit, _)| mask & bit != 0).map(|(_, n)| *n).collect();
+    if group == 0 && held.is_empty() { return None }
+    Some(if held.is_empty() { format!("keyboard layout {} is active", group + 1) } else { format!("{} is being held down", held.join(" + ")) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keyboard_busy;
+    #[test]
+    fn locks_do_not_block_typing_but_modifiers_and_layouts_do() {
+        assert_eq!(keyboard_busy(0), None);
+        assert_eq!(keyboard_busy(2 | 16), None); // Caps Lock, Num Lock
+        assert_eq!(keyboard_busy(1 | 4).unwrap(), "Shift + Control is being held down");
+        assert_eq!(keyboard_busy(1 << 13).unwrap(), "keyboard layout 2 is active");
+    }
+}

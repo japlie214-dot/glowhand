@@ -1,0 +1,472 @@
+//! Accessibility through the system's libatspi, loaded at run time so everything else works without it.
+use crate::error::{Fail, R};
+use std::ffi::CStr;
+use std::os::raw::{c_char, c_int, c_void};
+
+type O = *mut c_void;
+static CUT_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+type E = *mut c_void;
+#[repr(C)]
+struct CRect { x: c_int, y: c_int, w: c_int, h: c_int }
+
+pub struct A11y {
+    desktop: unsafe extern "C" fn(c_int) -> O,
+    count: unsafe extern "C" fn(O, E) -> c_int,
+    child: unsafe extern "C" fn(O, c_int, E) -> O,
+    name: unsafe extern "C" fn(O, E) -> *mut c_char,
+    role: unsafe extern "C" fn(O, E) -> *mut c_char,
+    pid: unsafe extern "C" fn(O, E) -> u32,
+    states: unsafe extern "C" fn(O) -> O,
+    has: unsafe extern "C" fn(O, c_int) -> c_int,
+    component: unsafe extern "C" fn(O) -> O,
+    extents: unsafe extern "C" fn(O, c_int, E) -> *mut CRect,
+    text_iface: unsafe extern "C" fn(O) -> O,
+    chars: unsafe extern "C" fn(O, E) -> c_int,
+    text: unsafe extern "C" fn(O, c_int, c_int, E) -> *mut c_char,
+    action_iface: unsafe extern "C" fn(O) -> O,
+    n_actions: unsafe extern "C" fn(O, E) -> c_int,
+    action_name: unsafe extern "C" fn(O, c_int, E) -> *mut c_char,
+    edit_iface: unsafe extern "C" fn(O) -> O,
+    set_contents: unsafe extern "C" fn(O, *const c_char, E) -> c_int,
+    value_iface: unsafe extern "C" fn(O) -> O,
+    set_value: unsafe extern "C" fn(O, f64, E) -> c_int,
+    get_value: unsafe extern "C" fn(O, E) -> f64,
+    act: unsafe extern "C" fn(O, c_int, E) -> c_int,
+    relations: unsafe extern "C" fn(O, E) -> *mut GArray,
+    rel_type: unsafe extern "C" fn(O) -> c_int,
+    rel_target: unsafe extern "C" fn(O, c_int) -> O,
+    scroll_to: unsafe extern "C" fn(O, c_int, E) -> c_int,
+    parent: unsafe extern "C" fn(O, E) -> O,
+    max_value: unsafe extern "C" fn(O, E) -> f64,
+    min_value: unsafe extern "C" fn(O, E) -> f64,
+    forget: unsafe extern "C" fn(O),
+    caret: unsafe extern "C" fn(O, E) -> c_int,
+    set_caret: unsafe extern "C" fn(O, c_int, E) -> c_int,
+    selections: unsafe extern "C" fn(O, E) -> c_int,
+    insert: unsafe extern "C" fn(O, c_int, *const c_char, c_int, E) -> c_int,
+    key_binding: unsafe extern "C" fn(O, c_int, E) -> *mut c_char,
+    attributes: unsafe extern "C" fn(O, E) -> *mut GArray,
+    listener_new: unsafe extern "C" fn(unsafe extern "C" fn(*mut Event, *mut c_void), *mut c_void, *mut c_void) -> O,
+    listen: unsafe extern "C" fn(O, *const c_char, E) -> c_int,
+    iterate: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
+    /// also walk controls that are not on screen (scrolled out of view)
+    pub include_hidden: std::cell::Cell<bool>,
+    // never unloaded: GLib types stay registered, and loading it a second time would crash
+    _lib: std::mem::ManuallyDrop<libloading::Library>,
+}
+
+pub const CHECKED: c_int = 4;
+pub const FOCUSED: c_int = 12;
+pub const EDITABLE: c_int = 7;
+pub const SELECTED: c_int = 23;
+pub const SENSITIVE: c_int = 24;
+const SHOWING: c_int = 25;
+const HORIZONTAL: c_int = 14;
+const VERTICAL: c_int = 29;
+const VISIBLE: c_int = 30;
+#[repr(C)]
+struct GArray { data: *mut O, len: u32 }
+#[repr(C)]
+pub struct Event { kind: *const c_char, source: O }
+static EVENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WATCHED_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static PID_OF: std::sync::OnceLock<unsafe extern "C" fn(O, E) -> u32> = std::sync::OnceLock::new();
+unsafe extern "C" fn on_event(event: *mut Event, _: *mut c_void) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if event.is_null() || (*event).source.is_null() { return }
+    if PID_OF.get().map(|pid| pid((*event).source, std::ptr::null_mut()) == WATCHED_PID.load(Relaxed)).unwrap_or(false) { EVENTS.fetch_add(1, Relaxed); }
+}
+
+pub struct Node { pub obj: O, pub depth: usize, pub role: String, pub name: String, pub rect: (i32, i32, i32, i32) }
+
+unsafe fn take(p: *mut c_char) -> String {
+    if p.is_null() { return String::new() }
+    let s = CStr::from_ptr(p).to_string_lossy().into_owned();
+    libc::free(p as *mut c_void);
+    s
+}
+
+pub fn setting_on() -> Option<bool> {
+    let o = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "toolkit-accessibility"]).output().ok()?;
+    Some(String::from_utf8_lossy(&o.stdout).trim() == "true")
+}
+
+impl A11y {
+    pub fn load() -> R<A11y> {
+        let missing = |e: String| Fail::new("A11Y_LIBRARY_MISSING", "the accessibility library is not available, so `tree` and `press` cannot run")
+            .found(e)
+            .next("everything else works: use `shot` to see the window and `click` to act")
+            .next("to enable tree/press the user can run: sudo apt install libatspi2.0-0t64 at-spi2-core");
+        unsafe {
+            let lib = libloading::Library::new("libatspi.so.0").map_err(|e| missing(e.to_string()))?;
+            macro_rules! f { ($n:expr) => { *lib.get($n).map_err(|e| missing(e.to_string()))? } }
+            hush_refusal();
+            let init: unsafe extern "C" fn() -> c_int = f!(b"atspi_init");
+            let timeout: unsafe extern "C" fn(c_int, c_int) = f!(b"atspi_set_timeout");
+            let a = A11y {
+                desktop: f!(b"atspi_get_desktop"), count: f!(b"atspi_accessible_get_child_count"),
+                child: f!(b"atspi_accessible_get_child_at_index"), name: f!(b"atspi_accessible_get_name"),
+                role: f!(b"atspi_accessible_get_role_name"), pid: f!(b"atspi_accessible_get_process_id"),
+                states: f!(b"atspi_accessible_get_state_set"), has: f!(b"atspi_state_set_contains"),
+                component: f!(b"atspi_accessible_get_component_iface"), extents: f!(b"atspi_component_get_extents"),
+                text_iface: f!(b"atspi_accessible_get_text_iface"), chars: f!(b"atspi_text_get_character_count"),
+                text: f!(b"atspi_text_get_text"), action_iface: f!(b"atspi_accessible_get_action_iface"),
+                act: f!(b"atspi_action_do_action"),
+                n_actions: f!(b"atspi_action_get_n_actions"), action_name: f!(b"atspi_action_get_action_name"),
+                edit_iface: f!(b"atspi_accessible_get_editable_text_iface"), set_contents: f!(b"atspi_editable_text_set_text_contents"),
+                value_iface: f!(b"atspi_accessible_get_value_iface"), set_value: f!(b"atspi_value_set_current_value"),
+                get_value: f!(b"atspi_value_get_current_value"),
+                relations: f!(b"atspi_accessible_get_relation_set"), rel_type: f!(b"atspi_relation_get_relation_type"),
+                rel_target: f!(b"atspi_relation_get_target"), scroll_to: f!(b"atspi_component_scroll_to"),
+                parent: f!(b"atspi_accessible_get_parent"), max_value: f!(b"atspi_value_get_maximum_value"),
+                min_value: f!(b"atspi_value_get_minimum_value"), listener_new: f!(b"atspi_event_listener_new"),
+                listen: f!(b"atspi_event_listener_register"), iterate: f!(b"g_main_context_iteration"),
+                forget: f!(b"atspi_accessible_clear_cache"),
+                caret: f!(b"atspi_text_get_caret_offset"), set_caret: f!(b"atspi_text_set_caret_offset"),
+                selections: f!(b"atspi_text_get_n_selections"), insert: f!(b"atspi_editable_text_insert_text"),
+                key_binding: f!(b"atspi_action_get_key_binding"), attributes: f!(b"atspi_accessible_get_attributes_as_array"),
+                include_hidden: Default::default(), _lib: std::mem::ManuallyDrop::new(lib),
+            };
+            if init() > 1 { return Err(missing("atspi_init failed: the accessibility bus is not running".into())) }
+            timeout(800, 1500);
+            Ok(a)
+        }
+    }
+    unsafe fn children(&self, n: O) -> Vec<O> {
+        (0..(self.count)(n, std::ptr::null_mut()).clamp(0, 300))
+            .map(|i| (self.child)(n, i, std::ptr::null_mut())).filter(|c| !c.is_null()).collect()
+    }
+    pub fn has_state(&self, n: O, s: c_int) -> bool {
+        unsafe { let set = (self.states)(n); !set.is_null() && (self.has)(set, s) != 0 }
+    }
+    fn rect(&self, n: O) -> (i32, i32, i32, i32) { self.extents_in(n, 0) }
+    /// kind 0 = screen coordinates, 1 = window coordinates
+    fn extents_in(&self, n: O, kind: c_int) -> (i32, i32, i32, i32) {
+        unsafe {
+            let c = (self.component)(n);
+            if c.is_null() { return (0, 0, 0, 0) }
+            let r = (self.extents)(c, kind, std::ptr::null_mut());
+            if r.is_null() { return (0, 0, 0, 0) }
+            let v = ((*r).x, (*r).y, (*r).w, (*r).h);
+            libc::free(r as *mut c_void);
+            v
+        }
+    }
+    /// The accessible top level for an X window: matched by title, else the same process's top level
+    /// whose size is closest (dialogs often have an empty or different title). Twins with one title are told
+    /// apart by position; `Err` when that cannot be done, since acting on the wrong one would be silent.
+    pub fn root(&self, title: &str, pid: u32, (x, y, w, h): (i32, i32, i32, i32)) -> Result<Option<O>, ()> {
+        unsafe {
+            let d = (self.desktop)(0);
+            (self.forget)(d); // the library caches states, and with no main loop running they go stale
+            let mut best: Option<(i32, O)> = None;
+            let mut twins: Vec<(i32, O)> = vec![];
+            for app in self.children(d) {
+                let mine = (self.pid)(app, std::ptr::null_mut()) == pid;
+                for top in self.children(app) {
+                    let r = self.rect(top);
+                    // toolkits report logical or physical pixels
+                    let off = (1..=2).map(|k| (r.2 * k - w).abs() + (r.3 * k - h).abs()).min().unwrap_or(i32::MAX);
+                    let same_title = !title.is_empty() && take((self.name)(top, std::ptr::null_mut())) == title;
+                    if same_title && mine {
+                        let away = (1..=2).map(|k| (r.0.saturating_mul(k) - x).saturating_abs().saturating_add((r.1.saturating_mul(k) - y).saturating_abs())).min().unwrap_or(i32::MAX);
+                        twins.push((off.saturating_add(away), top));
+                        continue;
+                    }
+                    if !mine && !same_title { continue }
+                    let score = if same_title { off / 4 } else { off };
+                    if best.map(|b| score < b.0).unwrap_or(true) { best = Some((score, top)) }
+                }
+            }
+            twins.sort_by_key(|t| t.0);
+            match twins.as_slice() {
+                [] => Ok(best.map(|b| b.1)),
+                [one] => Ok(Some(one.1)),
+                [first, second, ..] if second.0.saturating_sub(first.0) > 16 => Ok(Some(first.1)),
+                _ => Err(()),
+            }
+        }
+    }
+    /// Everything showing under `root`, in reading order, in screen pixels.
+    /// `content` is the window without client-side shadows.
+    pub fn nodes(&self, root: O, content: (i32, i32, i32)) -> Vec<Node> {
+        let (cx, cy, window_width) = content;
+        // GTK4 reports every screen position as 0,0: use window positions and add the origin ourselves
+        let relative = !self.any_screen_position(root);
+        let (kind, ox, oy) = if relative { (1, cx, cy) } else { (0, 0, 0) };
+        let wide = self.extents_in(root, kind).2;
+        let k = if wide > 0 { ((window_width as f64 / wide as f64).round() as i32).max(1) } else { 1 };
+        let mut out = vec![];
+        let mut cut = false;
+        let (started, mut last, mut slow) = (std::time::Instant::now(), std::time::Instant::now(), 0);
+        let mut stack = vec![(0usize, root, k)];
+        while let Some((depth, n, mut k)) = stack.pop() {
+            if out.len() >= 4000 { cut = true; break }
+            let showing = depth == 0 || self.has_state(n, SHOWING);
+            if !showing && !(self.has_state(n, VISIBLE) && (self.include_hidden.get() || unsafe { (self.count)(n, std::ptr::null_mut()) } > 0)) { continue }
+            // an app that stops answering costs one timeout per question: give up instead of walking on
+            if last.elapsed().as_millis() > 700 { slow += 1 }
+            last = std::time::Instant::now();
+            if slow >= 3 || started.elapsed().as_secs() >= 20 {
+                println!("NOTE this app is answering very slowly, so reading stopped early: what is listed is incomplete");
+                break;
+            }
+            let r = self.extents_in(n, kind);
+            // GTK parks what is not shown (other tabs, scrolled-out rows) at the lowest integer
+            // a container can carry it while its children are on screen, so keep walking
+            let parked = !self.include_hidden.get() && (!showing || depth > 0 && (r.0 < -1_000_000 || r.1 < -1_000_000));
+            // Electron reports web content in screen pixels although its frame uses logical ones
+            if r.2 > 0 && r.2 * k > window_width * 6 / 5 && unsafe { take((self.role)(n, std::ptr::null_mut())) } == "document web" {
+                k = ((window_width as f64 / r.2 as f64).round() as i32).max(1);
+            }
+            unsafe {
+                if !parked { out.push(Node { obj: n, depth, role: take((self.role)(n, std::ptr::null_mut())),
+                    name: self.label(n), rect: (ox.saturating_add(r.0.saturating_mul(k)), oy.saturating_add(r.1.saturating_mul(k)), r.2 * k, r.3 * k) }) }
+                if (self.count)(n, std::ptr::null_mut()) > 300 || depth >= 40 && (self.count)(n, std::ptr::null_mut()) > 0 { cut = true }
+                if depth < 40 { for c in self.children(n).into_iter().rev() { stack.push((depth + 1, c, k)) } }
+            }
+        }
+        if cut && !CUT_SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            println!("NOTE this window is too big to read whole: some controls are left out. Use shot, or scroll and read again.");
+        }
+        out
+    }
+    /// The control's own name, else the text of the label that points at it.
+    unsafe fn label(&self, n: O) -> String {
+        let own = take((self.name)(n, std::ptr::null_mut()));
+        if !own.is_empty() || !matches!(take((self.role)(n, std::ptr::null_mut())).as_str(), "text" | "entry" | "spin button" | "combo box" | "slider" | "list" | "table") { return own }
+        let set = (self.relations)(n, std::ptr::null_mut());
+        if set.is_null() { return own }
+        let mut parts = vec![];
+        for i in 0..(*set).len.min(16) as usize {
+            let rel = *(*set).data.add(i);
+            if (self.rel_type)(rel) != 2 { continue } // labelled-by
+            let target = (self.rel_target)(rel, 0);
+            if !target.is_null() && take((self.role)(target, std::ptr::null_mut())) != "password text" {
+                parts.push(take((self.name)(target, std::ptr::null_mut())));
+            }
+        }
+        parts.retain(|p| !p.is_empty());
+        parts.join(" ")
+    }
+    /// Ask for a control to be scrolled into view: the toolkit's own request first, else its scroll bars.
+    pub fn reveal(&self, n: &Node, view: (i32, i32, i32, i32)) {
+        unsafe {
+            let c = (self.component)(n.obj);
+            if !c.is_null() && (self.scroll_to)(c, 0, std::ptr::null_mut()) != 0 { return }
+            for (state, axis) in [(VERTICAL, 1), (HORIZONTAL, 0)] {
+                let Some(bar) = self.scroll_bar(n.obj, state) else { continue };
+                let value = (self.value_iface)(bar);
+                let (min, max) = ((self.min_value)(value, std::ptr::null_mut()), (self.max_value)(value, std::ptr::null_mut()));
+                let span = if axis == 1 { view.3 } else { view.2 };
+                // GTK gives no position for what is scrolled out, so step along until the control has one
+                let mut to = min;
+                for _ in 0..80 {
+                    let r = self.rect(n.obj);
+                    let at = if axis == 1 { r.1 } else { r.0 };
+                    if at > -1_000_000 { break }
+                    crate::held::mark_sent();
+                    (self.set_value)(value, to, std::ptr::null_mut());
+                    crate::x::sleep(60);
+                    if to >= max { break }
+                    to = (to + span as f64 / 4.0).min(max);
+                }
+                // then centre it
+                let r = self.rect(n.obj);
+                let (at, size) = if axis == 1 { (r.1, r.3) } else { (r.0, r.2) };
+                if at <= -1_000_000 { continue }
+                let k = (n.rect.2.max(1) / r.2.max(1)).max(1);
+                let middle = if axis == 1 { view.1 + view.3 / 2 } else { view.0 + view.2 / 2 };
+                let off = at * k + size * k / 2 - middle;
+                if off.abs() > span / 3 {
+                    let now = (self.get_value)(value, std::ptr::null_mut());
+                    crate::held::mark_sent();
+                    (self.set_value)(value, (now + (off / k) as f64).clamp(min, max), std::ptr::null_mut());
+                }
+            }
+        }
+    }
+    /// The nearest scroll bar of that direction around a control.
+    unsafe fn scroll_bar(&self, from: O, direction: c_int) -> Option<O> {
+        let mut at = from;
+        for _ in 0..24 {
+            at = (self.parent)(at, std::ptr::null_mut());
+            if at.is_null() { break }
+            let hit = self.children(at).into_iter().find(|&c| !(self.value_iface)(c).is_null() && self.has_state(c, direction)
+                && take((self.role)(c, std::ptr::null_mut())) == "scroll bar");
+            if hit.is_some() { return hit }
+        }
+        None
+    }
+    /// (name, key binding, aria key shortcut) of everything under `root`, showing or not.
+    pub fn bindings(&self, root: O) -> Vec<(String, String, String)> {
+        let (mut out, mut stack, mut visited) = (vec![], vec![(0usize, root)], 0);
+        let started = std::time::Instant::now();
+        while let Some((depth, n)) = stack.pop() {
+            visited += 1;
+            if visited > 6000 || started.elapsed().as_secs() >= 15 { println!("NOTE the app is large: the list may be incomplete"); break }
+            unsafe {
+                let action = (self.action_iface)(n);
+                let keys = if action.is_null() { String::new() } else { take((self.key_binding)(action, 0, std::ptr::null_mut())) };
+                let mut extra = String::new();
+                let attrs = (self.attributes)(n, std::ptr::null_mut());
+                if !attrs.is_null() {
+                    for i in 0..(*attrs).len.min(40) as usize {
+                        let a = CStr::from_ptr(*(*attrs).data.add(i) as *const c_char).to_string_lossy();
+                        if let Some(v) = a.strip_prefix("keyshortcuts:") { extra = v.to_string(); }
+                    }
+                }
+                let name = take((self.name)(n, std::ptr::null_mut()));
+                if !name.is_empty() || !extra.is_empty() { out.push((name, keys, extra)); }
+                if depth < 40 { for c in self.children(n).into_iter().rev() { stack.push((depth + 1, c)) } }
+            }
+        }
+        out
+    }
+    /// Start counting the app's own change events (dropped by the registry when this process exits).
+    pub fn watch(&self, pid: u32) {
+        WATCHED_PID.store(pid, std::sync::atomic::Ordering::Relaxed);
+        let _ = PID_OF.set(self.pid);
+        unsafe {
+            let l = (self.listener_new)(on_event, std::ptr::null_mut(), std::ptr::null_mut());
+            for kind in [&b"object:children-changed\0"[..], b"object:property-change\0", b"object:state-changed:busy\0", b"object:state-changed:showing\0", b"object:text-changed\0"] {
+                (self.listen)(l, kind.as_ptr().cast(), std::ptr::null_mut());
+            }
+        }
+    }
+    /// Deliver pending events and say how many the app has sent so far.
+    pub fn events(&self) -> u64 {
+        unsafe { for _ in 0..200 { if (self.iterate)(std::ptr::null_mut(), 0) == 0 { break } } }
+        EVENTS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn any_screen_position(&self, root: O) -> bool {
+        let mut queue = std::collections::VecDeque::from([root]);
+        for _ in 0..60 {
+            let Some(n) = queue.pop_front() else { break };
+            let r = self.rect(n);
+            if r.0 != 0 || r.1 != 0 { return true }
+            unsafe { queue.extend(self.children(n)) }
+        }
+        false
+    }
+    pub fn text(&self, n: &Node) -> String {
+        if n.role == "password text" { return "<hidden>".into() }
+        unsafe {
+            let i = (self.text_iface)(n.obj);
+            if i.is_null() { return String::new() }
+            let all = (self.chars)(i, std::ptr::null_mut());
+            let len = all.clamp(0, 200);
+            if len == 0 { return String::new() }
+            let mut t = take((self.text)(i, 0, len, std::ptr::null_mut()));
+            if all > len { t.push('…'); } // say when there is more
+            t
+        }
+    }
+    pub fn actionable(&self, n: &Node) -> bool { unsafe { !(self.action_iface)(n.obj).is_null() } }
+    pub fn do_action(&self, n: &Node, index: usize) -> bool {
+        crate::held::mark_sent();
+        unsafe { let a = (self.action_iface)(n.obj); !a.is_null() && (self.act)(a, index as c_int, std::ptr::null_mut()) != 0 }
+    }
+    pub fn actions(&self, n: &Node) -> Vec<String> {
+        unsafe {
+            let a = (self.action_iface)(n.obj);
+            if a.is_null() { return vec![] }
+            (0..(self.n_actions)(a, std::ptr::null_mut()).clamp(0, 20)).map(|i| take((self.action_name)(a, i, std::ptr::null_mut()))).collect()
+        }
+    }
+    /// The whole text of a field, including what rich editors keep in child elements.
+    pub fn field_text(&self, obj: O) -> Option<String> {
+        unsafe {
+            let i = (self.text_iface)(obj);
+            let own = if i.is_null() { None } else {
+                let len = (self.chars)(i, std::ptr::null_mut()).clamp(0, 2_000_000);
+                Some(if len == 0 { String::new() } else { take((self.text)(i, 0, len, std::ptr::null_mut())) })
+            };
+            match own {
+                Some(t) if !t.contains('\u{fffc}') => Some(t),
+                None => None,
+                Some(_) => Some(self.children(obj).into_iter().filter_map(|c| self.field_text(c)).collect::<Vec<_>>().join("\n")),
+            }
+        }
+    }
+    pub fn settable(&self, n: &Node) -> Option<bool> {
+        unsafe {
+            if !(self.edit_iface)(n.obj).is_null() { Some(true) } else if !(self.value_iface)(n.obj).is_null() { Some(false) } else { None }
+        }
+    }
+    /// Put text in at the caret without any key events. False when this field cannot take it that way:
+    /// read-only, or with a selection (keys would replace it, an insert would not).
+    pub fn insert_at_caret(&self, n: &Node, text: &str) -> bool {
+        let Ok(c) = std::ffi::CString::new(text) else { return false };
+        if !self.has_state(n.obj, EDITABLE) { return false }
+        unsafe {
+            let (t, e) = ((self.text_iface)(n.obj), (self.edit_iface)(n.obj));
+            if t.is_null() || e.is_null() || (self.selections)(t, std::ptr::null_mut()) > 0 { return false }
+            let at = (self.caret)(t, std::ptr::null_mut());
+            if at < 0 { return false }
+            crate::held::mark_sent();
+            if (self.insert)(e, at, c.as_ptr(), text.len() as c_int, std::ptr::null_mut()) == 0 { return false }
+            (self.set_caret)(t, at + text.chars().count() as c_int, std::ptr::null_mut());
+            true
+        }
+    }
+    pub fn set_text(&self, n: &Node, value: &str) -> bool {
+        let Ok(c) = std::ffi::CString::new(value) else { return false };
+        crate::held::mark_sent();
+        unsafe { let i = (self.edit_iface)(n.obj); !i.is_null() && (self.set_contents)(i, c.as_ptr(), std::ptr::null_mut()) != 0 }
+    }
+    pub fn set_number(&self, n: &Node, value: f64) -> bool {
+        crate::held::mark_sent();
+        unsafe { let i = (self.value_iface)(n.obj); !i.is_null() && (self.set_value)(i, value, std::ptr::null_mut()) != 0 }
+    }
+    pub fn number(&self, n: &Node) -> f64 {
+        unsafe { let i = (self.value_iface)(n.obj); if i.is_null() { f64::NAN } else { (self.get_value)(i, std::ptr::null_mut()) } }
+    }
+    pub fn apps(&self) -> Vec<String> {
+        unsafe { self.children((self.desktop)(0)).into_iter().map(|a| take((self.name)(a, std::ptr::null_mut()))).collect() }
+    }
+}
+
+/// libatspi opens a private connection into every app it reads, and the app never closes its end when we
+/// exit (3 files each time). After about 340 reads a desktop hits its open-file limit and the session dies.
+/// This takes the place of libdbus's function for libatspi only to refuse those, so reading goes over the
+/// shared accessibility bus. Exported to shared libraries by build.rs.
+#[no_mangle]
+pub unsafe extern "C" fn dbus_connection_open_private(address: *const c_char, error: *mut c_void) -> *mut c_void {
+    if !address.is_null() && std::ffi::CStr::from_ptr(address).to_bytes().windows(9).any(|w| w == b"/at-spi2-") {
+        // the caller reads the reason, so a refusal has to carry one
+        let set = sym(b"dbus_set_error_const\0");
+        if !set.is_null() && !error.is_null() {
+            let set: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) = std::mem::transmute(set);
+            set(error, b"org.freedesktop.DBus.Error.FileNotFound\0".as_ptr().cast(), b"direct app connections are not used\0".as_ptr().cast());
+        }
+        return std::ptr::null_mut();
+    }
+    let real = sym(b"dbus_connection_open_private\0");
+    if real.is_null() { return std::ptr::null_mut() }
+    let real: unsafe extern "C" fn(*const c_char, *mut c_void) -> *mut c_void = std::mem::transmute(real);
+    real(address, error)
+}
+
+unsafe fn sym(name: &[u8]) -> *mut c_void {
+    let lib = libc::dlopen(b"libdbus-1.so.3\0".as_ptr().cast(), libc::RTLD_NOW);
+    if lib.is_null() { std::ptr::null_mut() } else { libc::dlsym(lib, name.as_ptr().cast()) }
+}
+
+/// libatspi warns once per app about the refusal above. Drop exactly that warning and pass on the rest.
+unsafe extern "C" fn dbind_log(domain: *const c_char, level: c_int, message: *const c_char, default: *mut c_void) {
+    if !message.is_null() && std::ffi::CStr::from_ptr(message).to_bytes().ends_with(b"direct app connections are not used") { return }
+    let default: unsafe extern "C" fn(*const c_char, c_int, *const c_char, *mut c_void) = std::mem::transmute(default);
+    default(domain, level, message, std::ptr::null_mut());
+}
+fn hush_refusal() {
+    unsafe {
+        let lib = libc::dlopen(b"libglib-2.0.so.0\0".as_ptr().cast(), libc::RTLD_NOW);
+        if lib.is_null() { return }
+        let (set, default) = (libc::dlsym(lib, b"g_log_set_handler\0".as_ptr().cast()), libc::dlsym(lib, b"g_log_default_handler\0".as_ptr().cast()));
+        if set.is_null() || default.is_null() { return }
+        type Handler = unsafe extern "C" fn(*const c_char, c_int, *const c_char, *mut c_void);
+        let set: unsafe extern "C" fn(*const c_char, c_int, Handler, *mut c_void) -> u32 = std::mem::transmute(set);
+        set(b"dbind\0".as_ptr().cast(), 1 << 4, dbind_log, default); // 1 << 4 = G_LOG_LEVEL_WARNING
+    }
+}

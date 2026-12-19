@@ -1,0 +1,1050 @@
+mod a11y;
+mod error;
+mod glow;
+mod held;
+mod json;
+mod mcp;
+mod run;
+mod shortcuts;
+mod x;
+
+use a11y::A11y;
+use error::{Fail, R};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::process::{Command, Stdio};
+use x::{sleep, Rect, X};
+
+pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinates are screen pixels.
+  doctor                               check this machine
+  begin | end                          hold / release control (blue glow)
+  launch -- PROGRAM [ARGS]             open an app, only after the warning has been shown
+  windows                              list windows with ids
+  tree    --id ID [--compact [--changes]] [--match W] [--max N]
+                                       read controls and text; --compact = controls only, centre points;
+                                       --changes = only what differs from the last --compact
+  wait    --id ID [--text T | --gone T] [--timeout S]   until text appears/goes, or the window stops changing
+  press   --id ID --match NAME [--role R] [--action A]   do a control's action without the pointer
+  set     --id ID [--match NAME] --value V   write a field or slider directly (default: the focused one)
+  shot    [--id ID] [--out f.png] [--max-width 1280]
+  type    --id ID --text T             never presses Enter
+  paste   --id ID (--text T | --file F) [--keys ctrl+v]
+  key     --id ID --keys \"ctrl+s enter\"
+  shortcuts [--id ID] [--match W]      keyboard shortcuts of the desktop, or of one app, in `key --keys` form
+  hover   --id ID (--x N --y N | --match NAME)   point without clicking (tooltips, hover menus)
+  run     [--name N] [--check CMD] -- script    record a script's steps, check the result, notify
+  runs | report [--id RUN | --name N]  past runs; an HTML report of one
+  (also: click --mod ctrl+shift --triple, scroll --mod ctrl, key --hold SECONDS, shot --region x,y,w,h)
+  click   --id ID (--x N --y N | --match NAME [--role R]) [--button 3] [--double]
+  drag    --id ID --x N --y N --x2 N --y2 N
+  scroll  --id ID --amount N [--x N --y N]     positive = up
+  tile    --id ID --to left|right|top|bottom|full
+  move    --id ID --x N --y N --width N --height N
+  focus | maximize | minimize | close  --id ID
+  workspace --to N
+A window may be given as --title TEXT instead of --id.";
+
+const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index"]),
+    ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index"]),
+    ("wait", &["id", "title", "text", "gone", "timeout"]), ("set", &["id", "title", "match", "role", "value", "index"]),
+    ("shot", &["id", "title", "out", "max-width", "region"]), ("type", &["id", "title", "text", "direct"]),
+    ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
+    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple"]), ("drag", &["id", "title", "x", "y", "x2", "y2"]),
+    ("scroll", &["id", "title", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
+    ("move", &["id", "title", "x", "y", "width", "height"]), ("focus", &["id", "title"]),
+    ("maximize", &["id", "title"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
+
+struct Args { cmd: String, opt: HashMap<String, String> }
+
+impl Args {
+    fn parse(v: Vec<String>) -> R<Args> {
+        let usage = |f: Fail| f.next("run with no arguments to see the full usage");
+        let cmd = v[0].clone();
+        let Some((_, allowed)) = COMMANDS.iter().find(|c| c.0 == cmd) else {
+            return Err(usage(Fail::new("UNKNOWN_COMMAND", format!("there is no command {cmd:?}"))
+                .found(format!("commands: {}", COMMANDS.iter().map(|c| c.0).collect::<Vec<_>>().join(" ")))));
+        };
+        let mut opt = HashMap::new();
+        let mut i = 1;
+        while i < v.len() {
+            let Some(k) = v[i].strip_prefix("--").filter(|k| allowed.contains(k)) else {
+                return Err(usage(Fail::new("UNKNOWN_OPTION", format!("{cmd} does not take {:?}", v[i]))
+                    .found(format!("options for {cmd}: {}", allowed.iter().map(|a| format!("--{a}")).collect::<Vec<_>>().join(" ")))));
+            };
+            if k == "double" || k == "compact" || k == "changes" || k == "sideways" || k == "direct" || k == "json" || k == "triple" { opt.insert(k.into(), String::new()); i += 1; continue }
+            let val = v.get(i + 1).ok_or_else(|| usage(Fail::new("MISSING_VALUE", format!("--{k} needs a value"))))?;
+            opt.insert(k.into(), val.clone());
+            i += 2;
+        }
+        Ok(Args { cmd, opt })
+    }
+    fn get(&self, k: &str) -> Option<&str> { self.opt.get(k).map(|s| s.as_str()) }
+    fn need(&self, k: &str) -> R<&str> {
+        self.get(k).ok_or_else(|| Fail::new("MISSING_OPTION", format!("{} needs --{k}", self.cmd)).next("run with no arguments to see the full usage"))
+    }
+    fn num(&self, k: &str) -> R<i32> {
+        let v = self.need(k)?;
+        v.parse().map_err(|_| Fail::new("NOT_A_NUMBER", format!("--{k} must be a whole number, got {v:?}")).next("pass pixel values without units or decimals"))
+    }
+}
+
+fn listing(s: &X) -> Vec<(u32, Rect, String)> {
+    // managed windows (the taskbar included), then open menus and launchers
+    let managed = s.windows().into_iter().filter_map(|w| s.geometry(w).ok().map(|g| (w, g, s.title(w))))
+        .filter(|(_, g, _)| g.w > 20 && g.h > 20);   // small dialogs are real windows
+    let popups = s.popups().into_iter().filter_map(|w| s.geometry(w).ok().map(|g| (w, g, format!("(popup) {}", s.title(w)))))
+        .filter(|(_, g, _)| g.w > 60 && g.h > 40);
+    managed.chain(popups).filter(|(_, _, t)| !t.ends_with(glow::TITLE)).collect()
+}
+fn lines(v: &[(u32, Rect, String)]) -> String {
+    v.iter().map(|(w, g, t)| format!("{w}  {}  {t:?}", g.text())).collect::<Vec<_>>().join("\n      ")
+}
+
+fn target(s: &X, a: &Args) -> R<u32> {
+    let all = listing(s);
+    if let Some(id) = a.get("id") {
+        let n = id.strip_prefix("0x").map(|h| u32::from_str_radix(h, 16)).unwrap_or_else(|| id.parse());
+        return match n.ok().filter(|n| s.windows().contains(n) || s.is_popup(*n)) {
+            Some(w) => Ok(w),
+            None => Err(Fail::new("NO_SUCH_WINDOW", format!("no open window has id {id:?}; it may have closed or been reopened"))
+                .found(format!("open now:\n      {}", lines(&all))).next("retry with one of these ids")),
+        };
+    }
+    let Some(t) = a.get("title") else {
+        return Err(Fail::new("NO_TARGET", format!("{} needs --id or --title", a.cmd)).found(format!("open now:\n      {}", lines(&all))));
+    };
+    let hit: Vec<_> = all.iter().filter(|w| w.2.to_lowercase().contains(&t.to_lowercase())).cloned().collect();
+    match hit.len() {
+        1 => Ok(hit[0].0),
+        0 => Err(Fail::new("WINDOW_NOT_FOUND", format!("no window title contains {t:?}"))
+            .found(format!("open now (current workspace and others):\n      {}", lines(&all)))
+            .next("retry with --id from this list; if the app is not there, start it and wait a few seconds")),
+        n => Err(Fail::new("AMBIGUOUS_TITLE", format!("{n} windows match {t:?}; guessing could act on the wrong one"))
+            .found(format!("matches:\n      {}", lines(&hit))).next("retry with --id")),
+    }
+}
+
+fn on_target(s: &X, w: u32, px: i32, py: i32) -> R<()> {
+    let rects = s.own_rects(w)?;
+    if rects.iter().any(|r| r.has(px, py)) {
+        // inside our window, but something else may be lying on top of that spot
+        let in_popup = rects.iter().skip(1).any(|r| r.has(px, py));
+        return match s.window_at(px, py) {
+            Some(top) if !in_popup && top != w => Err(Fail::new("COVERED", format!("another window is on top of {px},{py}; nothing was sent"))
+                .found(format!("on top: {top} ({:?})", s.title(top)))
+                .next(format!("`move` or `tile` window {w} clear of it, or `minimize --id {top}` if that is yours to hide"))),
+            _ => Ok(()),
+        };
+    }
+    let (sw, sh) = s.screen_size();
+    let at = s.window_at(px, py).map(|o| format!("that point belongs to {o} ({:?})", s.title(o))).unwrap_or_else(|| "nothing of yours is at that point".into());
+    let mut f = Fail::new("NOT_ON_TARGET", format!("{px},{py} is outside the target window; nothing was sent"))
+        .found(format!("target covers {}; screen is {sw}x{sh}", rects[0].text())).found(at);
+    if px <= rects[0].w && py <= rects[0].h { f = f.found("the point fits inside the window's size: you may have used window-relative or screenshot coordinates"); }
+    Err(f.next("convert screenshot pixels with the formula `shot` prints, or take coordinates from `tree`"))
+}
+
+/// `--mod ctrl+shift` as key symbols: modifiers only.
+fn modifiers(a: &Args) -> R<Vec<u32>> {
+    let Some(m) = a.get("mod") else { return Ok(vec![]) };
+    m.split('+').map(|n| match n.to_lowercase().as_str() {
+        "ctrl" | "control" => Ok(0xffe3), "shift" => Ok(0xffe1), "alt" => Ok(0xffe9), "super" => Ok(0xffeb),
+        other => Err(Fail::new("NOT_A_MODIFIER", format!("{other:?} cannot be held for a click or scroll")).next("use ctrl, shift, alt or super, joined with +")),
+    }).collect()
+}
+
+/// "ctrl+shift+t" -> its key names; "ctrl++" and "+" mean the plus key itself.
+fn parts(combo: &str) -> Vec<&str> {
+    match combo.strip_suffix('+') {
+        Some(rest) if rest.is_empty() || rest.ends_with('+') => rest.split('+').filter(|p| !p.is_empty()).chain(["+"]).collect(),
+        _ => combo.split('+').collect(),
+    }
+}
+
+fn keysym(name: &str) -> R<u32> {
+    let l = name.to_lowercase();
+    Ok(match l.as_str() {
+        "ctrl" | "control" => 0xffe3, "shift" => 0xffe1, "alt" => 0xffe9, "super" | "win" | "meta" => 0xffeb,
+        "enter" | "return" => 0xff0d, "esc" | "escape" => 0xff1b, "tab" => 0xff09, "backspace" => 0xff08,
+        "delete" | "del" => 0xffff, "space" => 0x20, "left" => 0xff51, "up" => 0xff52, "right" => 0xff53, "down" => 0xff54,
+        "cmd" | "command" => 0xffe3, "option" => 0xffe9, "altgr" => 0xfe03, "menu" | "contextmenu" => 0xff67,
+        "capslock" => 0xffe5, "numlock" => 0xff7f, "scrolllock" => 0xff14, "pause" => 0xff13, "plus" => 0x2b, "minus" => 0x2d,
+        "arrowleft" => 0xff51, "arrowup" => 0xff52, "arrowright" => 0xff53, "arrowdown" => 0xff54, "pgup" => 0xff55, "pgdn" => 0xff56,
+        "kp_enter" => 0xff8d, "kp_add" => 0xffab, "kp_subtract" => 0xffad, "kp_multiply" => 0xffaa, "kp_divide" => 0xffaf, "kp_decimal" => 0xffae,
+        k if k.len() == 4 && k.starts_with("kp_") && k.as_bytes()[3].is_ascii_digit() => 0xffb0 + u32::from(k.as_bytes()[3] - b'0'),
+        "volumeup" => 0x1008_ff13, "volumedown" => 0x1008_ff11, "mute" => 0x1008_ff12, "playpause" => 0x1008_ff14,
+        "nexttrack" => 0x1008_ff17, "prevtrack" => 0x1008_ff16, "brightnessup" => 0x1008_ff02, "brightnessdown" => 0x1008_ff03,
+        "home" => 0xff50, "end" => 0xff57, "pageup" => 0xff55, "pagedown" => 0xff56, "print" => 0xff61, "insert" => 0xff63,
+        _ => {
+            if let Some(n) = l.strip_prefix('f').and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=24).contains(n)) { 0xffbd + n }
+            else if l.chars().count() == 1 { l.chars().next().unwrap() as u32 }
+            else {
+                return Err(Fail::new("UNKNOWN_KEY", format!("{name:?} is not a key name"))
+                    .found("known: ctrl shift alt super enter esc tab backspace delete space arrows home end pageup pagedown insert print f1-f24 menu capslock kp_0..kp_9 kp_enter volumeup volumedown mute playpause and single characters")
+                    .next("join with + for chords, separate presses with spaces; use `type` or `paste` for words"));
+            }
+        }
+    })
+}
+
+fn paste_keys(s: &X, w: u32) -> String {
+    let cls = s.class(w);
+    if cls.contains("kitty") {
+        let conf = std::env::var("HOME").ok().and_then(|h| std::fs::read_to_string(h + "/.config/kitty/kitty.conf").ok()).unwrap_or_default();
+        if conf.lines().any(|l| l.starts_with("map ctrl+v paste_from_clipboard")) { return "ctrl+v".into() }
+        return "ctrl+shift+v".into();
+    }
+    if ["terminal", "ptyxis", "alacritty", "tilix", "konsole"].iter().any(|t| cls.contains(t)) { "ctrl+shift+v".into() } else { "ctrl+v".into() }
+}
+
+fn serve_clipboard(text: &str) -> R<()> {
+    let fail = |e: std::io::Error| Fail::new("CLIPBOARD_HELPER", "could not start the clipboard helper; nothing was pasted").found(e.to_string()).next("use `type` for short text");
+    let mut child = Command::new(std::env::current_exe().map_err(fail)?).arg("__clip")
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(fail)?;
+    child.stdin.take().unwrap().write_all(text.as_bytes()).map_err(fail)?;
+    Ok(())
+}
+
+fn paste(s: &X, w: u32, text: &str, keys: Option<&str>) -> R<()> {
+    if text.len() > 1 << 20 {
+        return Err(Fail::new("TEXT_TOO_LARGE", format!("{} bytes is more than the 1 MiB paste limit", text.len())).next("write the file to disk and open it in the app instead"));
+    }
+    s.focus(w)?;
+    let had_nothing = s.owner(s.atom("CLIPBOARD")?) == 0;
+    let old = s.clipboard_get()?;
+    serve_clipboard(text)?;
+    let mut ok = false;
+    for _ in 0..20 { sleep(30); if s.clipboard_get()?.as_deref() == Some(text) { ok = true; break } }
+    if !ok {
+        return Err(Fail::new("CLIPBOARD_MISMATCH", "the clipboard did not hold the text, so nothing was pasted")
+            .found("a clipboard manager may be overriding it").next("retry once; if it repeats, use `type`"));
+    }
+    s.focus(w)?;
+    let combo = keys.map(String::from).unwrap_or_else(|| paste_keys(s, w));
+    let syms = parts(&combo).into_iter().map(keysym).collect::<R<Vec<_>>>()?;
+    s.chord(&syms)?;
+    sleep(500);
+    let had_other = old.is_none() && s.owner(s.atom("CLIPBOARD")?) != 0 && !had_nothing;
+    serve_clipboard(old.as_deref().unwrap_or(""))?;   // never leave the pasted text behind
+    if had_other { println!("NOTE the previous clipboard was not text and could not be kept") }
+    println!("PASTED {} chars with {combo} (no Enter sent)", text.chars().count());
+    Ok(())
+}
+
+/// libatspi prints its own warnings to stderr; keep them out of our error messages.
+fn quietly<T>(f: impl FnOnce() -> T) -> T {
+    unsafe {
+        let saved = libc::dup(2);
+        let null = libc::open(b"/dev/null\0".as_ptr().cast(), libc::O_WRONLY);
+        libc::dup2(null, 2);
+        let r = f();
+        libc::dup2(saved, 2);
+        libc::close(saved); libc::close(null);
+        r
+    }
+}
+
+fn access(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
+    quietly(|| read_access(s, w))
+}
+
+fn root_of(s: &X, w: u32) -> R<(A11y, *mut std::os::raw::c_void)> {
+    let a = A11y::load()?;
+    let g = s.content(w)?;
+    let root = a.root(&s.title(w), s.pid(w), (g.x, g.y, g.w, g.h)).ok().flatten()
+        .ok_or_else(|| Fail::new("NO_ACCESSIBILITY", "this app does not expose its controls").next("`hand tree --id` on it says why"))?;
+    Ok((a, root))
+}
+
+fn read_access(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
+    let owner = s.pid(w);
+    let state = std::fs::read_to_string(format!("/proc/{owner}/stat")).ok().and_then(|t| t.rsplit(')').next().and_then(|r| r.trim().chars().next()));
+    if matches!(state, Some('T' | 't')) {
+        return Err(Fail::new("APP_NOT_ANSWERING", format!("the app behind window {w} is paused (stopped process {owner}), so nothing was read or sent"))
+            .next("ask the user to resume it, or close it if they agree"));
+    }
+    let a = A11y::load()?;
+    let title = s.title(w);
+    let g = s.content(w)?;
+    let found = a.root(&title, s.pid(w), (g.x, g.y, g.w, g.h)).map_err(|()| Fail::new("TWIN_WINDOWS", format!("two windows of this app are both titled {title:?} and cannot be told apart, so none was read"))
+        .next("use `shot` and `click`, or `move` one of them elsewhere and retry"))?;
+    let Some(root) = found else {
+        let maps = std::fs::read_to_string(format!("/proc/{owner}/maps")).unwrap_or_default();
+        let exe = std::fs::read_link(format!("/proc/{owner}/exe")).ok();
+        let chromium = exe.and_then(|e| e.parent().map(|d| d.join("chrome_100_percent.pak").exists())).unwrap_or(false);
+        let mut f = Fail::new("NO_ACCESSIBILITY", format!("{title:?} does not expose its controls; `tree` and `press` cannot see it"));
+        let apps = a.apps();
+        if chromium { f = f.found("it is built on Chromium or Electron, which only exposes controls when started with --force-renderer-accessibility"); }
+        else if maps.contains("libQt") { f = f.found("it is a Qt app, which may need QT_ACCESSIBILITY=1 when started"); }
+        f = f.found(format!("apps that do expose them: {}", if apps.is_empty() { "none".into() } else { apps.join(", ") }));
+        let pid = s.pid(w);
+        if std::fs::read_to_string(format!("/proc/{pid}/cgroup")).map(|c| c.contains("/snap.")).unwrap_or(false) {
+            return Err(f.found(format!("process {pid} is a Snap package; its AppArmor confinement can block the accessibility bus, so restarting it does not help"))
+                .next("continue with `shot` and `click`")
+                .next("if controls by name are essential, ask the user about a non-Snap install of this app"));
+        }
+        f = match a11y::setting_on() {
+            Some(false) => f.found("the system accessibility setting is OFF")
+                .next("continue with `shot` and `click`")
+                .next("optionally ask the user to turn on Settings > Accessibility > Enable assistive technologies, run `gsettings set org.gnome.desktop.interface toolkit-accessibility true`, and restart the app"),
+            _ => f.found("the system accessibility setting is on, so this app was opened before it was turned on, or does not support it")
+                .next("continue with `shot` and `click`")
+                .next("if the app holds no unsaved work, ask the user whether to restart it; Chromium and Electron apps also need --force-renderer-accessibility"),
+        };
+        return Err(f);
+    };
+    let nodes = a.nodes(root, (g.x, g.y, g.w));
+    Ok((a, nodes))
+}
+
+const CONTROLS: &[&str] = &["text", "password text", "entry", "button", "push button", "toggle button", "check box",
+    "radio button", "combo box", "spin button", "slider", "link", "menu item", "page tab"];
+
+fn tree(s: &X, w: u32, a: &Args) -> R<()> {
+    let (ax, nodes) = access(s, w)?;
+    let want = a.get("match").map(|m| m.to_lowercase());
+    if a.get("compact").is_some() { return compact(s, w, a, &ax, &nodes, want) }
+    let max = if a.get("max").is_some() { a.num("max")? as usize } else { 200 };
+    let mut shown = 0;
+    for n in &nodes {
+        let text = ax.text(n);
+        if n.name.is_empty() && text.is_empty() && !CONTROLS.contains(&n.role.as_str()) { continue }
+        if let Some(m) = &want { if !format!("{} {text}", n.name).to_lowercase().contains(m) { continue } }
+        if shown == max { println!("... stopped at {max} lines; narrow with --match or raise --max"); break }
+        let mut line = format!("{}{} {:?}", "  ".repeat(n.depth.min(12)), n.role, n.name.chars().take(80).collect::<String>());
+        if !text.is_empty() && text != n.name { line += &format!(" text={text:?}") }
+        let (x, y, wd, h) = n.rect;
+        line += &format!(" @{x},{y} {wd}x{h}");
+        for (label, state) in [(" focused", a11y::FOCUSED), (" checked", a11y::CHECKED), (" selected", a11y::SELECTED)] {
+            if ax.has_state(n.obj, state) { line += label }
+        }
+        println!("{line}");
+        shown += 1;
+    }
+    if shown == 0 {
+        match want {
+            Some(m) => println!("NO_MATCH for {m:?} among {} elements. Next: run tree without --match, or scroll and retry.", nodes.len()),
+            None => println!("NOTHING_EXPOSED: the window has no readable controls. Next: use `shot`."),
+        }
+    }
+    Ok(())
+}
+
+/// One short line per usable control, with the point to click. Much cheaper to read than the full tree.
+/// Every control on screen, in reading order: (position in the node list, kind, label, centre).
+/// Their place in this list is the number `--index` takes, whatever --match or --max show.
+fn controls(ax: &A11y, nodes: &[a11y::Node], area: Rect) -> (Vec<(usize, &'static str, String, i32, i32)>, usize) {
+    let (mut out, mut outside) = (vec![], 0);
+    let mut seen = std::collections::HashSet::new();
+    for (i, n) in nodes.iter().enumerate() {
+        let short = match n.role.as_str() {
+            "button" | "push button" => "btn", "toggle button" => "toggle", "check box" => "check", "radio button" => "radio",
+            "text" | "entry" => "input", "password text" => "password", "combo box" => "combo", "spin button" => "spin",
+            "slider" => "slider", "link" => "link", "menu item" | "check menu item" | "radio menu item" => "item",
+            "menu" => "menu", "page tab" => "tab", "list item" | "tree item" | "table cell" => "row", _ => continue,
+        };
+        let (x, y, wd, h) = n.rect;
+        let (cx, cy) = (x.saturating_add(wd / 2), y.saturating_add(h / 2));
+        let label: String = n.name.chars().filter(|c| *c != '\u{fffc}').take(50).collect::<String>().trim().replace('\n', " ");
+        if label.is_empty() && !matches!(short, "input" | "password") { continue }
+        if wd <= 1 || h <= 1 || !area.has(cx, cy) { outside += 1; continue }
+        if !seen.insert((short, label.clone(), cx, cy)) { continue }
+        out.push((i, short, label, cx, cy));
+    }
+    let _ = ax;
+    (out, outside)
+}
+
+fn compact(s: &X, w: u32, a: &Args, ax: &A11y, nodes: &[a11y::Node], want: Option<String>) -> R<()> {
+    let max = if a.get("max").is_some() { a.num("max")? as usize } else { 80 };
+    let (all, outside) = controls(ax, nodes, s.geometry(w)?);
+    let (mut shown, mut more) = (0, 0);
+    let mut lines: Vec<String> = vec![];
+    for (k, (i, short, label, cx, cy)) in all.iter().enumerate() {
+        let n = &nodes[*i];
+        let text = if matches!(*short, "input" | "password") { ax.text(n) } else { String::new() };
+        if let Some(m) = &want { if !format!("{label} {text}").to_lowercase().contains(m) { continue } }
+        if shown == max { more += 1; continue }
+        let mut line = format!("{short} {label:?} {cx},{cy}");
+        let value = text.replace('\u{fffc}', "").trim().chars().take(60).collect::<String>();
+        if !value.is_empty() { line += &format!(" ={value:?}") }
+        if ax.has_state(n.obj, a11y::CHECKED) { line += " on" }
+        if ax.has_state(n.obj, a11y::FOCUSED) { line += " focus" }
+        line += &format!(" #{}", k + 1);
+        lines.push(line);
+        shown += 1;
+    }
+    let _ = std::fs::create_dir_all(glow::dir());
+    let _ = std::fs::write(glow::dir().join(format!("idx-{w}")), all.iter().map(|c| format!("{}\t{}", c.1, c.2)).collect::<Vec<_>>().join("\n"));
+    let cache = glow::dir().join(format!("tree-{w}"));
+    let before = std::fs::read_to_string(&cache).ok();
+    if want.is_none() {
+        let _ = std::fs::create_dir_all(glow::dir()); let _ = std::fs::write(&cache, lines.join("\n"));
+        // forget windows that have closed
+        let open = s.windows();
+        for f in std::fs::read_dir(glow::dir()).into_iter().flatten().flatten() {
+            let id = f.file_name().to_str().and_then(|n| n.strip_prefix("tree-").or_else(|| n.strip_prefix("idx-"))).and_then(|n| n.parse::<u32>().ok());
+            if id.map(|id| !open.contains(&id) && !s.is_popup(id)).unwrap_or(false) { let _ = std::fs::remove_file(f.path()); }
+        }
+    }
+    if let (true, Some(before)) = (a.get("changes").is_some(), before) {
+        // numbers shift when a control appears: compare without them
+        let bare = |l: &str| l.rsplit_once(" #").map(|p| p.0.to_string()).unwrap_or_else(|| l.to_string());
+        let old: std::collections::HashSet<String> = before.lines().map(bare).collect();
+        let new: std::collections::HashSet<String> = lines.iter().map(|l| bare(l)).collect();
+        for l in before.lines().filter(|l| !new.contains(&bare(l))) { println!("- {l}") }
+        for l in lines.iter().filter(|l| !old.contains(&bare(l))) { println!("+ {l}") }
+        if old == new { println!("NO_CHANGES in controls since the last --compact (plain text is not listed: use --match or shot)") }
+        return Ok(());
+    }
+    for l in &lines { println!("{l}") }
+    if more > 0 { println!("+{more} more (narrow with --match or raise --max)") }
+    if outside > 0 { println!("+{outside} scrolled out of view") }
+    if shown == 0 && more == 0 { println!("NO_CONTROLS shown. Next: tree without --compact, or shot.") }
+    Ok(())
+}
+
+fn refuse_claude(s: &X, w: u32) -> R<()> {
+    if s.class(w).contains("claude") {
+        return Err(Fail::new("REFUSED", "this is Claude's own window; its permission prompts and settings are the owner's to answer").next("ask the user to make that choice"));
+    }
+    Ok(())
+}
+
+fn no_modal(s: &X, w: u32) -> R<()> {
+    match s.modal_over(w) {
+        None => Ok(()),
+        Some(d) => Err(Fail::new("DIALOG_IN_FRONT", format!("a dialog is open in front of window {w}; nothing was sent"))
+            .found(format!("in front: {d} ({:?})", s.title(d))).next(format!("answer or close it first: tree --id {d} --compact"))),
+    }
+}
+
+/// The control `tree --compact` numbered, provided that number still means the same control.
+fn by_index(s: &X, w: u32, ax: &A11y, mut nodes: Vec<a11y::Node>, a: &Args) -> R<a11y::Node> {
+    let k = a.num("index")?.max(1) as usize;
+    let listed = std::fs::read_to_string(glow::dir().join(format!("idx-{w}"))).unwrap_or_default();
+    let then = listed.lines().nth(k - 1).map(String::from);
+    let (all, _) = controls(ax, &nodes, s.geometry(w)?);
+    let now = all.get(k - 1).map(|c| (c.0, format!("{}\t{}", c.1, c.2)));
+    match (then, now) {
+        (Some(then), Some((i, now))) if then == now => Ok(nodes.swap_remove(i)),
+        _ => Err(Fail::new("STALE_INDEX", format!("#{k} is not the control it was when listed; nothing was sent"))
+            .next(format!("list again with `tree --id {w} --compact` and use the new number"))),
+    }
+}
+
+/// Exactly one showing control with this name, looked up now so its position and state are current.
+fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn Fn(&a11y::Node) -> bool) -> R<a11y::Node> {
+    if a.get("index").is_some() {
+        let n = by_index(s, w, ax, nodes, a)?;
+        if !usable(&n) { return Err(Fail::new("CONTROL_NOT_USABLE", format!("{:?} cannot be used that way", n.name)).next("pick another command, or `click --x --y`")) }
+        if !ax.has_state(n.obj, a11y::SENSITIVE) { return Err(Fail::new("CONTROL_DISABLED", format!("{:?} is greyed out; acting on it would do nothing", n.name)).next("fill in or select whatever it depends on, then try again")) }
+        return Ok(n);
+    }
+    let name = a.need("match")?.to_lowercase();
+    let role = a.get("role");
+    let all: Vec<a11y::Node> = nodes.into_iter().filter(|n| usable(n)).collect();
+    let near: Vec<String> = all.iter().filter(|n| !n.name.is_empty() && n.name.to_lowercase().contains(&name))
+        .take(10).map(|n| format!("{} {:?}", n.role, n.name)).collect();
+    let mut hits: Vec<a11y::Node> = all.into_iter().filter(|n| n.name.to_lowercase() == name && role.map(|r| r == n.role).unwrap_or(true)).collect();
+    if hits.len() != 1 {
+        let f = if hits.is_empty() { Fail::new("CONTROL_NOT_FOUND", format!("no usable control is named exactly {name:?}")) }
+                else { Fail::new("AMBIGUOUS_CONTROL", format!("{} controls are named {name:?}", hits.len())) };
+        let f = if near.is_empty() { f.found("nothing similar is showing") } else { f.found(format!("candidates: {}", near.join("; "))) };
+        return Err(f.next(if hits.is_empty() { "use an exact name from `tree --compact`, or `scroll` to bring it into view" } else { "add --role, or `click` the coordinates `tree` shows" }));
+    }
+    let n = hits.remove(0);
+    if !ax.has_state(n.obj, a11y::SENSITIVE) {
+        return Err(Fail::new("CONTROL_DISABLED", format!("{:?} is greyed out; acting on it would do nothing", n.name))
+            .next("fill in or select whatever it depends on, check with `tree`, then try again"));
+    }
+    Ok(n)
+}
+
+fn press(s: &X, w: u32, a: &Args) -> R<()> {
+    refuse_claude(s, w)?;
+    let (ax, nodes) = access(s, w)?;
+    let n = find(s, w, &ax, nodes, a, &|n| ax.actionable(n))?;
+    let actions = ax.actions(&n);
+    let index = match a.get("action") {
+        None if matches!(n.role.as_str(), "text" | "entry") => actions.iter().position(|x| !x.eq_ignore_ascii_case("activate")).ok_or_else(||
+            Fail::new("WOULD_PRESS_ENTER", format!("the only action of the text field {:?} is Enter, which could submit it", n.name))
+                .next(format!("to type in it use `set` or `click --id {w} --match ...`; to really send Enter add --action activate")))?,
+        None => 0,
+        Some(want) => actions.iter().position(|x| x.eq_ignore_ascii_case(want)).ok_or_else(|| Fail::new("NO_SUCH_ACTION", format!("{:?} has no action {want:?}", n.name))
+            .found(format!("its actions: {}", actions.join(", "))).next("use one of those, or leave out --action"))?,
+    };
+    glow::acquire()?;
+    if !ax.do_action(&n, index) {
+        let (x, y, wd, h) = n.rect;
+        return Err(Fail::new("PRESS_UNCONFIRMED", "the app did not confirm the press; it may have declined it, or still be acting on it")
+            .next(format!("look first (tree or shot): only if nothing happened, click --id {w} --x {} --y {}", x + wd / 2, y + h / 2)));
+    }
+    println!("PRESSED {} {:?}{}", n.role, n.name, actions.get(index).map(|x| format!(" ({x})")).unwrap_or_default());
+    Ok(())
+}
+
+/// A named control's own "click" does the job without touching the pointer or the focus.
+/// False when it has none, or has to be scrolled to first: the pointer path then handles it.
+fn click_action(s: &X, w: u32, a: &Args) -> R<bool> {
+    refuse_claude(s, w)?;
+    no_modal(s, w)?;
+    let Ok((ax, nodes)) = access(s, w) else { return Ok(false) };
+    let n = match find(s, w, &ax, nodes, a, &|n| n.rect.2 > 1 && n.rect.3 > 1) {
+        Ok(n) => n,
+        Err(e) if e.code == "CONTROL_NOT_FOUND" => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let area = s.geometry(w)?;
+    if matches!(n.role.as_str(), "text" | "entry" | "password text") || !area.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2) { return Ok(false) }
+    let Some(i) = ax.actions(&n).iter().position(|x| x.eq_ignore_ascii_case("click") || x.eq_ignore_ascii_case("press")) else { return Ok(false) };
+    if !ax.do_action(&n, i) {
+        return Err(Fail::new("PRESS_UNCONFIRMED", "the app did not confirm the click; it may have declined it, or still be acting on it")
+            .next("look first (tree or shot): only if nothing happened, repeat without --direct"));
+    }
+    println!("CLICKED {} {:?} directly (pointer not moved)", n.role, n.name);
+    Ok(true)
+}
+
+/// Where a named control is right now; waits for it to stop moving.
+fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
+    refuse_claude(s, w)?;
+    let mut last = None;
+    let view = s.content(w)?;
+    let mut revealed = false;
+    for _ in 0..8 {
+        let (ax, nodes) = access(s, w)?;
+        let usable = |n: &a11y::Node| n.rect.2 > 1 && n.rect.3 > 1;
+        let inside = |n: &a11y::Node| view.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2);
+        let n = match find(s, w, &ax, nodes, a, &usable) {
+            Ok(n) if inside(&n) => n,
+            first => {
+                // not on screen: look among the controls scrolled out of view and bring it in
+                ax.include_hidden.set(true);
+                let root = ax.root(&s.title(w), s.pid(w), (view.x, view.y, view.w, view.h)).ok().flatten();
+                let all = root.map(|r| quietly(|| ax.nodes(r, (view.x, view.y, view.w)))).unwrap_or_default();
+                match find(s, w, &ax, all, a, &|_| true) {
+                    Ok(n) if !revealed => {
+                        quietly(|| ax.reveal(&n, (view.x, view.y, view.w, view.h)));
+                        revealed = true;
+                        sleep(300);
+                        continue;
+                    }
+                    other => first.and(other)?,
+                }
+            }
+        };
+        let at = (n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2);
+        if last == Some(at) { return Ok(at) }
+        last = Some(at);
+        sleep(80);
+    }
+    Err(Fail::new("CONTROL_MOVING", "the control keeps moving; nothing was clicked").next(format!("wait --id {w}, then try again")))
+}
+
+fn set(s: &X, w: u32, a: &Args) -> R<()> {
+    refuse_claude(s, w)?;
+    let value = a.need("value")?;
+    let (ax, nodes) = access(s, w)?;
+    let n = if a.get("match").is_some() || a.get("index").is_some() {
+        find(s, w, &ax, nodes, a, &|n| ax.settable(n).is_some())?
+    } else {
+        nodes.into_iter().find(|n| ax.has_state(n.obj, a11y::FOCUSED) && ax.settable(n).is_some()).ok_or_else(|| Fail::new("NO_FOCUSED_FIELD", "no settable field has the focus")
+            .next("click the field first, or name it with --match (see `tree --compact`)"))?
+    };
+    if n.role == "password text" {
+        return Err(Fail::new("PASSWORD_FIELD", "this tool does not write passwords").next("ask the user to type it"));
+    }
+    let text_field = ax.settable(&n) == Some(true) && !matches!(n.role.as_str(), "spin button" | "slider");
+    if text_field && !ax.has_state(n.obj, a11y::EDITABLE) {
+        return Err(Fail::new("READ_ONLY", format!("the {} {:?} is read-only; nothing was written", n.role, n.name)).next("check with `tree` which field takes input"));
+    }
+    glow::acquire()?;
+    let done = if text_field { ax.set_text(&n, value) } else {
+        let v: f64 = value.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or(()).map_err(|_| Fail::new("NOT_A_NUMBER", format!("{:?} takes a number, got {value:?}", n.name)))?;
+        ax.set_number(&n, v)
+    };
+    // some toolkits apply the value a moment later
+    let (mut got, mut same) = (String::new(), false);
+    for pause in [5, 25, 70, 150, 150, 200] {
+        sleep(pause);
+        got = if text_field { ax.field_text(n.obj).unwrap_or_default() } else { ax.number(&n).to_string() };
+        same = if text_field { got == value } else { got.parse::<f64>().ok() == value.parse::<f64>().ok() };
+        if same { break }
+    }
+    if !done || !same {
+        return Err(Fail::new("VALUE_NOT_SET", format!("the {} did not take the value", n.role))
+            .found(format!("it now reads {:?}", got.chars().take(80).collect::<String>()))
+            .next("click the field, press ctrl+a, then `type` or `paste` instead"));
+    }
+    println!("SET {} {:?} (read back and matches)", n.role, n.name);
+    Ok(())
+}
+
+/// The focused text field, for checking that typed or pasted text really arrived.
+/// Refuses when a password box has the focus: passwords are for the person to type.
+fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
+    let Ok((ax, nodes)) = access(s, w) else { return Ok(None) };
+    let mut found = None;
+    for n in nodes.into_iter().rev() {
+        if !matches!(n.role.as_str(), "password text" | "text" | "entry") || !ax.has_state(n.obj, a11y::FOCUSED) { continue }
+        if n.role == "password text" {
+            return Err(Fail::new("PASSWORD_FIELD", "a password box has the focus, so nothing was typed or pasted").next("ask the user to type it"));
+        }
+        found = Some(n);
+        break;
+    }
+    Ok(found.and_then(|n| quietly(|| ax.field_text(n.obj)).map(|before| (ax, n, before))))
+}
+
+/// Straight into the field where that is safe: faster, and no layout, held key or clipboard can garble it.
+/// True when the field took it, or changed at all: sending keys after that could put the text in twice.
+fn put_directly(s: &X, w: u32, field: &Option<(A11y, a11y::Node, String)>, text: &str) -> bool {
+    let Some((ax, n, before)) = field else { return false };
+    if is_chromium(s.pid(w)) || (n.role == "entry" && text.contains('\n')) { return false }
+    ax.insert_at_caret(n, text) || quietly(|| ax.field_text(n.obj)).as_ref() != Some(before)
+}
+
+/// Browsers and Electron apps run their page scripts on key events, which a direct insert does not send.
+fn is_chromium(pid: u32) -> bool {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|e| e.parent().map(|d| d.join("chrome_100_percent.pak").exists())).unwrap_or(false)
+}
+
+fn read_back(field: Option<(A11y, a11y::Node, String)>, sent: &str) -> R<&'static str> {
+    let Some((ax, n, before)) = field else { return Ok("not verified: no readable text field has the focus, check with shot") };
+    let squash = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let (want, before) = (squash(sent), squash(&before));
+    let mut now = before.clone();
+    for pause in [5, 20, 50].into_iter().chain([120; 12]) {
+        sleep(pause);
+        now = squash(&quietly(|| ax.field_text(n.obj)).unwrap_or_default());
+        if now.matches(&want).count() > before.matches(&want).count() || (now != before && now.contains(&want)) { return Ok("verified: read back from the field") }
+    }
+    if now == before {
+        return Err(Fail::new("TEXT_NOT_ARRIVED", "the keys were sent but the focused field did not change")
+            .found(format!("focused {} {:?} still holds the same text", n.role, n.name))
+            .next("`shot` the window: the focus may be somewhere else, or the field is read-only or full"));
+    }
+    Ok("not verified: the field changed but reads differently (the app may reformat input), check with shot")
+}
+
+fn wait(s: &X, w: u32, a: &Args) -> R<()> {
+    let limit = if a.get("timeout").is_some() { a.num("timeout")?.clamp(1, 300) as u64 } else { 10 };
+    let start = std::time::Instant::now();
+    let (text, gone) = (a.get("text").map(|t| t.to_lowercase()), a.get("gone").map(|t| t.to_lowercase()));
+    let first = s.pixels(w)?;
+    let watcher = quietly(|| A11y::load().ok());
+    if let Some(ax) = &watcher { quietly(|| ax.watch(s.pid(w))); }
+    let mut seen = 0;
+    let (mut last, mut same, mut changed) = (first, 0, false);
+    while start.elapsed().as_secs() < limit {
+        if let Some(t) = text.as_ref().or(gone.as_ref()) {
+            let (ax, nodes) = access(s, w)?;
+            let here = quietly(|| nodes.iter().any(|n| n.name.to_lowercase().contains(t) || ax.text(n).to_lowercase().contains(t)));
+            if here == text.is_some() { println!("{} after {} ms", if here { "APPEARED" } else { "GONE" }, start.elapsed().as_millis()); return Ok(()) }
+            sleep(250);
+        } else {
+            sleep(90);
+            let now = s.pixels(w)?;
+            let events = watcher.as_ref().map(|ax| quietly(|| ax.events())).unwrap_or(0);
+            if now == last && events == seen { same += 1 } else { same = 0; changed = true; last = now; seen = events }
+            if same >= 4 { println!("SETTLED after {} ms ({})", start.elapsed().as_millis(), if changed { "it changed, then stopped" } else { "nothing moved" }); return Ok(()) }
+        }
+    }
+    let what = match (&text, &gone) { (Some(t), _) => format!("{t:?} did not appear"), (_, Some(t)) => format!("{t:?} did not go away"), _ => "the window never stopped changing".into() };
+    Err(Fail::new("WAIT_TIMEOUT", format!("{what} within {limit} s"))
+        .next(if text.is_some() || gone.is_some() { "`shot` the window to see where it got to; raise --timeout if it is still working" } else { "something animates (video, spinner, cursor): wait with --text instead" }))
+}
+
+fn doctor(json: bool) -> R<()> {
+    let mut report: Vec<(&str, String)> = vec![];
+    let mut say = |status: &'static str, what: String| { if !json { println!("{status:<6}{what}") } report.push((status, what)) };
+    let s = X::open()?;
+    let (w, h) = s.screen_size();
+    say("ok", format!("X11 display {w}x{h}"));
+    use x11rb::connection::RequestConnection;
+    for (name, ext) in [("XTEST (input)", "XTEST"), ("SHAPE (click-through glow)", "SHAPE")] {
+        let have = s.c.extension_information(ext).ok().flatten().is_some();
+        if !have { return Err(Fail::new("X_EXTENSION_MISSING", format!("the X server lacks {ext}")).next("this is unusual on Xorg; check that you are not on a remote or nested display")) }
+        say("ok", name.to_string());
+    }
+    if s.windows().is_empty() {
+        say("warn", "the window manager lists no windows: open one, or check an EWMH window manager (xfwm4) is running".into());
+    } else {
+        say("ok", format!("{} windows listed", listing(&s).len()));
+    }
+    let cm = s.atom(&format!("_NET_WM_CM_S{}", s.screen))?;
+    let comp = s.owner(cm) != 0;
+    if comp { say("ok", "compositing (soft glow)".into()) } else { say("warn", "compositing is off: the glow is a solid bar. Optional: Window Manager Tweaks > Compositor".into()) }
+    match A11y::load() {
+        Ok(a) => say("ok", format!("accessibility library, {} apps exposed{}", a.apps().len(), if a11y::setting_on() == Some(false) { " (system setting off: tree/press see less; shot/click unaffected)" } else { "" })),
+        Err(e) => say("warn", format!("no accessibility (optional): {}", e.found.join("; "))),
+    }
+    if glow::locked_screen() { say("warn", "screen is locked: input is refused until unlocked".into()) } else { say("ok", "screen unlocked".into()) }
+    if json {
+        let items = report.iter().map(|(st, what)| format!("{{\"status\":{},\"check\":{}}}", json::quote(st), json::quote(what))).collect::<Vec<_>>();
+        println!("{{\"ok\":true,\"checks\":[{}]}}", items.join(","));
+    } else { println!("DOCTOR_OK"); }
+    Ok(())
+}
+
+/// The warning comes first: nothing appears on screen until the glow has had its lead time.
+fn launch(args: &[String]) -> R<()> {
+    let args = if args.first().map(|a| a == "--").unwrap_or(false) { &args[1..] } else { args };
+    let Some(program) = args.first() else {
+        return Err(Fail::new("MISSING_PROGRAM", "launch needs a program to start").next("use: launch -- mousepad notes.txt"));
+    };
+    let found = program.contains('/') && std::path::Path::new(program).exists()
+        || std::env::var("PATH").unwrap_or_default().split(':').any(|d| std::path::Path::new(d).join(program).is_file());
+    if !found {
+        return Err(Fail::new("PROGRAM_NOT_FOUND", format!("there is no program {program:?} on PATH; nothing was started"))
+            .next(format!("check the name with `command -v {program}`, or give its full path")));
+    }
+    let s = X::open()?;
+    let before = s.windows();
+    glow::acquire()?;
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new(program);
+    c.args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
+    let child = c.spawn().map_err(|e| Fail::new("LAUNCH_FAILED", format!("could not start {program:?}")).found(e.to_string()));
+    let mut new = None;
+    if child.is_ok() {
+        let mine = child.as_ref().map(|c| c.id()).unwrap_or(0);
+        let mut waited_for_own = 0;
+        for _ in 0..100 {
+            sleep(100);
+            let fresh: Vec<_> = listing(&s).into_iter().filter(|w| !before.contains(&w.0)).collect();
+            if let Some(own) = fresh.iter().find(|w| s.pid(w.0) == mine) { new = Some(own.clone()); break }
+            // another process may have opened it (launchers, single-instance apps): give our own 2 s first
+            if !fresh.is_empty() { waited_for_own += 1; if waited_for_own > 20 { new = Some(fresh[0].clone()); break } }
+        }
+    }
+    // splash screens come and go, and dialogs arrive late: settle before reporting
+    let mut also = vec![];
+    if new.is_some() {
+        sleep(900);
+        let fresh: Vec<_> = listing(&s).into_iter().filter(|w| !before.contains(&w.0)).collect();
+        if !fresh.iter().any(|w| Some(w.0) == new.as_ref().map(|n| n.0)) { new = fresh.first().cloned(); }
+        also = fresh.into_iter().filter(|w| Some(w.0) != new.as_ref().map(|n| n.0)).collect();
+    }
+    let _ = glow::stamp("until", glow::LINGER);
+    let mut child = child?;
+    match new {
+        Some((w, g, t)) => {
+            println!("LAUNCHED window {w}  {}  {t:?}", g.text());
+            for (w, g, t) in also { println!("ALSO OPENED {w}  {}  {t:?} (a dialog may need attention first)", g.text()) }
+        }
+        None => match child.try_wait() {
+            Ok(Some(st)) if !st.success() => return Err(Fail::new("PROGRAM_EXITED", format!("{program:?} stopped without opening a window"))
+                .found(format!("exit status: {st}")).next("if it is a terminal program, start it inside a terminal: launch -- kitty PROGRAM").next("otherwise run the same command in a shell to read its error output")),
+            _ => println!("STARTED, but no new window within 10 s (it may have reused an open one). Next: run `windows`."),
+        },
+    }
+    Ok(())
+}
+
+fn dispatch(a: &Args) -> R<()> {
+    let cmd = a.cmd.as_str();
+    if cmd == "doctor" { return doctor(a.get("json").is_some()) }
+    if cmd == "end" {
+        glow::drop_hold(); glow::stamp("until", glow::LINGER)?;
+        println!("RELEASED (glow off in 5s)");
+        return Ok(());
+    }
+    if cmd == "begin" {
+        X::open()?; glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
+        println!("IN_CONTROL (call end when finished)");
+        return Ok(());
+    }
+    let s = X::open()?;
+    match cmd {
+        "windows" => {
+            for (w, g, t) in listing(&s) {
+                let pid = s.pid(w);
+                let app = std::fs::read_to_string(format!("/proc/{pid}/comm")).map(|c| c.trim().to_string()).unwrap_or_default();
+                println!("{w}\t{}\t{t}\t{app}", g.text());
+            }
+            Ok(())
+        }
+        "tree" => tree(&s, target(&s, a)?, a),
+        "wait" => wait(&s, target(&s, a)?, a),
+        "shortcuts" => {
+            let w = if a.get("id").is_some() || a.get("title").is_some() { Some(target(&s, a)?) } else { None };
+            let max = if a.get("max").is_some() { a.num("max")? as usize } else { 120 };
+            shortcuts::run(w, &s, a.get("match").map(|m| m.to_lowercase()), max)
+        }
+        "press" | "set" => { let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; let _ = glow::stamp("until", glow::LINGER); r }
+        _ => {
+            // check arguments before showing the glow
+            let w = if cmd == "workspace" || cmd == "shot" && a.get("id").is_none() && a.get("title").is_none() { 0 } else { target(&s, a)? };
+            match cmd {
+                "click" => if a.get("match").is_none() && a.get("index").is_none() { a.num("x")?; a.num("y")?; },
+                "drag" => for k in ["x", "y", "x2", "y2"] { a.num(k)?; },
+                "scroll" => { a.num("amount")?; }
+                "move" => for k in ["x", "y", "width", "height"] { a.num(k)?; },
+                "type" => { if a.need("text")?.contains('\n') { return Err(Fail::new("NEWLINE_IN_TYPE", "type never presses Enter").next("use `paste` for multi-line text, then `key --keys enter` when ready")) } }
+                "key" => for k in a.need("keys")?.split_whitespace() { for p in parts(k) { keysym(p)?; } },
+                _ => {}
+            }
+            let _turn = glow::input_lock()?;
+            glow::acquire()?;
+            let r = act(&s, w, a);
+            let _ = glow::stamp("until", glow::LINGER);
+            r
+        }
+    }
+}
+
+fn act(s: &X, w: u32, a: &Args) -> R<()> {
+    match a.cmd.as_str() {
+        "shot" => {
+            let area = if w == 0 { let (wd, h) = s.screen_size(); Rect { x: 0, y: 0, w: wd, h } } else { s.focus(w)?; s.content(w)? };
+            sleep(40);
+            let out = a.get("out").map(String::from).unwrap_or_else(|| glow::dir().join("shot.png").display().to_string());
+            let max = if a.get("max-width").is_some() { a.num("max-width")?.max(100) as u32 } else { 1280 };
+            let mut own = None;
+            if w != 0 { if let Some(other) = s.covered_by(w) {
+                own = s.own_pixmap(w, area);
+                if own.is_none() { println!("NOTE {:?} covers part of this window and is in the picture", s.title(other)); }
+            } }
+            let (area, max) = match a.get("region") {
+                None => (area, max),
+                Some(r) => {
+                    let v: Vec<i32> = r.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+                    let [x, y, wd, h] = v[..] else { return Err(Fail::new("BAD_REGION", "--region takes x,y,width,height in screen pixels")) };
+                    (Rect { x, y, w: wd, h }, u32::MAX)
+                }
+            };
+            let (r, k) = s.shot(area, own, &out, max)?;
+            println!("SHOT {out}\nscreen_x = {} + image_x / {k:.4}\nscreen_y = {} + image_y / {k:.4}", r.x, r.y);
+        }
+        "focus" => { s.focus(w)?; println!("FOCUS_OK {}", s.title(w)) }
+        "type" => {
+            s.focus(w)?;
+            let field = focused_field(s, w)?;
+            let text = a.need("text")?;
+            // straight into the field where that is safe: faster, and no keyboard layout or held key can garble it
+            let direct = a.get("direct").is_some() && !text.contains('\t') && put_directly(s, w, &field, text);
+            let n = if direct { text.chars().count() } else { s.type_text(w, text)? };
+            let check = read_back(field, text)?;
+            println!("TYPED {n} chars{}, {check} (no Enter sent)", if direct { " directly" } else { "" })
+        }
+        "paste" => {
+            let text = match a.get("file") {
+                Some(f) => { let mut t = String::new(); std::fs::File::open(f).and_then(|mut h| h.read_to_string(&mut t))
+                    .map_err(|e| Fail::new("CANNOT_READ_FILE", format!("cannot read {f:?} as text")).found(e.to_string()).next("pass an existing UTF-8 file"))?; t }
+                None => a.get("text").ok_or_else(|| Fail::new("MISSING_OPTION", "paste needs --text or --file"))?.to_string(),
+            };
+            s.focus(w)?;
+            let field = focused_field(s, w)?;
+            let direct = a.get("direct").is_some() && put_directly(s, w, &field, &text);
+            if !direct { paste(s, w, &text, a.get("keys"))?; }
+            let check = read_back(field, &text)?;
+            if direct { println!("PASTED {} chars directly, {check} (no Enter sent)", text.chars().count()) } else { println!("{check}") }
+        }
+        "key" => {
+            s.focus(w)?;
+            for combo in a.need("keys")?.split_whitespace() {
+                s.focus(w).ok();
+                let syms = parts(combo).into_iter().map(keysym).collect::<R<Vec<_>>>()?;
+                match a.get("hold") {
+                    None => s.chord(&syms)?,
+                    Some(_) => { let secs = a.num("hold")?.clamp(1, 10); s.hold(&syms, true)?; sleep(secs as u64 * 1000); s.hold(&syms, false)?; }
+                }
+                sleep(60);
+            }
+            println!("SENT {}", a.need("keys")?);
+        }
+        "click" => {
+            let named = a.get("match").is_some() || a.get("index").is_some();
+            if a.get("direct").is_some() && named && a.get("button").is_none() && a.get("double").is_none() && click_action(s, w, a)? { return Ok(()) }
+            s.focus(w)?;
+            let (px, py) = if named { locate(s, w, a)? } else { (a.num("x")?, a.num("y")?) };
+            on_target(s, w, px, py)?;
+            let b = if a.get("button").is_some() { a.num("button")?.clamp(1, 3) as u8 } else { 1 };
+            let mods = modifiers(a)?;
+            s.hold(&mods, true)?;
+            let done: R<()> = (|| { s.pointer(px, py)?; sleep(40); s.click(b)?;
+            if a.get("double").is_some() { sleep(80); s.click(b)?; }
+            if a.get("triple").is_some() { for _ in 0..2 { sleep(80); s.click(b)?; } }
+            Ok(()) })();
+            s.hold(&mods, false)?; done?;
+            println!("CLICKED {px} {py}");
+        }
+        "hover" => {
+            s.focus(w)?;
+            let (px, py) = if a.get("match").is_some() || a.get("index").is_some() { locate(s, w, a)? } else { (a.num("x")?, a.num("y")?) };
+            on_target(s, w, px, py)?; s.pointer(px, py)?; sleep(600);   // long enough for a tooltip
+            println!("HOVERING {px} {py} (shot to read a tooltip)");
+        }
+        "scroll" => {
+            s.focus(w)?;
+            let g = s.geometry(w)?;
+            let px = if a.get("x").is_some() { a.num("x")? } else { g.x + g.w / 2 };
+            let py = if a.get("y").is_some() { a.num("y")? } else { g.y + g.h / 2 };
+            on_target(s, w, px, py)?; s.pointer(px, py)?;
+            let n = a.num("amount")?;
+            let mods = modifiers(a)?;
+            let steps = n.abs().min(100);
+            let button = match (a.get("sideways").is_some(), n > 0) { (false, true) => 4, (false, false) => 5, (true, true) => 7, (true, false) => 6 };
+            s.hold(&mods, true)?;
+            let done: R<()> = (0..steps).try_for_each(|i| {
+                if i > 0 && i % 5 == 0 { on_target(s, w, px, py)?; } // a popup may have opened under the pointer
+                s.click(button)?; sleep(20); Ok(())
+            });
+            s.hold(&mods, false)?; done?;
+            println!("SCROLLED {}{}", steps * n.signum(), if steps < n.abs() { " (capped at 100 per command)" } else { "" });
+        }
+        "drag" => {
+            let (x1, y1, x2, y2) = (a.num("x")?, a.num("y")?, a.num("x2")?, a.num("y2")?);
+            s.focus(w)?; on_target(s, w, x1, y1)?; // the drop point may be elsewhere
+            s.pointer(x1, y1)?; s.button(1, true)?;
+            let moved: R<()> = (1..=20).try_for_each(|i| { sleep(20); s.pointer(x1 + (x2 - x1) * i / 20, y1 + (y2 - y1) * i / 20) });
+            sleep(100);
+            if s.atom("XdndSelection").map(|x| s.owner(x) != 0).unwrap_or(false) { sleep(450); }
+            s.button(1, false)?; moved?;
+            println!("DRAGGED {x1},{y1} -> {x2},{y2}");
+        }
+        "tile" => {
+            let v = s.workarea();
+            let r = match a.need("to")? {
+                "left" => Rect { w: v.w / 2, ..v }, "right" => Rect { x: v.x + v.w / 2, w: v.w - v.w / 2, ..v },
+                "top" => Rect { h: v.h / 2, ..v }, "bottom" => Rect { y: v.y + v.h / 2, h: v.h - v.h / 2, ..v }, "full" => v,
+                o => return Err(Fail::new("BAD_TILE", format!("--to {o:?} is not a side")).next("use left, right, top, bottom or full")),
+            };
+            println!("GEOMETRY {}", s.place(w, r)?.text());
+        }
+        "move" => println!("GEOMETRY {}", s.place(w, Rect { x: a.num("x")?, y: a.num("y")?, w: a.num("width")?, h: a.num("height")? })?.text()),
+        "maximize" => { s.focus(w)?; s.set_maximized(w, true)?; println!("MAXIMIZED") }
+        "minimize" => {
+            let hidden = || s.active() != w && s.minimized(w);
+            s.minimize(w)?;
+            for _ in 0..30 { if hidden() { break } sleep(50); }
+            if !hidden() {
+                return Err(Fail::new("MINIMIZE_IGNORED", "the window manager did not minimize the window")
+                    .found(format!("window {w} ({:?}) is still shown", s.title(w)))
+                    .next("some dialogs cannot be minimized; `move` it aside or continue with another window"));
+            }
+            println!("MINIMIZED")
+        }
+        "close" => {
+            s.focus(w)?; s.close(w)?;
+            sleep(700);
+            if s.windows().contains(&w) { println!("CLOSE_REQUESTED but the window is still open: it may be asking about unsaved work. Next: `shot` it and ask the user.") }
+            else { println!("CLOSED") }
+        }
+        "workspace" => {
+            let n = a.num("to")?;
+            if n < 1 || n as u32 > s.desktops() { return Err(Fail::new("NO_SUCH_WORKSPACE", format!("there is no workspace {n}")).found(format!("workspaces: 1 to {}", s.desktops()))) }
+            s.set_desktop(n as u32 - 1)?; println!("WORKSPACE {n}")
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+/// Actions are logged without any typed or pasted text.
+/// What a step was aimed at, for the run record: control names and keys, never typed text or values.
+fn described(a: &Args) -> String {
+    let mut out = vec![];
+    if let Some(m) = a.get("match") { out.push(format!("{m:?}")); }
+    if let Some(i) = a.get("index") { out.push(format!("#{i}")); }
+    if let (Some(x), Some(y)) = (a.get("x"), a.get("y")) { out.push(format!("at {x},{y}")); }
+    for k in ["keys", "to", "amount", "gone"] { if let Some(v) = a.get(k) { out.push(v.to_string()); } }
+    if a.cmd == "wait" { if let Some(t) = a.get("text") { out.push(format!("for {t:?}")); } }
+    if a.get("compact").is_some() { out.push("compact".into()); }
+    out.join(" ")
+}
+
+/// The screen as it was when a recorded run first hit trouble; readable only by its owner.
+fn failure_picture(a: &Args, path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(s) = X::open() else { return };
+    let window = a.get("id").and_then(|i| i.parse::<u32>().ok()).and_then(|w| s.content(w).ok());
+    let (w, h) = s.screen_size();
+    if quietly(|| s.shot(window.unwrap_or(Rect { x: 0, y: 0, w, h }), None, &path.display().to_string(), 1280)).is_ok() {
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+fn log(a: &Args, result: &str) {
+    let Ok(home) = std::env::var("HOME") else { return };
+    let d = format!("{home}/.local/state/glowhand");
+    let _ = std::fs::create_dir_all(&d);
+    let now = format!("{d}/actions.log");
+    if std::fs::metadata(&now).map(|m| m.len() > 1_000_000).unwrap_or(false) { let _ = std::fs::rename(&now, format!("{now}.1")); }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d + "/actions.log") {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = writeln!(f, "{t} {} id={} {result}", a.cmd, a.get("id").unwrap_or("-"));
+    }
+}
+
+fn main() {
+    // let `tree | head` end quietly instead of panicking on the closed pipe
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    let v: Vec<String> = std::env::args().skip(1).collect();
+    let mut acting = false;
+    let r = match v.first().map(|s| s.as_str()) {
+        Some("run") => match run::run(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
+        Some("report") => run::report(&v[1..]),
+        Some("runs") => run::list(),
+        Some("__notify") => { run::notify(&v[1..]); return }
+        Some("launch") => {
+            let t = std::time::Instant::now();
+            let r = launch(&v[1..]);
+            let program = v.iter().skip_while(|x| *x != "--").nth(1).map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_default();
+            run::step("launch", &program, t.elapsed().as_millis() as u64, r.as_ref().map(|_| "ok").unwrap_or_else(|e| e.code));
+            r
+        }
+        None | Some("help" | "--help" | "-h") => { println!("{HELP}"); return }
+        Some("mcp") => { mcp::run(); return }
+        Some("__glow") => glow::run(),
+        Some("__clip") => {
+            let mut t = vec![];
+            let _ = std::io::stdin().read_to_end(&mut t);
+            unsafe { libc::setsid() };
+            X::open().and_then(|s| s.clipboard_serve(&t))
+        }
+        _ => Args::parse(v).and_then(|a| {
+            held::watch_signals();
+            // nothing may hang for ever; long texts and long waits get longer
+            let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0);
+            let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
+            unsafe { libc::alarm(90 + text + extra.min(300)) };
+            acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts");
+            let started = std::time::Instant::now();
+            let r = dispatch(&a);
+            let code = r.as_ref().map(|_| "ok").unwrap_or_else(|e| e.code);
+            log(&a, code);
+            if let Some(picture) = run::step(&a.cmd, &described(&a), started.elapsed().as_millis() as u64, code) { failure_picture(&a, &picture); }
+            r
+        }),
+    };
+    if let Err(e) = r {
+        eprint!("{e}");
+        if acting {
+            eprintln!("Effect: {}", if held::sent() { "input had already been sent, so part or all of it may have happened. Check with tree or shot before retrying; do not resend blindly." }
+                else { "nothing was sent." });
+        }
+        std::process::exit(e.exit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{keysym, parts};
+    #[test]
+    fn chords_split_and_plus_is_a_key() {
+        assert_eq!(parts("ctrl+shift+t"), ["ctrl", "shift", "t"]);
+        assert_eq!(parts("ctrl++"), ["ctrl", "+"]);
+        assert_eq!(parts("+"), ["+"]);
+    }
+    #[test]
+    fn key_names() {
+        for (name, sym) in [("Enter", 0xff0d), ("cmd", 0xffe3), ("f1", 0xffbe), ("f24", 0xffd5), ("kp_7", 0xffb7), ("ArrowUp", 0xff52), ("a", 0x61)] {
+            assert_eq!(keysym(name).ok(), Some(sym), "{name}");
+        }
+        assert!(keysym("nonsense").is_err() && keysym("f25").is_err() && keysym("kp_x").is_err());
+    }
+}

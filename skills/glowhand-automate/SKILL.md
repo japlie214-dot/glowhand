@@ -1,0 +1,77 @@
+---
+name: glowhand-automate
+description: Write, test and save a script that operates an Xfce desktop app by itself, so a repeated GUI task runs later without an agent. Use when the user wants a desktop task automated, repeated, batched or scheduled. For doing a task once, yourself, use glowhand.
+---
+
+# Build a desktop automation
+
+Here you make a tool and the tool does the clicking. It runs with nobody judging each step, so it must check its own
+work and stop when anything differs. If a file format, command-line flag or API does the job, script that instead.
+
+`hand` below is `<the glowhand skill's folder>/bin/hand`; inside `hand run` it is on PATH.
+`HAND="<that path>"`
+
+## Start from the operating skill
+Read the glowhand skill first: its commands, loop and rules all apply. This adds what differs when no one is
+watching.
+
+## Explore by hand before writing
+Do the task yourself, then try to break it. Note window titles, control names and what proves each step is done.
+Try at least the cases that apply:
+- the app already open, or not installed; a welcome screen or update prompt on first start
+- a dialog in the way: unsaved changes, "replace the file?", an error, a login or password request
+- input that is empty, huge, has spaces or unusual characters, or does not exist
+- a slow load, no network, the window maximized or small, a control scrolled out of view
+- the script run twice in a row, and stopped half way
+
+For each, decide: handle it, or stop with a clear message. Write none of them off unseen.
+
+Also run `hand shortcuts --id` on the app: a shortcut survives a changed layout better than a click.
+
+## A script is not your hand session replayed
+You looked between steps and judged; the script cannot. So do not paste your commands into a file:
+- check preconditions first and stop before touching anything if one fails;
+- replace every look with a test (`wait`, `tree --match`) that fails loudly;
+- make a second run safe: notice what is already done;
+- drop the looking around: no screenshots or full trees that nothing reads;
+- take inputs as arguments, not the values you tried.
+
+Either way of acting is fine here. `--direct` on `click`, `type` and `paste` is faster and leaves the pointer alone;
+apps that react to real key or pointer events need the default.
+
+## Then
+1. **Write** it (start from `example.sh` in this folder).
+2. **Test** it where it cannot touch the user's screen: `tests/virtual.sh path/to/script.sh args`, from the plugin's
+   folder. It has its own screen and an empty home, so create any input files in the script's test run.
+   Run the edge cases there too.
+3. **Run once** on the real screen with the user watching, then save it where they want it.
+4. **Schedule** only if asked. A scheduled run needs the user's logged-in, unlocked session (`DISPLAY`).
+
+## Know whether it works, and how well
+Run it through `hand run`, which records every `hand` step, checks the result and notifies the user:
+
+    hand run --name "Export invoices" --check 'test -s ~/out.csv' -- ./export.sh
+
+- **Always give `--check`**: a command that succeeds only if the task really happened. Without it the run is reported
+  as "not checked", because reaching the last line proves nothing.
+- Then read `hand report` (or the JSON line it printed) and improve the journey, not just the ending: failed steps
+  that were carried past, coordinate clicks, reading twice without acting, long waits.
+- `hand runs` lists past runs; the report compares the same `--name`.
+- Typed text and values are not recorded. A picture of the screen is kept at the first failure, readable by the user
+  only: tell them, if the screen can show private things.
+
+## What every script needs
+- `set -euo pipefail`: any failed command stops it. `hand` errors say whether input was sent.
+- `"$HAND" begin` with `trap '"$HAND" end' EXIT`, so the glow always ends.
+- Name controls (`--match`, `--role`); avoid `--x --y` and `--index`, which change with layout.
+- `"$HAND" wait --text ...` or `--gone ...` after actions, never `sleep` as proof.
+- Check the result and exit non-zero with a message if it is not what was expected. Read into a variable, then test it:
+  `hand ... | grep -q` fails under `pipefail` even when it matches.
+- Take the window id from `launch` (`LAUNCHED window ID`) or `windows`; close only what the script opened.
+- Never retry a step that may have happened (a send, a save, a purchase). Stop and report instead.
+
+## Rules
+- No passwords, card numbers or tokens in a script.
+- A script that deletes, sends, posts or buys needs the user's explicit yes for that action, and should show what it
+  is about to do and ask (`zenity --question`) unless they said it may run unattended.
+- Never script permission prompts or permission settings, in Claude or anywhere else.

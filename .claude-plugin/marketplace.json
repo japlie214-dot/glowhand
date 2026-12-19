@@ -1,0 +1,7 @@
+{
+  "name": "glowhand",
+  "owner": { "name": "glowhand maintainers" },
+  "plugins": [
+    { "name": "glowhand", "source": "./", "description": "Let an agent see and operate an Xfce/X11 desktop, with a visible glow while it is in control." }
+  ]
+}

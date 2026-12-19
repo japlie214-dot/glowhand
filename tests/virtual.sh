@@ -1,0 +1,36 @@
+#!/bin/bash
+# Run the tests (or any command) on a private, invisible X screen with its own D-Bus, window manager and
+# accessibility bus. Your own screen, pointer and clipboard are not touched.
+# usage: tests/virtual.sh [command...]     default: the whole suite, run.sh and more.sh side by side
+# Needs: xvfb dbus-x11 xfwm4 xfce4-panel at-spi2-core
+here=$(dirname "$(readlink -f "$0")")
+if [ $# = 0 ]; then   # both halves of the suite, each on its own screen, at the same time
+  out=$(mktemp -d)
+  "$0" "$here/run.sh" > "$out/1" & "$0" "$here/more.sh" > "$out/2"; wait
+  grep -hE '^(PASS|FAIL)|ERROR' "$out/1" "$out/2"
+  cat "$out/1" "$out/2" | awk '/passed, .* failed/{p+=$1; f+=$3; n++} END{printf "%d passed, %d failed\n", p, f; exit !(n==2 && f==0)}'
+  rc=$?; rm -rf "$out"; exit $rc
+fi
+if [ "$1" != --inside ]; then
+  for b in Xvfb dbus-run-session xfwm4; do command -v $b >/dev/null || { echo "missing $b (sudo apt install xvfb dbus-x11 xfwm4)"; exit 1; }; done
+  box=$(mktemp -d); mkdir -p "$box/home" "$box/run"; chmod 700 "$box/run"
+  trap 'kill $xvfb 2>/dev/null; rm -rf "$box" 2>/dev/null' EXIT
+  exec 3>"$box/display"
+  Xvfb -displayfd 3 -screen 0 2880x1800x24 -nolisten tcp >/dev/null 2>&1 & xvfb=$!
+  for _ in $(seq 50); do [ -s "$box/display" ] && break; sleep 0.1; done
+  [ -s "$box/display" ] || { echo "Xvfb did not start"; exit 1; }
+  env -i PATH="$PATH" LANG="${LANG:-C.UTF-8}" HOME="$box/home" XDG_RUNTIME_DIR="$box/run" DISPLAY=":$(cat "$box/display")" \
+    GVFS_DISABLE_FUSE=1 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE GTK_MODULES=gail:atk-bridge LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo \
+    dbus-run-session -- "$0" --inside "$@" 2>"${HAND_TEST_LOG:-/dev/null}"
+  exit
+fi
+shift
+xfwm4 --compositor=on >/dev/null 2>&1 &
+xfce4-panel >/dev/null 2>&1 &
+gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null
+for _ in $(seq 40); do xdotool search --class xfce4-panel >/dev/null 2>&1 && break; sleep 0.1; done
+sleep 1
+"$@" 2>&1
+rc=$?
+pkill -P $$ 2>/dev/null
+exit $rc

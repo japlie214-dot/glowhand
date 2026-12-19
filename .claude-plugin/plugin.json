@@ -1,0 +1,13 @@
+{
+  "name": "glowhand",
+  "version": "0.5.0",
+  "description": "Let an agent see and operate an Xfce/X11 desktop, with a visible glow while it is in control.",
+  "mcpServers": {
+    "hand": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/skills/glowhand/bin/hand",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

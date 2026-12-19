@@ -1,0 +1,19 @@
+[package]
+name = "glowhand"
+version = "0.5.0"
+edition = "2021"
+
+[dependencies]
+x11rb = { version = "0.13", features = ["xtest", "shape", "randr", "composite"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+libloading = "0.8"
+libc = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[[bin]]
+name = "hand"
+path = "src/main.rs"

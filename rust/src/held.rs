@@ -1,0 +1,113 @@
+//! What is pressed or temporarily changed on the X server. The server keeps test input pressed after
+//! the program that sent it is gone, so it is let go of on stop signals, and the record on disk lets the
+//! next command clean up after a kill that cannot be caught.
+use crate::glow;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::Mutex;
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::*;
+use x11rb::protocol::xtest::ConnectionExt as _;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Held { Key(u8), Button(u8), Borrowed(u8), CapsOff }
+
+static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+/// True once anything that can have an effect has left this program.
+static SENT: AtomicBool = AtomicBool::new(false);
+static PIPE: AtomicI32 = AtomicI32::new(-1);
+
+pub fn mark_sent() { SENT.store(true, Ordering::SeqCst) }
+pub fn sent() -> bool { SENT.load(Ordering::SeqCst) }
+
+fn encode(h: &Held) -> String {
+    match h { Held::Key(c) => format!("k{c}"), Held::Button(b) => format!("b{b}"), Held::Borrowed(c) => format!("m{c}"), Held::CapsOff => "c0".into() }
+}
+fn decode(s: &str) -> Option<Held> {
+    let (kind, n) = s.split_at(1.min(s.len()));
+    let n: u8 = n.parse().ok()?;
+    match kind { "k" => Some(Held::Key(n)), "b" => Some(Held::Button(n)), "m" => Some(Held::Borrowed(n)), "c" => Some(Held::CapsOff), _ => None }
+}
+fn persist(v: &[Held]) {
+    let _ = std::fs::write(glow::dir().join("held"), v.iter().map(encode).collect::<Vec<_>>().join(" "));
+}
+pub fn set(h: Held, on: bool) {
+    let mut v = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    if on { v.push(h) } else if let Some(i) = v.iter().rposition(|&x| x == h) { v.remove(i); }
+    persist(&v);
+}
+
+fn undo(items: &[Held]) -> bool {
+    let Ok((c, screen)) = x11rb::connect(None) else { return false };
+    let root = c.setup().roots[screen].root;
+    let fake = |kind: u8, detail: u8| { let _ = c.xtest_fake_input(kind, detail, 0, root, 0, 0, 0); };
+    for h in items.iter().rev() {
+        match *h {
+            Held::Key(k) => fake(KEY_RELEASE_EVENT, k),
+            Held::Button(b) => fake(BUTTON_RELEASE_EVENT, b),
+            Held::Borrowed(k) => { let _ = c.change_keyboard_mapping(1, k, 2, &[0, 0]); }
+            Held::CapsOff => {
+                let s = c.setup();
+                if let Some(m) = c.get_keyboard_mapping(s.min_keycode, s.max_keycode - s.min_keycode + 1).ok().and_then(|r| r.reply().ok()) {
+                    if let Some(i) = m.keysyms.chunks(m.keysyms_per_keycode as usize).position(|k| k[0] == 0xffe5) {
+                        let code = s.min_keycode + i as u8;
+                        fake(KEY_PRESS_EVENT, code); fake(KEY_RELEASE_EVENT, code);
+                    }
+                }
+            }
+        }
+    }
+    let _ = c.get_input_focus().ok().and_then(|r| r.reply().ok());
+    let _ = c.flush();
+    true
+}
+
+/// Call only while holding the input lock: whatever is on record belongs to a command that died.
+pub fn recover() {
+    let path = glow::dir().join("held");
+    let left: Vec<Held> = std::fs::read_to_string(&path).unwrap_or_default().split_whitespace().filter_map(decode).collect();
+    if left.is_empty() { return }
+    if undo(&left) {
+        let _ = std::fs::remove_file(path);
+        println!("NOTE an earlier command was killed while holding keys or a button; they were released. Check the window before going on.");
+    }
+}
+
+extern "C" fn on_signal(sig: libc::c_int) {
+    let byte = sig as u8;
+    unsafe { libc::write(PIPE.load(Ordering::SeqCst), (&byte as *const u8).cast(), 1) };
+}
+
+/// Release everything, then exit, when asked to stop.
+pub fn watch_signals() {
+    let mut fds = [0; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 { return }
+    PIPE.store(fds[1], Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let mut sig = 0u8;
+        if unsafe { libc::read(fds[0], (&mut sig as *mut u8).cast(), 1) } != 1 { return }
+        // releasing must not hang either
+        unsafe { libc::signal(libc::SIGALRM, libc::SIG_DFL); libc::alarm(3) };
+        // holding the lock stops the interrupted command from pressing anything more
+        let v = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if !v.is_empty() && undo(&v) { let _ = std::fs::remove_file(glow::dir().join("held")); }
+        if i32::from(sig) == libc::SIGALRM { eprintln!("ERROR TIMED_OUT: the command ran far too long, so an app or the display server is not answering; held keys and buttons were released"); }
+        else { eprintln!("ERROR INTERRUPTED: stopped by signal {sig}; held keys and buttons were released"); }
+        eprintln!("Effect: {}", if sent() { "input had already been sent, so part of it may have happened. Check before retrying." } else { "nothing was sent." });
+        std::process::exit(128 + sig as i32);
+    });
+    for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGALRM] {
+        unsafe { libc::signal(s, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_record_reads_back() {
+        for h in [Held::Key(38), Held::Button(1), Held::Borrowed(250), Held::CapsOff] {
+            assert!(decode(&encode(&h)) == Some(h));
+        }
+        assert!(decode("").is_none() && decode("z9").is_none() && decode("k999").is_none());
+    }
+}

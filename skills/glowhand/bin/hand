@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run the build that matches this machine; explain what to do if there is none.
+here=$(dirname "$(readlink -f "$0")")
+bin="$here/hand-$(uname -m)"
+if [ ! -x "$bin" ]; then
+  echo "ERROR NO_BUILD: there is no glowhand binary for $(uname -m)" >&2
+  echo "Diagnosis:" >&2; echo "  - shipped builds: $(ls "$here" | grep -v '^hand$' | tr '\n' ' ')" >&2
+  [ -f "$bin" ] && echo "  - the file exists but is not executable: run chmod +x $bin" >&2
+  echo "Next step:" >&2
+  echo "  - build it (needs cargo): cargo build --release --manifest-path $here/../../../rust/Cargo.toml && cp $here/../../../rust/target/release/hand $bin" >&2
+  exit 127
+fi
+exec "$bin" "$@"
