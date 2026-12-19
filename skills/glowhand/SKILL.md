@@ -18,8 +18,8 @@ Shell variables last one call; the working directory carries over.
 
 ## Control session
 Tell the user you are taking the keyboard and mouse, then `hand begin`, work, and `hand end`.
-A blue glow shows you are in control. It appears with a 2 s pause, stays while you work, and fades 5 s
-after your last action. Open apps only with `hand launch -- program args`, so the warning comes first.
+A blue glow shows you are in control. It blinks for 2 s before you start (up to 15 s while the user is using the
+computer), stays solid while you work, and blinks again for the 5 s after your last action. Open apps only with `hand launch -- program args`, so the warning comes first.
 
 ## Commands (target a window with `--id` from `windows`, or `--title`)
 | Task | Command |

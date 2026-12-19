@@ -8,12 +8,18 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as _;
+use x11rb::protocol::screensaver::ConnectionExt as _;
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
 
 pub const TITLE: &str = "glowhand-glow";
 pub const LEAD_MS: u64 = 2000;
+/// The warning when someone is at the keyboard or mouse: they get longer to finish what they are doing.
+const LEAD_BUSY_MS: u64 = 15_000;
+/// No input for this long means they have stopped.
+const QUIET_MS: u64 = 3000;
+const BLINK_MS: u128 = 400;
 pub const LINGER: f64 = 5.0;
 pub const HOLD: f64 = 180.0;
 const RGB: (f64, f64, f64) = (59.0, 158.0, 255.0); // mid azure: readable on dark and light themes
@@ -61,6 +67,31 @@ pub fn locked_screen() -> bool {
         .map(|o| String::from_utf8_lossy(&o.stdout).contains("screensaver is active")).unwrap_or(false)
 }
 
+/// How long the warning lasts, in ms from its start. `quiet_at` is when the person last stopped, if they have.
+fn lead_ms(was_busy: bool, quiet_at: Option<u64>) -> u64 {
+    match (was_busy, quiet_at) {
+        (false, _) => LEAD_MS,
+        (true, Some(q)) => (q + LEAD_MS).min(LEAD_BUSY_MS),
+        (true, None) => LEAD_BUSY_MS,
+    }
+}
+
+/// Wait while the glow blinks: 2 s, or up to 15 s for as long as someone is using the computer. Nothing has been
+/// sent yet, so the X server's idle time is theirs alone.
+fn lead() {
+    let s = X::open().ok();
+    let idle = || s.as_ref().and_then(|s| s.c.screensaver_query_info(s.root).ok()?.reply().ok()).map(|r| u64::from(r.ms_since_user_input));
+    let start = std::time::Instant::now();
+    let (mut was_busy, mut quiet_at) = (false, None);
+    loop {
+        let t = start.elapsed().as_millis() as u64;
+        if idle().is_some_and(|i| i < QUIET_MS) { was_busy = true; quiet_at = None } else { quiet_at.get_or_insert(t); }
+        if t >= lead_ms(was_busy, quiet_at) { break }
+        sleep(50);
+    }
+    let _ = fs::remove_file(dir().join("waiting"));
+}
+
 /// Show the glow. If it was off, wait so a person can stop typing.
 pub fn acquire() -> R<()> {
     if locked_screen() {
@@ -70,7 +101,10 @@ pub fn acquire() -> R<()> {
     }
     stamp("until", 60.0)?;
     if held() { stamp("hold", HOLD)?; }
-    if lock().is_none() { return Ok(()) } // already glowing
+    let waiting = dir().join("waiting");
+    // already glowing; but a command stopped during the warning leaves it unfinished, and it is due again
+    if lock().is_none() { if waiting.exists() { lead() } return Ok(()) }
+    let _ = fs::write(&waiting, "");
     let ready = dir().join("ready");
     let _ = fs::remove_file(&ready);
     let log = dir().join("glow.err");
@@ -80,7 +114,7 @@ pub fn acquire() -> R<()> {
     let mut child = Command::new(exe).arg("__glow").stdin(Stdio::null()).stdout(Stdio::null()).stderr(err)
         .spawn().map_err(|e| fail(format!("could not start the glow process: {e}")))?;
     for _ in 0..60 {
-        if ready.exists() { sleep(LEAD_MS); return Ok(()) }
+        if ready.exists() { lead(); return Ok(()) }
         if let Ok(Some(st)) = child.try_wait() {
             return Err(fail(format!("glow process exited with {st}: {}", fs::read_to_string(&log).unwrap_or_default().trim()))
                 .next("run `doctor` and fix what it reports"));
@@ -138,7 +172,16 @@ pub fn run() -> R<()> {
     }
     x(x(c.get_input_focus(), "showing the glow")?.reply(), "showing the glow")?;
     let _ = fs::write(dir().join("ready"), std::process::id().to_string());
+    let start = std::time::Instant::now();
+    let mut shown = true;
     while now() < deadline() {
+        // solid while an agent is in control; blinking before it starts and while it cools down
+        let blink = dir().join("waiting").exists() || deadline() - now() <= LINGER;
+        let show = !blink || (start.elapsed().as_millis() / BLINK_MS) % 2 == 0;
+        if show != shown {
+            for &w in &wins { let _ = if show { c.map_window(w) } else { c.unmap_window(w) }; }
+            shown = show;
+        }
         for &w in &wins { let _ = c.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE)); }
         // a command killed mid-action leaves keys or a button down: let go as soon as its lock is free
         if fs::metadata(dir().join("held")).map(|m| m.len() > 0).unwrap_or(false) {
@@ -150,4 +193,16 @@ pub fn run() -> R<()> {
         sleep(100);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_warning_lasts_longer_while_someone_is_busy() {
+        assert_eq!(lead_ms(false, Some(0)), 2000);
+        assert_eq!(lead_ms(true, None), 15_000);
+        assert_eq!(lead_ms(true, Some(4000)), 6000);
+        assert_eq!(lead_ms(true, Some(14_000)), 15_000);
+    }
 }

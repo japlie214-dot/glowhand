@@ -1,10 +1,10 @@
 [package]
 name = "glowhand"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2021"
 
 [dependencies]
-x11rb = { version = "0.13", features = ["xtest", "shape", "randr", "composite"] }
+x11rb = { version = "0.13", features = ["xtest", "shape", "randr", "composite", "screensaver"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 libloading = "0.8"
 libc = "0.2"
