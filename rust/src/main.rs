@@ -4,6 +4,7 @@ mod glow;
 mod held;
 mod json;
 mod mcp;
+mod menu;
 mod run;
 mod shortcuts;
 mod x;
@@ -705,6 +706,10 @@ fn launch(args: &[String]) -> R<()> {
     glow::acquire()?;
     use std::os::unix::process::CommandExt;
     let mut c = Command::new(program);
+    let extra = menu::extra(program);
+    let flags: Vec<&String> = extra.flags.iter().filter(|f| !args[1..].iter().any(|a| a.split('=').next() == f.split('=').next())).collect();
+    let added: Vec<String> = extra.env.iter().map(|(k, v)| format!("{k}={v}")).chain(flags.iter().map(|f| f.to_string())).collect();
+    c.envs(extra.env.iter().map(|(k, v)| (k, v))).args(&flags);
     c.args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
     let child = c.spawn().map_err(|e| Fail::new("LAUNCH_FAILED", format!("could not start {program:?}")).found(e.to_string()));
@@ -730,6 +735,7 @@ fn launch(args: &[String]) -> R<()> {
     }
     let _ = glow::stamp("until", glow::LINGER);
     let mut child = child?;
+    if !added.is_empty() { println!("NOTE started as the application menu does, with {}", added.join(" ")); }
     match new {
         Some((w, g, t)) => {
             println!("LAUNCHED window {w}  {}  {t:?}", g.text());

@@ -28,6 +28,17 @@ For each, decide: handle it, or stop with a clear message. Write none of them of
 
 Also run `hand shortcuts --id` on the app: a shortcut survives a changed layout better than a click.
 
+## A script cannot see
+No agent looks at its screenshots, so nothing in it may depend on a picture: no aiming at what a shot showed, no
+`shot` as proof. Find targets by name (`--match`, `--role`) or use a shortcut, and prove each result with `wait --text`,
+`tree --match` or a file the app wrote. Where an app exposes no controls (`NO_ACCESSIBILITY`, a drawing canvas), use
+shortcuts. If only a point will do, first fix the window with `move` or `maximize`, work the point out at run time from
+its position and size in `windows`, and check the outcome through a file or text. If nothing can check it, tell the
+user that step cannot be automated reliably.
+
+A point holds only at the display scale it was measured at, so the script must start the app the same way every time
+(see "Open apps as the user does" in the glowhand skill).
+
 ## A script is not your hand session replayed
 You looked between steps and judged; the script cannot. So do not paste your commands into a file:
 - check preconditions first and stop before touching anything if one fails;

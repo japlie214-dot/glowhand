@@ -45,6 +45,11 @@ after your last action. Open apps only with `hand launch -- program args`, so th
 | Modified or triple click, scroll | `hand click ... --mod ctrl+shift` / `--triple`, `hand scroll ... --mod ctrl` |
 | Hold a key, zoom a screenshot | `hand key ... --hold 2`, `hand shot --region x,y,w,h` |
 
+## Open apps as the user does
+`launch` adds the variables and scale flags of the program's menu entry, and says so with a `NOTE`, so an app opens
+at the size the user sees. Still too small? A wrapper such as `flatpak run` hides its entry: pass the setting yourself
+with `launch -- env NAME=value program`.
+
 ## Keys or pointer
 A person uses both. Run `hand shortcuts` for a new app before hunting through its menus: a shortcut is often one
 step where clicking is three. The list holds only what the app publishes, so a missing entry is not proof there is

@@ -114,4 +114,11 @@ if command -v gnome-calculator >/dev/null && [ -z "$(mine gnome-calculator)" ]; 
   ok "GTK4 buttons are where tree says"   '$D tree --id "$K" --max 400 | grep -q "text=\"56\""'
   $D close --id "$K" >/dev/null
 fi
+# last: it opens a window over the others
+mkdir -p "$tmp/data/applications"
+printf '#!/bin/sh\necho "$HAND_PROBE $*" > %s/probe.log\nexec /usr/bin/python3 %s hand-menu menu.log\n' "$tmp" "$A" > probe.sh; chmod +x probe.sh
+printf '[Desktop Entry]\nType=Application\nName=probe\nExec=env HAND_PROBE=scaled %s/probe.sh --force-device-scale-factor=2 %%F\n' "$tmp" > "$tmp/data/applications/hand-test-probe.desktop"
+said=$(XDG_DATA_HOME=$tmp/data $D launch -- "$tmp/probe.sh" mine)
+ok "launch adds what the menu entry adds" '[[ $said == *HAND_PROBE=scaled* && $(cat probe.log) == "scaled --force-device-scale-factor=2 mine" ]]'
+$D close --id "$(win hand-menu)" >/dev/null
 echo "$pass passed, $fail failed"; [ $fail = 0 ]
