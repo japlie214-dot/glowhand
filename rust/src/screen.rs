@@ -1,6 +1,6 @@
-//! A screen of the agent's own: an invisible X server with its own window manager, panel, D-Bus, accessibility
-//! bus, clipboard and home folder, so agent and person can both type and click without meeting. The home folder is
-//! kept between restarts. And one browser with a profile of its own, usable on either screen.
+//! A second screen for the agent, to work in parallel with the person: the same programs, files and settings, on
+//! an invisible X server with its own pointer, keyboard, focus and clipboard. And one Chromium browser profile
+//! shared by the person and the agent.
 use crate::error::{Fail, R};
 use std::collections::HashMap;
 use std::os::unix::process::CommandExt;
@@ -9,7 +9,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Variables of the person's session that must not reach the private screen, or the other way round.
-const KEPT: &[&str] = &["PATH", "LANG", "LC_ALL", "TERM", "HAND_MCP", "HAND_SHOTS_FILE", "HAND_CWD_FILE", "HAND_RUN", "GLOWHAND_BROWSER"];
+const KEPT: &[&str] = &["PATH", "LANG", "LC_ALL", "TERM", "HAND_MCP", "HAND_SHOTS_FILE", "HAND_CWD_FILE", "HAND_RUN", "GLOWHAND_BROWSER", "XDG_DATA_DIRS"];
+/// What makes programs look on the second screen as they do on the first.
+const LOOKS: &[&str] = &["PATH", "LANG", "LC_ALL", "XDG_DATA_DIRS", "GDK_SCALE", "GDK_DPI_SCALE", "QT_SCALE_FACTOR", "QT_QPA_PLATFORMTHEME", "GTK_THEME", "XCURSOR_SIZE", "XCURSOR_THEME"];
 
 const SESSION: &str = r#"
 exec 3>"$XDG_RUNTIME_DIR/display"
@@ -19,10 +21,13 @@ for _ in $(seq 100); do [ -s "$XDG_RUNTIME_DIR/display" ] && break; sleep 0.1; d
 [ -s "$XDG_RUNTIME_DIR/display" ] || exit 1
 export DISPLAY=":$(cat "$XDG_RUNTIME_DIR/display")"
 exec dbus-run-session -- bash -c '
+  command -v xfsettingsd >/dev/null && xfsettingsd >/dev/null 2>&1 &
   xfwm4 --compositor=on >/dev/null 2>&1 &
+  xfdesktop >/dev/null 2>&1 &
   xfce4-panel >/dev/null 2>&1 &
   gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null
   for _ in $(seq 50); do xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q window && break; sleep 0.1; done
+  sleep 1
   sleep 1
   env > "$XDG_RUNTIME_DIR/env.new" && mv "$XDG_RUNTIME_DIR/env.new" "$XDG_RUNTIME_DIR/env"
   while kill -0 '"$x"' 2>/dev/null; do sleep 1; done'
@@ -31,6 +36,7 @@ exec dbus-run-session -- bash -c '
 pub fn private() -> bool { std::env::var_os("GLOWHAND_PRIVATE").is_some() }
 /// The person's own home, also from inside the private screen.
 fn real_home() -> String { std::env::var("GLOWHAND_HOME").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| "/".into()) }
+fn config_home() -> PathBuf { std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(real_home()).join(".config")) }
 fn data() -> PathBuf { PathBuf::from(real_home()).join(".local/share/glowhand") }
 fn runtime() -> PathBuf {
     PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/tmp/glowhand-{}", unsafe { libc::getuid() }))).join("glowhand-screen")
@@ -63,14 +69,21 @@ fn start(size: &str) -> R<HashMap<String, String>> {
             return Err(fail(format!("{p} is not installed")).next("ask the user to install: xvfb dbus-x11 xfwm4 xfce4-panel at-spi2-core x11-utils"));
         }
     }
-    let (run, home) = (runtime(), data().join("screen-home"));
+    let (run, home) = (runtime(), real_home());
     stop();
     use std::os::unix::fs::DirBuilderExt;
-    for d in [&run, &home] { std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).map_err(|e| fail(format!("{}: {e}", d.display())))? }
+    let config = run.join("config");
+    let _ = std::fs::remove_dir_all(&config);
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&config).map_err(|e| fail(format!("{}: {e}", config.display())))?;
+    // the panel and window manager here work on a copy of the desktop's settings, so that two of them never
+    // write the person's at once
+    for d in ["xfce4", "dconf", "gtk-3.0", "gtk-4.0"] {
+        let _ = Command::new("cp").arg("-a").arg(config_home().join(d)).arg(&config).stderr(Stdio::null()).status();
+    }
     let mut c = Command::new("bash");
     c.args(["-c", SESSION, "glowhand-screen", size]).env_clear()
-        .envs(std::env::vars().filter(|(k, _)| ["PATH", "LANG", "LC_ALL"].contains(&k.as_str())))
-        .env("HOME", &home).env("XDG_RUNTIME_DIR", &run).env("GLOWHAND_HOME", real_home()).env("GLOWHAND_PRIVATE", "1")
+        .envs(std::env::vars().filter(|(k, _)| LOOKS.contains(&k.as_str())))
+        .env("HOME", &home).env("XDG_CONFIG_HOME", &config).env("XDG_RUNTIME_DIR", &run).env("GLOWHAND_HOME", real_home()).env("GLOWHAND_PRIVATE", "1")
         .env("XDG_SESSION_TYPE", "x11").env("XDG_CURRENT_DESKTOP", "XFCE").env("GTK_MODULES", "gail:atk-bridge")
         .env("GVFS_DISABLE_FUSE", "1").env("LIBGL_ALWAYS_SOFTWARE", "1").env("GSK_RENDERER", "cairo")
         .current_dir(&home).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -100,25 +113,32 @@ fn stop() -> usize {
     n
 }
 
+fn real_size() -> String {
+    crate::x::X::open().map(|s| { let (w, h) = s.screen_size(); format!("{w}x{h}") }).unwrap_or_else(|_| "1920x1200".into())
+}
+
 /// `screen start [WIDTHxHEIGHT] | stop | status | -- COMMAND...`
 pub fn run(args: &[String]) -> R<i32> {
     if private() { return Err(Fail::new("ALREADY_PRIVATE", "this command is already on the private screen").next("run it without `screen`")) }
     match args.first().map(String::as_str) {
         Some("start") => {
-            let size = args.get(1).map(String::as_str).unwrap_or("1920x1200");
+            let size = &args.get(1).cloned().unwrap_or_else(real_size);
             if !size.split_once('x').is_some_and(|(w, h)| [w, h].iter().all(|n| n.parse::<u32>().is_ok_and(|n| (200..=8000).contains(&n)))) {
                 return Err(Fail::new("BAD_SIZE", format!("{size:?} is not a size like 1920x1200")));
             }
             let v = start(size)?;
             println!("SCREEN_UP display {}\nRun on it with: hand screen -- COMMAND", v["DISPLAY"]);
         }
-        Some("stop") => println!("SCREEN_DOWN ({} processes ended; its home folder is kept)", stop()),
+        Some("stop") => println!("SCREEN_DOWN ({} processes ended)", stop()),
         Some("status") | None => match running() {
-            Some(v) => println!("UP display {}, home {}", v["DISPLAY"], v.get("HOME").cloned().unwrap_or_default()),
+            Some(v) => println!("UP display {}", v["DISPLAY"]),
             None => println!("DOWN"),
         },
         Some("--") if args.len() > 1 => {
-            let vars = start("1920x1200")?;
+            let mut vars = start(&real_size())?;
+            // programs run here use the person's own settings, not the copy the panel works on
+            vars.remove("XDG_CONFIG_HOME");
+            if let Ok(c) = std::env::var("XDG_CONFIG_HOME") { vars.insert("XDG_CONFIG_HOME".into(), c); }
             let status = Command::new(&args[1]).args(&args[2..]).env_clear().envs(&vars)
                 .envs(std::env::vars().filter(|(k, _)| KEPT.contains(&k.as_str())))
                 .current_dir(std::env::current_dir().unwrap_or_else(|_| "/".into()))
@@ -141,10 +161,93 @@ fn browser() -> R<String> {
             .next("install one, or write its command in ~/.config/glowhand/browser"))
 }
 
-/// The arguments that start the browser with its own profile. The DevTools port is opened only on the private screen
-/// (or with --debug), where `page` needs it and nobody is signing in.
-pub fn browser_command(args: &[String]) -> R<Vec<String>> {
-    let profile = data().join("browser");
+/// Where a browser keeps the profile it uses when nothing says otherwise.
+fn usual_profile(program: &str) -> Option<&'static str> {
+    Some(match program {
+        "helium" => "net.imput.helium", "chromium" | "chromium-browser" => "chromium", "google-chrome" => "google-chrome",
+        "brave-browser" => "BraveSoftware/Brave-Browser", "microsoft-edge" => "microsoft-edge", "vivaldi" => "vivaldi", _ => return None,
+    })
+}
+fn snap(program: &str) -> bool {
+    program.starts_with("/snap/") || std::env::var("PATH").unwrap_or_default().split(':').map(|d| PathBuf::from(d).join(program)).find(|p| p.is_file()).is_some_and(|p| p.starts_with("/snap"))
+}
+/// A snap may not write to hidden folders, so its shared profile lives in its own.
+fn profile_of(program: &str) -> PathBuf {
+    let name = program.rsplit('/').next().unwrap_or(program);
+    if snap(program) { PathBuf::from(real_home()).join("snap").join(name).join("common/glowhand-browser") } else { data().join("browser") }
+}
+fn flags(profile: &std::path::Path) -> [String; 3] {
+    // the same password store on both screens, or cookies saved on one could not be read on the other
+    [format!("--user-data-dir={}", profile.display()), "--password-store=basic".into(), "--remote-debugging-port=9222".into()]
+}
+
+const MARK: &str = "X-Glowhand=shared";
+
+/// The menu entry of the person's own that starts `program` with the shared profile, made from the system's.
+fn menu_entry(program: &str) -> Option<(PathBuf, String)> {
+    let shared = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let name = program.rsplit('/').next()?;
+    for dir in shared.split(':').chain(["/var/lib/snapd/desktop"]) {
+        for path in std::fs::read_dir(PathBuf::from(dir).join("applications")).into_iter().flatten().flatten().map(|e| e.path()) {
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let starts = |l: &str| l.strip_prefix("Exec=").is_some_and(|x| x.split_whitespace().any(|w| w.rsplit('/').next() == Some(name)));
+            if path.extension().is_none_or(|x| x != "desktop") || !text.lines().any(starts) { continue }
+            let add = flags(&profile_of(program)).join(" ");
+            let new: Vec<String> = text.lines().map(|l| {
+                if l.trim() == "[Desktop Entry]" { return format!("{l}\n{MARK}") }
+                if !starts(l) { return l.to_string() }
+                // our options go straight after the program, ahead of any file or address
+                let mut words: Vec<&str> = l.split(' ').collect();
+                let at = words.iter().position(|w| w.trim_start_matches("Exec=").rsplit('/').next() == Some(name)).unwrap_or(0);
+                words.insert(at + 1, &add);
+                words.join(" ")
+            }).collect();
+            return Some((path.file_name()?.into(), new.join("\n") + "\n"));
+        }
+    }
+    None
+}
+
+fn own_applications() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(real_home()).join(".local/share")).join("applications")
+}
+
+/// First use: take along what the browser already knows, and make its menu icon open the same profile.
+fn share(program: &str, profile: &std::path::Path) {
+    if !profile.exists() {
+        let usual = usual_profile(program).map(|d| config_home().join(d)).filter(|p| p.is_dir() && std::fs::symlink_metadata(p.join("SingletonLock")).is_err());
+        if let (Some(usual), Some(parent)) = (&usual, profile.parent()) {
+            let _ = std::fs::create_dir_all(parent);
+            if Command::new("cp").arg("-a").arg(usual).arg(profile).status().is_ok_and(|s| s.success()) {
+                for f in ["SingletonLock", "SingletonSocket", "SingletonCookie"] { let _ = std::fs::remove_file(profile.join(f)); }
+                println!("NOTE copied the existing profile from {}; saved logins may need signing in again", usual.display());
+            }
+        }
+    }
+    let Some((file, text)) = menu_entry(program) else { return };
+    let path = own_applications().join(file);
+    if path.exists() { return } // the person's own entry is theirs
+    let _ = std::fs::create_dir_all(own_applications());
+    if std::fs::write(&path, text).is_ok() {
+        println!("NOTE {program} in the application menu now opens the same profile as this command ({}).", path.display());
+        println!("NOTE tell the user: it listens on port 9222, so any program on this computer can control it and what it is signed in to. `browser --unshare` puts the menu back.");
+    }
+}
+
+fn unshare(program: &str) {
+    let path = menu_entry(program).map(|(file, _)| own_applications().join(file));
+    match path.filter(|p| std::fs::read_to_string(p).is_ok_and(|t| t.lines().any(|l| l == MARK))) {
+        Some(p) => { let _ = std::fs::remove_file(&p); println!("UNSHARED removed {}; the profile is kept", p.display()) }
+        None => println!("NOTHING_TO_UNDO no menu entry made by glowhand for {program}"),
+    }
+}
+
+/// The arguments that start the browser with the shared profile; nothing when there was only setup to do.
+pub fn browser_command(args: &[String]) -> R<Option<Vec<String>>> {
+    let program = browser()?;
+    if args.iter().any(|a| a == "--unshare") { unshare(&program); return Ok(None) }
+    let profile = profile_of(&program);
+    share(&program, &profile);
     std::fs::create_dir_all(&profile).map_err(|e| Fail::new("STATE_NOT_WRITABLE", format!("cannot create {}", profile.display())).found(e.to_string()))?;
     // one profile can be open in one place only; a second start would be handed to the first, on its screen
     let holder = std::fs::read_link(profile.join("SingletonLock")).ok().and_then(|l| l.to_string_lossy().rsplit('-').next()?.parse::<u32>().ok());
@@ -155,11 +258,9 @@ pub fn browser_command(args: &[String]) -> R<Vec<String>> {
                 .next(if private() { "ask the user to close it there, then try again" } else { "stop it with `hand screen stop`, then try again" }));
         }
     }
-    let mut out = vec!["--".into(), browser()?, format!("--user-data-dir={}", profile.display()),
-        // the same store on both screens, or cookies saved on one could not be read on the other
-        "--password-store=basic".into(), "--no-first-run".into(), "--no-default-browser-check".into()];
-    let debug = args.iter().any(|a| a == "--debug");
-    if private() || debug { out.push("--remote-debugging-port=9222".into()) }
-    out.extend(args.iter().filter(|a| *a != "--debug" && *a != "--").cloned());
-    Ok(out)
+    let mut out = vec!["--".to_string(), program];
+    out.extend(flags(&profile));
+    out.extend(["--no-first-run".into(), "--no-default-browser-check".into()]);
+    out.extend(args.iter().filter(|a| *a != "--").cloned());
+    Ok(Some(out))
 }

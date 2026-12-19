@@ -35,12 +35,19 @@ Both are the same program with the same guards.
   **`exec` runs any command your user can**, not only `hand`. A client that may call it has a shell on your
   machine, and rules written for that client's own shell tool do not apply to it: allow it as you would a shell.
 
-## A private screen
-`hand screen -- COMMAND` runs on an invisible screen of the agent's own, so you and it can both type and click.
-`hand browser` opens a Chromium-based browser with a separate, lasting profile (`~/.local/share/glowhand/browser`):
-the first of Helium, Chromium, Chrome, Brave, Edge or Vivaldi found, or whatever `~/.config/glowhand/browser` names.
-Its cookies are stored with Chromium's basic password store, readable by any program of your user, and on the private
-screen it listens on DevTools port 9222, so keep important accounts out of it. Needs `xvfb dbus-x11`.
+## Working in parallel
+`hand screen -- COMMAND` runs on a second, invisible screen with the same programs, files and settings as yours, so
+you and the agent can both type and click. A program already open on one screen may refuse to open on the other.
+Needs `xvfb dbus-x11`.
+
+## A shared browser
+`hand browser` opens a Chromium-based browser (the first of Helium, Chromium, Chrome, Brave, Edge or Vivaldi, or what
+`~/.config/glowhand/browser` names) with a profile that you and the agent share. On first use it copies your existing
+profile of that browser and adds a menu entry of your own, so that its icon opens the shared profile too.
+
+**It listens on DevTools port 9222**, so any program of your user can control it and everything it is signed in to,
+and its cookies use Chromium's basic password store. Use another browser for accounts that must be kept apart.
+`hand browser --unshare` puts the menu back.
 
 ## Requirements
 - Xfce on X11 (not Wayland)

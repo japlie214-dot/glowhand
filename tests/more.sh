@@ -89,13 +89,17 @@ ok "doctor marks what it did not try"         '[[ $($D doctor) == *"untested inp
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > %s/browser.args\nexec /usr/bin/python3 %s hand-browser browser.log\n' "$tmp" "$A" > fakebrowser; chmod +x fakebrowser
 ok "a private screen starts"                 '[[ $($D screen start 1280x800) == SCREEN_UP* && $($D screen status) == UP* ]]'
 ok "it is a different screen"                '[[ $($D screen -- bash -c "echo \$DISPLAY") != "$DISPLAY" && $($D screen -- $D windows) != *hand-test* ]]'
-GLOWHAND_BROWSER=$tmp/fakebrowser $D screen -- $D browser http://x/ >/dev/null
-ok "its browser has a profile and a port"    'grep -q -- "--user-data-dir=$HOME/.local/share/glowhand/browser" browser.args && grep -q -- --remote-debugging-port=9222 browser.args && grep -qx http://x/ browser.args'
+mkdir -p sys/applications; printf '[Desktop Entry]\nType=Application\nName=Fake\nExec=%s/fakebrowser %%U\n' "$tmp" > sys/applications/fakebrowser.desktop
+export XDG_DATA_DIRS=$tmp/sys:/usr/share
+said=$(GLOWHAND_BROWSER=$tmp/fakebrowser $D screen -- $D browser http://x/); entry=$HOME/.local/share/applications/fakebrowser.desktop
+ok "the menu icon opens the same profile"    '[[ $said == *"port 9222"* ]] && grep -qx "Exec=$tmp/fakebrowser --user-data-dir=$HOME/.local/share/glowhand/browser --password-store=basic --remote-debugging-port=9222 %U" "$entry"'
+ok "its browser has the profile and port"    'grep -q -- "--user-data-dir=$HOME/.local/share/glowhand/browser" browser.args && grep -q -- --remote-debugging-port=9222 browser.args && grep -qx http://x/ browser.args'
 ok "the app is on the private screen only"   '[[ $($D screen -- $D windows) == *hand-browser* && $($D windows) != *hand-browser* ]]'
 ok "no glow or warning there"                's=$(date +%s%N); $D screen -- $D key --title hand-browser --keys tab >/dev/null && [ $(( ($(date +%s%N)-s)/1000000 )) -lt 1500 ] && [[ $($D screen -- xdotool search --name glowhand-glow) == "" ]]'
-$D screen -- bash -c 'echo kept > $HOME/note'
-ok "stopping ends its programs"              '[[ $($D screen stop) == SCREEN_DOWN* && $($D screen status) == DOWN && -z $(pgrep -f "[h]and-browser") ]]'
-ok "its home folder is kept"                 '[[ $($D screen -- bash -c "cat \$HOME/note") == kept ]]'
+ok "it has the same home and settings"       '[[ $($D screen -- bash -c "echo \$HOME:\$XDG_CONFIG_HOME") == "$HOME:${XDG_CONFIG_HOME:-}" ]]'
+$D screen stop >/dev/null
+ok "it is the size of the first screen"      '[[ $($D screen -- $D doctor) == *"display $($D doctor | sed -n "s/.*display //p")"* ]]'
+ok "unshare puts the menu back"              'GLOWHAND_BROWSER=$tmp/fakebrowser $D browser --unshare >/dev/null && [ ! -e "$entry" ]'
 $D screen stop >/dev/null
 
 # shortcuts, extra input, and recorded runs

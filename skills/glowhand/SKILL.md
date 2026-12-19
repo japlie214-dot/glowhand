@@ -22,17 +22,20 @@ A blue glow shows you are in control. It blinks for 2 s before you start (up to 
 computer), stays solid while you work, and blinks again for the 5 s after your last action. A label at the top of the screen
 says what you are doing, without any text you type. Open apps only with `hand launch -- program args`, so the warning comes first.
 
-## Your own screen
-When the job does not need the user's open windows, work on a private screen: they keep using theirs, and both can
-type and click. `hand screen -- COMMAND` runs anything there (it starts the screen if needed), e.g.
+## A second screen, to work in parallel
+When the job does not need what is open on the user's screen, work on the second one: they keep using theirs, and
+both can type and click. Same programs, files and settings. `hand screen -- COMMAND` runs anything there, starting it
+if needed:
 
     hand screen -- hand browser https://example.org
     hand screen -- bash -c 'hand windows; hand page; hand shot'
 
-No glow or waiting there. Its home folder is its own and is kept, so settings and logins stay. `hand browser` opens a
-Chromium browser with a lasting profile of yours, on either screen, but only one at a time. For a site that needs a
-sign-in, run `hand browser URL` on the user's screen and let them type; they close it, then you carry on in private.
-`hand screen stop` when done.
+No glow or waiting there. A program already open on one screen may refuse to open on the other (browsers hold their
+profile), and files are shared, so do not edit what the user is editing. `hand screen stop` when done.
+
+`hand browser` is the Chromium browser you share with the user: one profile, on either screen, one at a time. On first
+use it makes the browser's menu icon open that profile too, and prints a note: pass it on. The user signs in there
+themselves. Use it, not `launch`, for that browser.
 
 ## Commands (target a window with `--id` from `windows`, or `--title`)
 | Task | Command |

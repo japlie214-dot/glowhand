@@ -25,8 +25,8 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   doctor                               check this machine
   begin | end                          hold / release control (blue glow)
   launch -- PROGRAM [ARGS]             open an app, only after the warning has been shown
-  screen  start [WxH] | stop | status | -- CMD   a private screen; CMD (often `hand ...`) runs on it
-  browser [--debug] [URL]              a Chromium browser with its own lasting profile; port 9222 on the private screen
+  screen  start [WxH] | stop | status | -- CMD   a second screen, to work in parallel; CMD runs on it
+  browser [--unshare] [URL]            the Chromium browser you and the user share: one profile, port 9222
   windows                              list windows with ids
   tree    --id ID [--compact [--changes]] [--match W] [--max N]
                                        read controls and text; --compact = controls only, centre points;
@@ -1147,7 +1147,7 @@ fn main() {
         None | Some("help" | "--help" | "-h") => { println!("{HELP}"); return }
         Some("mcp") => { mcp::run(); return }
         Some("screen") => match screen::run(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
-        Some("browser") => screen::browser_command(&v[1..]).and_then(|a| { glow::doing("open the agent's browser"); launch(&a) }),
+        Some("browser") => screen::browser_command(&v[1..]).and_then(|a| match a { Some(a) => { glow::doing("open the shared browser"); launch(&a) } None => Ok(()) }),
         Some("__reap") => { mcp::reap(v.get(1).map(String::as_str)); return }
         Some("__glow") => glow::run(),
         Some("__clip") => {
