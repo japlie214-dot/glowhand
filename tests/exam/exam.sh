@@ -18,7 +18,9 @@ fi
 if [ "$1" = --run ]; then   # OUT VERSION FOLDER TASK
   out=$2; rm -f "$out".*
   HAND_SCREEN=2560x1600 "${safe[@]}" "$EX/../virtual.sh" "$EX/exam.sh" --one "$2" "$3" "$4" "$5" > "$out.screen" 2>&1 & screen=$!
-  for _ in $(seq 60); do [ -e "$out.up" ] && break; sleep 0.5; done
+  for _ in $(seq 180); do [ -e "$out.up" ] && break; sleep 0.5; done
+  # without the screen the task would name a folder that does not exist, and the model would be blamed for it
+  [ -s "$out.env" ] || { echo "$3 $5 not held: its screen did not start"; kill $screen 2>/dev/null; exit; }
   printf '#!/bin/bash\nmapfile -d "" -t e < "%s"\ncd "$(printf "%%s\\n" "${e[@]}" | sed -n s/^HOME=//p)"; exec %s env -i "${e[@]}" "%s" mcp\n' "$out.env" "${safe[*]}" "$4/bin/hand" > "$out.mcp"; chmod +x "$out.mcp"
   # the task names folders of the private home, not of the real one
   private=$(tr '\0' '\n' < "$out.env" | sed -n 's/^HOME=//p')

@@ -25,6 +25,13 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   picks one of several. It refuses password, card-number and one-time-code fields.
 - Typing and shortcuts work in every keyboard layout you have set up, up to four, Japanese or Russian included.
 - `hand text` reads light and dark themes alike, greyed-out labels and selected file names included.
+- `hand look` lists everything that can be clicked in any window, also in apps that report nothing, from the picture alone:
+  icons get a number, can be given a name, and are found again by their look.
+- `hand fill --field "Name=Ann" --field "Subscribe=on"` fills a whole form in one command, web pages and apps that report
+  nothing included, and says what each field holds afterwards.
+- `hand scroll --to "Part 117"` goes to a line of a long list, also one that loads more as it is scrolled.
+- After ctrl+c it says what was copied, and after ctrl+s which file was written. So the agent sees the beginning of what it
+  copies; what a password manager marks as secret is left out.
 
 ## Two skills
 - **glowhand**: the agent operates the desktop itself, look-act-check, through the MCP `exec` tool by default.
@@ -103,8 +110,8 @@ buttons and text directly, which is faster and more accurate.
     tests/virtual.sh
     cargo test --release --manifest-path rust/Cargo.toml
 Runs on a private invisible screen with its own D-Bus session, so your screen, pointer and clipboard are not
-touched. Needs `xvfb dbus-x11 xfwm4 xfce4-panel xdotool xclip`. The suite is in ten parts which run side by side:
-`run.sh`, `more.sh`, `runs.sh`, `real.sh` (Mousepad and your Chromium browser with an empty profile, where installed), `ported.sh`, `busy.sh` and `record.sh`, `record2.sh`, `record3.sh` for the recorder, and `firefox.sh` (a headless Firefox with a throwaway profile, where installed).
+touched. Needs `xvfb dbus-x11 xfwm4 xfce4-panel xdotool xclip`. The parts of the suite run several at a
+time and take about 100 s; those for apps you do not have (Mousepad, Thunar, Firefox, a Chromium browser) are skipped.
 `run.sh`, `more.sh` and `runs.sh` can also run alone on your real screen: leave the keyboard and mouse alone while they do.
 
 ## Safety

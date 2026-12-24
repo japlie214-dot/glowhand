@@ -60,8 +60,12 @@ check_total(){ grep -qx 'Total 2362' $T/costs.txt && [ "$(grep -c . $T/costs.txt
 setup_sign(){ WINIT_X11_SCALE_FACTOR=2 open paintbox; }
 ask_sign="In the drawing app on screen, fill the canvas with yellow, draw a red rectangle on it with the rectangle shape tool, and save the picture as sign.png in the folder $T."
 check_sign(){ /usr/bin/python3 -c "
-from PIL import Image; p=Image.open('$T/sign.png').convert('RGB').resize((160,90),0); d=list(p.getdata())
-y=sum(r>200 and g>190 and b<120 for r,g,b in d); e=sum(r>150 and g<90 and b<90 for r,g,b in d); print(y,e); exit(not(y>4000 and e>=20))"; }
+from PIL import Image
+# at full size: a thin line gets lost when the picture is made smaller
+p=Image.open('$T/sign.png').convert('RGB'); n=p.width*p.height; y=e=0
+for c,(r,g,b) in p.getcolors(1<<24):
+    y+=c*(r>200 and g>190 and b<120); e+=c*(r>150 and g<90 and b<90)
+print(y,e,n); exit(not(y>n*.28 and e>=200))"; }
 setup_sort(){ mkdir -p $T/in; for f in a.txt b.png c.txt d.png e.txt; do echo $f > $T/in/$f; done; open thunar $T/in; }
 ask_sort="In the file manager on screen, make a folder called Pictures and a folder called Texts inside the open folder, and move the .png files into Pictures and the .txt files into Texts."
 check_sort(){ [ "$(cd $T/in; ls Pictures Texts | paste -sd' ')" = "Pictures: b.png d.png  Texts: a.txt c.txt e.txt" ] && [ "$(ls $T/in | wc -l)" = 2 ]; }
