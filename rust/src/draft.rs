@@ -159,7 +159,9 @@ pub fn script(r: &Recording, hand: &str) -> String {
         if grave(s) { ask = true; body += &format!("confirm {}\n", quoted(&format!("{}: go ahead and do this? “{}”", r.name, if s.kind == "key" { &s.keys } else if s.name.is_empty() { &s.words } else { &s.name }))); }
         // menus are opened by the item that is chosen in the end, whichever way the person got there
         if s.kind == "click" && s.role == "menu" && s.button == 1 && next.is_some_and(|n| n.win == s.win && n.kind == "click" && !n.menu.is_empty()) { continue }
-        if aim(s).starts_with(" --at") && matches!(s.kind.as_str(), "click" | "drag") && w.w > 0 && !sized.contains(&w.id) { sized.push(w.id); body += &format!("# a bare point needs the window as it was\n\"$HAND\" move --id \"${v}\" --x 60 --y 60 --width {} --height {} >/dev/null\n", w.w, w.h); }
+        // words read off the screen fall back to their point, which also needs the window as it was
+        let read = aim(s).starts_with(" --ocr") && s.kind == "click";
+        if (read || aim(s).starts_with(" --at") && matches!(s.kind.as_str(), "click" | "drag")) && w.w > 0 && !sized.contains(&w.id) { sized.push(w.id); body += &format!("# a bare point needs the window as it was\n\"$HAND\" move --id \"${v}\" --x 60 --y 60 --width {} --height {} >/dev/null\n", w.w, w.h); }
         let mut hand = |line: String| body += &format!("\"$HAND\" {line} >/dev/null\n");
         let mods = if s.mods.is_empty() { String::new() } else { format!(" --mod {}", s.mods) };
         match s.kind.as_str() {
@@ -169,7 +171,11 @@ pub fn script(r: &Recording, hand: &str) -> String {
                 if s.button > 1 { o += &format!(" --button {}", s.button); }
                 if s.times == 2 { o += " --double"; } else if s.times > 2 { o += " --triple"; }
                 if !s.value.is_empty() { o += &format!(" --want {}", s.value); }
-                hand(format!("click --id \"${v}\"{o}"));
+                if read {
+                    // reading an icon can give different words each time: the point where it was clicked is the fallback
+                    let at = o.replacen(&aim(s), &format!(" --at {},{}", s.x, s.y), 1);
+                    body += &format!("\"$HAND\" click --id \"${v}\"{} >/dev/null 2>&1 || \"$HAND\" click --id \"${v}\"{at} >/dev/null\n", o.replacen("--timeout 10", "--timeout 3", 1));
+                } else { hand(format!("click --id \"${v}\"{o}")); }
             }
             "drag" => hand(format!("drag --id \"${v}\" --at {},{} --by {},{}", s.x, s.y, s.dx, s.dy)),
             "set" => hand(format!("set --id \"${v}\"{} --value {}", aim(s), quoted(&s.value))),
@@ -266,6 +272,12 @@ mod tests {
         let t = make(vec![win(1, "x'; rm -rf ~; '", false, None)], vec![click(1, "push button", "a'$(id)'b\nc")]);
         assert!(t.contains(r"--match 'a'\''$(id)'\''b"), "{t}");
         assert!(!t.lines().any(|l| l.trim_start().starts_with("rm")), "{t}");
+    }
+    #[test]
+    fn words_read_off_an_icon_fall_back_to_their_point() {
+        let t = make(vec![win(1, "Paintbox", false, None)], vec![Step { words: "OU".into(), x: 1183, y: 184, ..click(1, "", "") }]);
+        assert!(t.contains("move --id \"$w1\" --x 60 --y 60 --width 600 --height 400"), "{t}");
+        assert!(t.contains("click --id \"$w1\" --ocr 'OU' --timeout 3 >/dev/null 2>&1 || \"$HAND\" click --id \"$w1\" --at 1183,184 >/dev/null"), "{t}");
     }
     #[test]
     fn changing_titles_are_not_relied_on() {

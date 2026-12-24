@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.18.1)
+# glowhand: summary and to-do (at 0.18.2)
 
 ## Summary
 
@@ -20,6 +20,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.17.0 | `type` and `key` work while the second keyboard layout is on |
 | 0.18.0 | Firefox through WebDriver BiDi (`hand firefox`); rich web editors and Google Docs; layouts 3 and 4; `text` reads dark themes and selections |
 | 0.18.1 | Letter keys reach a page as its shortcuts (`k` plays a YouTube video); `hand firefox` warns that sites see Firefox as automated |
+| 0.18.2 | A recorded click found by words read off the screen falls back to its point (icons read as made-up words) |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -47,9 +48,13 @@ Verified on the real desktop since 0.14.0:
       Russian paragraph read 37 of 37 words each, light and dark themes. Russian needs `--lang rus` or `eng+rus`;
       plain `eng` reads none of it. The suite checks Russian where it is installed.
 
+- [x] `record` with the owner on the real desktop (2026-12-24): they drew a robot face in Paintbox (an app that shows
+      no controls to accessibility) and saved it, 23 steps. The draft, run on a private screen with another file
+      name, made the same picture: all 13,219 red pixels of theirs, 99% overlap. It first stopped at a tool icon that
+      screen reading had turned into made-up words ("OU", "O/O", "OWL" for one rectangle icon), so drafted clicks
+      found by words now fall back to the recorded point, with the window sized as it was.
+
 Not verified:
-- [ ] `record` on the real desktop with a real person. So far only a pretend one, on private screens. (Started once on
-      2026-12-24; the owner was away and it stopped at its time limit.)
 - [ ] `hand firefox` on the owner's own Firefox (a Snap): tested with a headless Firefox and a throwaway profile only,
       as the owner's Firefox was open. It refuses while Firefox is open without the port.
 - [ ] Snap Chromium with the shared profile (not installed; the owner chose not to: Helium and Firefox are enough).
