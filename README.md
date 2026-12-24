@@ -14,6 +14,9 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   published through accessibility, accelerator files and the desktop's settings; apps that publish nothing show nothing.
 - `hand run --check ... -- script`: records each step, says whether the task worked, notifies (with a small chart only
   when a step failed or was unusually slow), and `hand report` builds an HTML page of the journey.
+- `hand page --into Search --type "words" --keys enter`: types into a tab of the shared browser through DevTools,
+  without the pointer or keyboard, so you can go on working meanwhile. It reads each field back, and it refuses
+  password, card-number and one-time-code fields.
 
 ## Two skills
 - **glowhand**: the agent operates the desktop itself, look-act-check, through the MCP `exec` tool by default.

@@ -1,11 +1,10 @@
 //! Just enough JSON for `doctor --json` and the MCP server, so the tool needs no extra crate.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub enum J { Null, Bool(bool), Num(f64), Str(String), Arr(Vec<J>), Obj(Vec<(String, J)>) }
 
 impl J {
     pub fn get(&self, key: &str) -> Option<&J> { match self { J::Obj(o) => o.iter().find(|p| p.0 == key).map(|p| &p.1), _ => None } }
     pub fn str(&self) -> Option<&str> { match self { J::Str(s) => Some(s), _ => None } }
-    #[cfg(test)]
     pub fn arr(&self) -> Option<&[J]> { match self { J::Arr(a) => Some(a), _ => None } }
     /// The value as JSON text again (used to echo a request id).
     pub fn text(&self) -> String {

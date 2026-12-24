@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.14.0)
+# glowhand: summary and to-do (at 0.15.0)
 
 ## Summary
 
@@ -15,6 +15,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.12.0 | `screen view` shows the second screen live; `click`, `press`, `key` and `type` say what they did; stop-and-ask rule; tests with a real browser and Mousepad; logo |
 | 0.13.0 | `text` reads the screen with Tesseract; the best of ClaudeLinus and conux brought over (listed below) |
 | 0.14.0 | `record`: the user does a task once, and it becomes a script; clicks by name twice as fast |
+| 0.15.0 | `page --into --type --keys` types into a browser tab in the background, through DevTools (from conux `devtools.rs`) |
 
 Last checks for 0.14.0: 36 unit tests and 204 suite checks passed (nine parts side by side, about a minute).
 
@@ -23,15 +24,30 @@ Last checks for 0.14.0: 36 unit tests and 204 suite checks passed (nine parts si
 Ideas:
 - [ ] Typing while the second keyboard layout is active. It is refused today, also for someone who always uses it.
 - [ ] A short ripple where the agent clicks, as conux draws it.
-- [ ] Typing into a browser tab in the background through DevTools (conux `devtools.rs:631`). `page` only reads today, on purpose.
+
+Verified on the real desktop since 0.14.0:
+- [x] Shutting the computer down: `launch -- xfce4-session-logout`, then `click --match "Shut Down"` (2026-12-19).
 
 Not verified:
+- [ ] `page --type` in your own shared browser and on big web editors (Google Docs, chat boxes built on canvas). Tested
+      on a plain form in Helium on private screens only. Editable text that is not a plain field is not read back.
 - [ ] `record` on the real desktop with a real person. So far only a pretend one, on private screens.
 - [ ] Snap-packaged browsers with the shared profile (none installed here; needs `sudo snap install chromium`).
 - [ ] Super+. and the copy notice (set up outside this project) after a reboot. Both are in the saved settings and
       autostart, but the computer has not been restarted since.
 - [ ] `text` in languages other than English, and on dark themes.
 - [ ] Finding the session from a real cron job or MCP client (with an empty environment `hand doctor` does find the real one).
+
+## How background typing works (0.15.0)
+
+`page.rs` opens a DevTools websocket to the tab and turns on focus emulation, so the page behaves as focused while its
+window is not. `--into` finds the one shown text field with that name (whole name first, then part of it, the names
+`page` lists under CONTROLS) and focuses it in the page. `--type` uses `Input.insertText`, which types as an input
+method does, then reads the field back for up to 1 s. A selection is replaced, counted in UTF-16 units as the page
+counts. `--keys` sends `Input.dispatchKeyEvent`. Symbols that depend on the layout are refused: type those with --type.
+Password, card-number and one-time-code fields are refused, judged by `type=password` and the `autocomplete` value.
+The checks that the port is this user's and the browser is on this screen are the same as for reading.
+It does not take the glow or the caption, since the person's keyboard and pointer stay free.
 
 ## How the recorder works (0.14.0)
 

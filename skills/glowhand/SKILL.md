@@ -58,7 +58,8 @@ themselves. Use it, not `launch`, for that browser.
 | Read text off the screen | `hand text --id ID` (`--match word`, `--region x,y,w,h`, `--lang`) |
 | Show the user something | `hand shot --id ID --mark 100,200,300,80="Press this" --show` (red box and note) |
 | Terminal in tmux, no focus needed | `hand panes`, `hand panes --pane %1`, `hand send --pane %1 --text "ls"`, `--keys enter` |
-| Read a Chromium page | `hand page` (Markdown with links; `--full` keeps menus and side bars, `--max N`). To act on it, use `tree` and `click --match` |
+| Read a Chromium page | `hand page` (Markdown with links; `--full` keeps menus and side bars, `--max N`). To click on it, use `tree` and `click --match` |
+| Type into a page in the background | `hand page --into Search --type "words" --keys enter` (`--tab N`): no pointer or keyboard, so the user keeps working. Refuses password and card fields |
 | Type / paste | `hand type --id ID --text "..."` / `hand paste --id ID --file f` |
 | Keys | `hand key --id ID --keys "ctrl+s enter"` |
 | Click a point / drag / scroll | `hand click --id ID --x 1 --y 2`, `drag ... --x2 3 --y2 4`, `scroll --id ID --amount -3` (`--sideways`) |

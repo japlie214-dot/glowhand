@@ -53,6 +53,30 @@ if [ -n "$real" ]; then
   ok "a second call adds a tab to the open browser" '[[ $($D page --port $port) == *One*Two* || $($D page --port $port) == *Two*One* ]]'
   B=$($D windows | awk -F'\t' '$3~/One|Two/{print $1}' | head -1)
   ok "its buttons are readable"          '$D click --id "$B" --match One --role "page tab" >/dev/null 2>&1; sleep 0.5; $D tree --id "$B" --compact --max 300 | grep -q "Press me"'
+
+  # typing into a tab in the background, while another window has the focus
+  cat > form.html <<'H'
+<title>Form</title><form onsubmit="event.preventDefault(); document.getElementById('out').textContent='submitted: '+this.q.value">
+<label>Search <input name=q></label> <label>Notes <textarea></textarea></label> <label>Secret <input type=password></label>
+<label>Fixed <input value=x readonly></label> <button>Go</button></form><p id=out>nothing yet</p>
+H
+  $D browser "file://$tmp/form.html" >/dev/null; sleep 1
+  F=$($D page --port $port | awk -F'\t' '$2=="Form"{print $1}')
+  ok "with several tabs open, one must be named" '[[ $($D page --port $port --type x 2>&1) == *WHICH_TAB* ]]'
+  $D launch -- /usr/bin/python3 "$A" hand-test bg.log >/dev/null; W=$(win hand-test); $D focus --id "$W" >/dev/null; sleep 0.3
+  active=$(xprop -root _NET_ACTIVE_WINDOW); pointer=$(xdotool getmouselocation)
+  ok "a field is typed into in the background" '[[ $($D page --port $port --tab "$F" --into search --type "héllo wörld") == *"FOCUSED input:text \"Search\""*"TYPED 11 characters"*verified* ]]'
+  ok "enter submits its form"            '$D page --port $port --tab "$F" --keys enter >/dev/null; sleep 0.3; [[ $($D page --port $port --tab "$F") == *"submitted: héllo wörld"* ]]'
+  ok "lines go into a text box"          '[[ $($D page --port $port --tab "$F" --into Notes --type "$(printf "one\ntwo")") == *verified* ]]'
+  ok "chords work, and typing replaces the selection" '$D page --port $port --tab "$F" --into Search --keys "ctrl+a" >/dev/null; [[ $($D page --port $port --tab "$F" --type again) == *verified* && $($D page --port $port --tab "$F") == *"\"Search\" =\"again\""* ]]'
+  ok "the focus and the pointer stay where they were" '[[ $(xprop -root _NET_ACTIVE_WINDOW) == "$active" && $(xdotool getmouselocation) == "$pointer" ]]'
+  ok "a password box is refused"         '[[ $($D page --port $port --tab "$F" --into secret --type x 2>&1) == *PASSWORD_FIELD* ]]'
+  ok "so are letter keys there"          '[[ $($D page --port $port --tab "$F" --keys a 2>&1) == *PASSWORD_FIELD* ]]'
+  ok "a read-only field is refused"      '[[ $($D page --port $port --tab "$F" --into fixed --type x 2>&1) == *READ_ONLY* ]]'
+  ok "a wrong name lists the fields"     '[[ $($D page --port $port --tab "$F" --into nope --type x 2>&1) == *NO_SUCH_FIELD*"\"Search\", \"Notes\""* ]]'
+  ok "a key a page cannot take is refused first" '[[ $($D page --port $port --tab "$F" --keys "ctrl+@" 2>&1) == *UNKNOWN_KEY*"nothing was sent"* ]]'
+  ok "nor is a browser on the other screen typed into" '[[ $($D screen -- $D page --port $port --tab "$F" --type x 2>&1) == *BROWSER_ON_OTHER_SCREEN* ]]'
+  $D close --id "$W" >/dev/null
   $D screen stop >/dev/null; kill $(mine "$HOME/.local/share/glowhand/browser") 2>/dev/null; sleep 1
 else echo "SKIP  no Chromium-based browser is installed"; fi
 

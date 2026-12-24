@@ -51,6 +51,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   panes   [--pane %N] [--lines N]      tmux panes, or what one shows
   send    --pane %N (--text T | --keys K)     type into a tmux pane without taking the focus
   page    [--tab N] [--full] [--max N]   read a Chromium page as Markdown through its DevTools port (--port 9222)
+  page    [--tab N] [--into FIELD] [--type T] [--keys K]   type into it in the background: the real keyboard and pointer stay free
   type    --id ID --text T             never presses Enter
   paste   --id ID (--text T | --file F) [--keys ctrl+v]
   key     --id ID --keys \"ctrl+s enter\"
@@ -80,7 +81,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
-    ("page", &["port", "tab", "max", "full"]), ("type", &["id", "title", "text", "direct"]),
+    ("page", &["port", "tab", "max", "full", "into", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at"]), ("drag", &["id", "title", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
@@ -1110,6 +1111,7 @@ fn dispatch(a: &Args) -> R<()> {
         "page" => {
             let port = if a.get("port").is_some() { u16::try_from(a.num("port")?).unwrap_or(0) } else { 9222 };
             let tab = if a.get("tab").is_some() { Some(a.num("tab")?.max(0) as usize) } else { None };
+            if a.get("into").is_some() || a.get("type").is_some() || a.get("keys").is_some() { return page::act(port, tab, a.get("into"), a.get("type"), a.get("keys")) }
             return page::run(port, tab, if a.get("max").is_some() { a.num("max")?.max(0) as usize } else { 8000 }, a.get("full").is_none());
         }
         "send" => {
