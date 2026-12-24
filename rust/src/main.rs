@@ -169,7 +169,19 @@ fn on_target(s: &X, w: u32, px: i32, py: i32) -> R<()> {
     if rects.iter().any(|r| r.has(px, py)) {
         // inside our window, but something else may be lying on top of that spot
         let in_popup = rects.iter().skip(1).any(|r| r.has(px, py));
-        return match s.window_at(px, py) {
+        let mut on_top = s.window_at(px, py);
+        // a notification over the spot closes by itself: wait for it rather than give up, since a click would go to it
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while let Some(top) = on_top.filter(|&t| !in_popup && t != w && s.is_notification(t)) {
+            if std::time::Instant::now() > until {
+                return Err(Fail::new("COVERED", format!("a notification has been on top of {px},{py} for 8 s; nothing was sent"))
+                    .found(format!("on top: {top} ({:?}); a click there would go to the notification and could start its action", s.title(top)))
+                    .next("wait for it to close, or `move` or `tile` the window clear of that corner"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            on_top = s.window_at(px, py);
+        }
+        return match on_top {
             Some(top) if !in_popup && top != w => Err(Fail::new("COVERED", format!("another window is on top of {px},{py}; nothing was sent"))
                 .found(format!("on top: {top} ({:?})", s.title(top)))
                 .next(format!("`move` or `tile` window {w} clear of it, or `minimize --id {top}` if that is yours to hide"))),

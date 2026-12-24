@@ -152,6 +152,11 @@ impl X {
             .map(|a| a.map_state == MapState::VIEWABLE).unwrap_or(false) && self.outer(w).map(|r| r.has(px, py)).unwrap_or(false))
     }
 
+    /// A notification bubble: it closes by itself in a few seconds, and while it is up it takes clicks meant for what is under it.
+    pub fn is_notification(&self, w: Window) -> bool {
+        self.atom("_NET_WM_WINDOW_TYPE_NOTIFICATION").is_ok_and(|n| self.prop32(w, "_NET_WM_WINDOW_TYPE").contains(&n))
+    }
+
     fn tell_wm(&self, w: Window, kind: &str, data: [u32; 5]) -> R<()> {
         let ev = ClientMessageEvent::new(32, w, self.atom(kind)?, data);
         x(self.c.send_event(false, self.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev), "asking the window manager")?;
