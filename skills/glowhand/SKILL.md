@@ -115,6 +115,8 @@ only when you need the text on a window: it can be ten times longer.
 - If `launch` prints `ALSO OPENED`, deal with that dialog first.
 - `click`, `press`, `key` and `type` end with what could be seen within half a second: `OPENED` (a window or menu, with its
   id), `CLOSED`, `CHANGED x,y,w,h`, or `NO_CHANGE`. Use `wait` as well when the app needs longer.
+  After a copy: `COPIED` and what is on the clipboard now. After a save: `WRITTEN` and the file, when it is in the home
+  folder. No need to check these with a picture.
 
 Every error states its diagnosis, next step, and whether anything was sent. Follow it.
 

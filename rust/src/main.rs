@@ -1,5 +1,6 @@
 mod a11y;
 mod clip;
+mod unseen;
 mod error;
 mod fill;
 mod glow;
@@ -1730,7 +1731,7 @@ fn dispatch(a: &Args) -> R<()> {
             let max = if a.get("max").is_some() { a.num("max")? as usize } else { 120 };
             shortcuts::run(w, &s, a.get("match").map(|m| m.to_lowercase()), max)
         }
-        "press" | "set" => { let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; await_control(&s, w, a)?; keep_look(&s, w); let open = watched(&s, cmd); let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o); count_repeats(a, w, worked) } let _ = glow::stamp("until", glow::LINGER); r }
+        "press" | "set" => { let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; await_control(&s, w, a)?; keep_look(&s, w); let open = watched(&s, cmd); let unseen = open.as_ref().map(|_| unseen::before(&s, w, a)); let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o); count_repeats(a, w, worked) } if let (Ok(()), Some(u)) = (&r, unseen) { unseen::say(&s, w, &u) } let _ = glow::stamp("until", glow::LINGER); r }
         _ => {
             // check arguments before showing the glow
             let w = if cmd == "workspace" || (cmd == "shot" || cmd == "text") && a.get("id").is_none() && a.get("title").is_none() { 0 } else { target(&s, a)? };
@@ -1750,8 +1751,10 @@ fn dispatch(a: &Args) -> R<()> {
             if w != 0 && cmd != "shot" && cmd != "text" { keep_look(&s, w) }
             if w != 0 { await_control(&s, w, a)?; }
             let open = watched(&s, cmd);
+            let unseen = open.as_ref().map(|_| unseen::before(&s, w, a));
             let r = act(&s, w, a);
             if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o); count_repeats(a, w, worked) }
+            if let (Ok(()), Some(u)) = (&r, unseen) { unseen::say(&s, w, &u) }
             let _ = glow::stamp("until", glow::LINGER);
             r
         }

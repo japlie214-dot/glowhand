@@ -35,7 +35,30 @@ pub fn decode(mut b: &[u8]) -> Vec<Item> {
     out
 }
 
+/// What a glance at the clipboard finds.
+pub enum Held { Text(String), Secret, Other(String) }
+
 impl X {
+    /// When the clipboard was last filled, if its owner says so.
+    pub fn clipboard_time(&self) -> Option<u32> {
+        if self.owner(self.atom("CLIPBOARD").ok()?) == 0 { return Some(0) }
+        let w = self.window_for_clipboard().ok()?;
+        let i = self.fetch(w, self.atom("TIMESTAMP").ok()?).ok()??;
+        Some(u32::from_ne_bytes(i.data.get(..4)?.try_into().ok()?))
+    }
+    pub fn clipboard_peek(&self) -> Option<Held> {
+        if self.owner(self.atom("CLIPBOARD").ok()?) == 0 { return None }
+        let w = self.window_for_clipboard().ok()?;
+        let list = self.fetch(w, self.atom("TARGETS").ok()?).ok()??;
+        let kinds: Vec<u32> = list.data.chunks_exact(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
+        // how password managers mark what nobody should see
+        if kinds.contains(&self.atom("x-kde-passwordManagerHint").ok()?) { return Some(Held::Secret) }
+        if kinds.contains(&self.atom("text/uri-list").ok()?) { return Some(Held::Other("files".into())) }
+        let utf8 = self.atom("UTF8_STRING").ok()?;
+        if kinds.contains(&utf8) { return Some(Held::Text(String::from_utf8_lossy(&self.fetch(w, utf8).ok()??.data).into_owned())) }
+        if kinds.contains(&self.atom("image/png").ok()?) { return Some(Held::Other("a picture".into())) }
+        Some(Held::Other("something that is not text".into()))
+    }
     fn window_for_clipboard(&self) -> R<Window> {
         let w = x(self.c.generate_id(), "creating a helper window")?;
         let aux = CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE);
