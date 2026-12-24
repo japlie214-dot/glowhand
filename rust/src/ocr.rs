@@ -91,6 +91,13 @@ fn read_at(pic: &image::RgbImage, languages: &str, k: u32) -> R<Vec<Vec<Word>>> 
     Ok(lines)
 }
 
+/// Dark words on white, already enlarged, one under the other.
+pub fn read_sheet(sheet: &image::GrayImage) -> R<Vec<Vec<Word>>> {
+    let mut data = format!("P5 {} {} 255\n", sheet.width(), sheet.height()).into_bytes();
+    data.extend_from_slice(sheet.as_raw());
+    tesseract(&data, "thresholding_method=0", "eng").map(|t| lines_of(&t))
+}
+
 /// How a picture is read: each pass is a way to enlarge, a threshold and how many times, all run at once and merged.
 fn passes(dark: bool, k: u32) -> Vec<(image::imageops::FilterType, &'static str, u32)> {
     use image::imageops::FilterType::{CatmullRom, Triangle};

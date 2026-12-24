@@ -561,7 +561,11 @@ impl X {
         Ok((a, pic))
     }
     pub fn shot(&self, area: Rect, own: Option<(u32, i32, i32)>, path: &str, max_width: u32, marks: &[crate::mark::Mark], pointer: bool) -> R<(Rect, f64)> {
-        let (a, mut pic) = self.picture(area, own)?;
+        let (a, pic) = self.picture(area, own)?;
+        self.save_picture(a, pic, path, max_width, marks, pointer)
+    }
+    /// A picture already taken of `a`, shrunk and marked.
+    pub fn save_picture(&self, a: Rect, mut pic: image::RgbImage, path: &str, max_width: u32, marks: &[crate::mark::Mark], pointer: bool) -> R<(Rect, f64)> {
         let k = (max_width as f64 / a.w as f64).min(1.0);
         if k < 1.0 { pic = image::imageops::resize(&pic, max_width, (a.h as f64 * k).round() as u32, image::imageops::FilterType::Triangle); }
         if let Some((px, py)) = if pointer { self.pointer_at() } else { None } {

@@ -71,12 +71,14 @@ pub fn draw(rgb: &mut [u8], width: i32, height: i32, origin: (i32, i32), k: f64,
         let set_text = f!(pango, b"pango_layout_set_text", unsafe extern "C" fn(P, *const c_char, c_int));
         let measure = f!(pango, b"pango_layout_get_pixel_size", unsafe extern "C" fn(P, *mut c_int, *mut c_int));
         let wrap_at = f!(pango, b"pango_layout_set_width", unsafe extern "C" fn(P, c_int));
-        let size = (width as f64 / 80.0).clamp(14.0, 36.0);
+        // many marks are numbers on a busy window: small, thin and beside what they mark, so that it stays readable
+        let fine = marks.len() > 12;
+        let size = if fine { 12.0 } else { (width as f64 / 80.0).clamp(14.0, 36.0) };
         let font = f!(pango, b"pango_font_description_from_string", unsafe extern "C" fn(*const c_char) -> P)(c"Sans Bold".as_ptr());
         f!(pango, b"pango_font_description_set_absolute_size", unsafe extern "C" fn(P, c_double))(font, size * 1024.0);
         f!(pango, b"pango_layout_set_font_description", unsafe extern "C" fn(P, P))(layout, font);
         wrap_at(layout, (width as f64 * 0.6) as c_int * 1024);
-        let line = (size / 5.0).max(3.0);
+        let line = if fine { 1.0 } else { (size / 5.0).max(3.0) };
         for m in marks {
             let (x, y) = ((m.area.x - origin.0) as f64 * k, (m.area.y - origin.1) as f64 * k);
             let (w, h) = (m.area.w as f64 * k, m.area.h as f64 * k);
@@ -87,14 +89,14 @@ pub fn draw(rgb: &mut [u8], width: i32, height: i32, origin: (i32, i32), k: f64,
             set_text(layout, text.as_ptr(), -1);
             let (mut tw, mut th) = (0, 0);
             measure(layout, &mut tw, &mut th);
-            let (bw, bh) = (tw as f64 + size * 0.6, th as f64 + size * 0.2);
+            let (bw, bh) = if fine { (tw as f64 + 3.0, th as f64 - 2.0) } else { (tw as f64 + size * 0.6, th as f64 + size * 0.2) };
             // above the box, or below it where there is no room, and always on the picture
             let top = if w == 0.0 { y } else if y - bh >= 0.0 { y - bh } else { y + h };
-            let (bx, by) = ((x - line / 2.0).min(width as f64 - bw).max(0.0), top.min(height as f64 - bh).max(0.0));
+            let (bx, by) = if fine && x >= bw { (x - bw, y.min(height as f64 - bh)) } else { ((x - line / 2.0).min(width as f64 - bw).max(0.0), top.min(height as f64 - bh).max(0.0)) };
             rect(cr, bx, by, bw, bh);
             fill(cr);
             colour(cr, 1.0, 1.0, 1.0);
-            move_to(cr, bx + size * 0.3, by + size * 0.1);
+            if fine { move_to(cr, bx + 1.5, by - 1.0) } else { move_to(cr, bx + size * 0.3, by + size * 0.1) }
             show(cr, layout);
         }
         f!(cairo, b"cairo_surface_flush", unsafe extern "C" fn(P))(surface);

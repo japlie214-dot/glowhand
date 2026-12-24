@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.18.4)
+# glowhand: summary and to-do (at 0.19.0, branch `mutation`)
 
 ## Summary
 
@@ -23,6 +23,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.18.2 | A recorded click found by words read off the screen falls back to its point (icons read as made-up words) |
 | 0.18.3 | A click waits up to 8 s for a notification over its spot to close; the recorder keeps every click when the computer is busy, and a late-reported click on a menu is named by that menu |
 | 0.18.4 | Varied tests (GTK3, GTK4, Tk, xedit; random theme, scale, screen, keyboard, text); GTK4 buttons by name; small text on dark Tk read; recorder names menu clicks right and files closings after their click on a busy computer |
+| 0.19.0 | `look`: everything clickable in any app as one numbered list, from its controls, the picture and the words; `click --seen`; icons keep the names they are given; `fill` a form in one call; `notes` on an app; `wait --text` in apps that report nothing; buttons without a name are listed; STUCK notice; a command read through a pipe no longer hangs |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -64,6 +65,21 @@ Not verified:
       autostart, but the computer has not been restarted since.
 
 - [ ] Finding the session from a real cron job or MCP client (with an empty environment `hand doctor` does find the real one).
+
+## Seeing without being told (0.19.0)
+
+`spots.rs` finds controls in the picture alone, in about 20 ms, without a model or library: words and icons are strong
+colour steps joined over small gaps, after long straight lines (frames, rules) are taken out and stacked rows are cut
+apart; buttons, fields and swatches are areas of one colour. The size of the text is measured first, so nothing depends
+on the screen's scale. Measured on 33 windows of 16 real apps (three themes, two scales) against the controls those apps
+report: 93% have a spot in their middle. The rivals, on the same windows: joined edges alone 74%, with faces 80%, with
+lines taken out 83%, and with rows cut apart 90% and more. `SPOTS=folder cargo test --release scoreboard -- --nocapture`
+scores a folder of NAME.png with NAME.boxes.
+`look.rs` joins three sources: reported controls win, then spots, then words read off the picture. A spot with no words is
+cut out, turned dark on light by its own commonest colour, and read again with the others on one sheet: that finds a light
+button's words in a dark window. Icons are remembered by the shape of the drawing without its button (8 by 8 greys,
+compared by correlation, 0.9), so a highlighted button is the same icon.
+`click --seen N` refuses when the place no longer looks as it did.
 
 ## How background typing works (0.15.0)
 

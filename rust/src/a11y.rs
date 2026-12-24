@@ -14,6 +14,7 @@ pub struct A11y {
     count: unsafe extern "C" fn(O, E) -> c_int,
     child: unsafe extern "C" fn(O, c_int, E) -> O,
     name: unsafe extern "C" fn(O, E) -> *mut c_char,
+    describe: unsafe extern "C" fn(O, E) -> *mut c_char,
     role: unsafe extern "C" fn(O, E) -> *mut c_char,
     pid: unsafe extern "C" fn(O, E) -> u32,
     states: unsafe extern "C" fn(O) -> O,
@@ -111,7 +112,7 @@ impl A11y {
             let timeout: unsafe extern "C" fn(c_int, c_int) = f!(b"atspi_set_timeout");
             let a = A11y {
                 desktop: f!(b"atspi_get_desktop"), count: f!(b"atspi_accessible_get_child_count"),
-                child: f!(b"atspi_accessible_get_child_at_index"), name: f!(b"atspi_accessible_get_name"),
+                child: f!(b"atspi_accessible_get_child_at_index"), describe: f!(b"atspi_accessible_get_description"), name: f!(b"atspi_accessible_get_name"),
                 role: f!(b"atspi_accessible_get_role_name"), pid: f!(b"atspi_accessible_get_process_id"),
                 states: f!(b"atspi_accessible_get_state_set"), has: f!(b"atspi_state_set_contains"),
                 component: f!(b"atspi_accessible_get_component_iface"), extents: f!(b"atspi_component_get_extents"),
@@ -250,7 +251,11 @@ impl A11y {
     /// The control's own name, else the text of the label that points at it.
     unsafe fn label(&self, n: O) -> String {
         let own = take((self.name)(n, std::ptr::null_mut()));
-        if !own.is_empty() || !matches!(take((self.role)(n, std::ptr::null_mut())).as_str(), "text" | "entry" | "spin button" | "combo box" | "slider" | "list" | "table") { return own }
+        if !own.is_empty() { return own }
+        let role = take((self.role)(n, std::ptr::null_mut()));
+        // a button that is only an icon often has its tooltip as its description
+        if matches!(role.as_str(), "button" | "push button" | "toggle button" | "check box" | "radio button" | "link") { return take((self.describe)(n, std::ptr::null_mut())).trim().to_string() }
+        if !matches!(role.as_str(), "text" | "entry" | "spin button" | "combo box" | "slider" | "list" | "table") { return own }
         let set = (self.relations)(n, std::ptr::null_mut());
         if set.is_null() { return own }
         let mut parts = vec![];
@@ -364,6 +369,10 @@ impl A11y {
             unsafe { queue.extend(self.children(n)) }
         }
         false
+    }
+    /// What the app says a control is for, often its tooltip: the only name many icon buttons have.
+    pub fn description(&self, n: &Node) -> String {
+        unsafe { take((self.describe)(n.obj, std::ptr::null_mut())) }.replace(['\u{fffc}', '\n'], " ").trim().to_string()
     }
     pub fn text(&self, n: &Node) -> String {
         if n.role == "password text" { return "<hidden>".into() }

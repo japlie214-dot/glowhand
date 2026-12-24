@@ -1,12 +1,15 @@
 mod a11y;
 mod clip;
 mod error;
+mod fill;
 mod glow;
 mod held;
 mod json;
+mod look;
 mod mark;
 mod mcp;
 mod menu;
+mod notes;
 mod ocr;
 mod page;
 mod draft;
@@ -15,6 +18,7 @@ mod run;
 mod screen;
 mod session;
 mod shortcuts;
+mod spots;
 mod term;
 mod view;
 mod x;
@@ -41,10 +45,20 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   tree    --id ID [--compact [--changes]] [--match W] [--max N]
                                        read controls and text; --compact = controls only, centre points;
                                        --changes = only what differs from the last --compact
+  look    --id ID [--match W] [--marks] [--plain] [--changes] | --name N=NAME
+                                       everything clickable in one numbered list, whatever the app: its controls, what
+                                       the picture shows (box, icon) and words; --marks draws the numbers on a picture;
+                                       `click|hover --seen N` uses one, `--seen NAME` looks and clicks in one go;
+                                       --name keeps a name for an icon, known again from then on in that app;
+                                       --changes tells only what came and went since the last look;
+                                       --plain skips reading words, for speed
   wait    --id ID [--text T | --gone T | --closed] [--timeout S]   until text appears/goes, the window closes, or it
                                        stops changing
   press   --id ID --match NAME [--role R] [--action A]   do a control's action without the pointer
   set     --id ID [--match NAME] --value V   write a field or slider directly (default: the focused one)
+  fill    --id ID --field \"NAME=VALUE\" [--field ...] [--press \"Save\"]
+                                       a whole form in one call: text, numbers, check boxes (on/off), choices
+  notes   [--app A | --id ID] [--add \"T\"] [--forget N]   what you found out about an app; `launch` shows it next time
   shot    [--id ID] [--out f.png] [--max-width 1280]
   shot ... --mark x,y,w,h=NOTE [--mark ...] [--show]   red boxes and notes (or x,y=NOTE, or \"Control=NOTE\"); --show opens it
   shot ... --pointer                   with a dot where the pointer is
@@ -79,13 +93,13 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
 After click, press, key and type a line says what it did: OPENED, CLOSED, CHANGED x,y,w,h, or NO_CHANGE.
 A window may be given as --title TEXT instead of --id: part of its title, or its app where no title fits.";
 
-const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at"]),
-    ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
+const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen"]),
+    ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes"]), ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["port", "tab", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
-    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at"]), ("drag", &["id", "title", "x", "y", "x2", "y2", "button", "at", "by"]),
+    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at", "seen"]), ("drag", &["id", "title", "seen", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
     ("move", &["id", "title", "x", "y", "width", "height"]), ("focus", &["id", "title"]),
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
@@ -107,10 +121,10 @@ impl Args {
                 return Err(usage(Fail::new("UNKNOWN_OPTION", format!("{cmd} does not take {:?}", v[i]))
                     .found(format!("options for {cmd}: {}", allowed.iter().map(|a| format!("--{a}")).collect::<Vec<_>>().join(" ")))));
             };
-            if k == "double" || k == "compact" || k == "changes" || k == "sideways" || k == "direct" || k == "json" || k == "triple" || k == "show" || k == "full" || k == "off" || k == "pointer" || k == "closed" || k == "dialog" { opt.insert(k.into(), String::new()); i += 1; continue }
+            if k == "double" || k == "compact" || k == "changes" || k == "sideways" || k == "direct" || k == "json" || k == "triple" || k == "show" || k == "full" || k == "off" || k == "pointer" || k == "closed" || k == "marks" || k == "plain" || k == "dialog" { opt.insert(k.into(), String::new()); i += 1; continue }
             let val = v.get(i + 1).ok_or_else(|| usage(Fail::new("MISSING_VALUE", format!("--{k} needs a value"))))?;
             // --mark may be given several times
-            if k == "mark" { opt.entry(k.into()).and_modify(|v: &mut String| { v.push('\u{1f}'); v.push_str(val) }).or_insert_with(|| val.clone()); }
+            if k == "mark" || k == "field" || k == "name" && cmd == "look" { opt.entry(k.into()).and_modify(|v: &mut String| { v.push('\u{1f}'); v.push_str(val) }).or_insert_with(|| val.clone()); }
             else { opt.insert(k.into(), val.clone()); }
             i += 2;
         }
@@ -303,8 +317,9 @@ fn paste(s: &X, w: u32, text: &str, keys: Option<&str>) -> R<()> {
 /// libatspi prints its own warnings to stderr; keep them out of our error messages.
 fn quietly<T>(f: impl FnOnce() -> T) -> T {
     unsafe {
-        let saved = libc::dup(2);
-        let null = libc::open(b"/dev/null\0".as_ptr().cast(), libc::O_WRONLY);
+        // not for programs started meanwhile: a helper that stays would keep the caller's pipe open, which then never ends
+        let saved = libc::fcntl(2, libc::F_DUPFD_CLOEXEC, 3);
+        let null = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
         libc::dup2(null, 2);
         let r = f();
         libc::dup2(saved, 2);
@@ -399,6 +414,18 @@ fn tree(s: &X, w: u32, a: &Args) -> R<()> {
     Ok(())
 }
 
+fn is_within(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool { a.0 >= b.0 && a.1 >= b.1 && a.0 + a.2 <= b.0 + b.2 && a.1 + a.3 <= b.1 + b.3 }
+
+/// The short word for a kind of control, for those a person can use.
+fn kind_of(role: &str) -> Option<&'static str> {
+    Some(match role {
+        "button" | "push button" => "btn", "toggle button" => "toggle", "check box" => "check", "radio button" => "radio",
+        "text" | "entry" => "input", "password text" => "password", "combo box" => "combo", "spin button" => "spin",
+        "slider" => "slider", "link" => "link", "menu item" | "check menu item" | "radio menu item" => "item",
+        "menu" => "menu", "page tab" => "tab", "list item" | "tree item" | "table cell" => "row", _ => return None,
+    })
+}
+
 /// One short line per usable control, with the point to click. Much cheaper to read than the full tree.
 /// Every control on screen, in reading order: (position in the node list, kind, label, centre).
 /// Their place in this list is the number `--index` takes, whatever --match or --max show.
@@ -406,15 +433,12 @@ fn controls(ax: &A11y, nodes: &[a11y::Node], area: Rect) -> (Vec<(usize, &'stati
     let (mut out, mut outside) = (vec![], 0);
     let mut seen = std::collections::HashSet::new();
     for (i, n) in nodes.iter().enumerate() {
-        let short = match n.role.as_str() {
-            "button" | "push button" => "btn", "toggle button" => "toggle", "check box" => "check", "radio button" => "radio",
-            "text" | "entry" => "input", "password text" => "password", "combo box" => "combo", "spin button" => "spin",
-            "slider" => "slider", "link" => "link", "menu item" | "check menu item" | "radio menu item" => "item",
-            "menu" => "menu", "page tab" => "tab", "list item" | "tree item" | "table cell" => "row", _ => continue,
-        };
+        let Some(short) = kind_of(&n.role) else { continue };
         let (x, y, wd, h) = n.rect;
         let (cx, cy) = (x.saturating_add(wd / 2), y.saturating_add(h / 2));
-        let label: String = n.name.chars().filter(|c| *c != '\u{fffc}').take(50).collect::<String>().trim().replace('\n', " ");
+        let mut label: String = n.name.chars().filter(|c| *c != '\u{fffc}').take(50).collect::<String>().trim().replace('\n', " ");
+        // a button without a name is still a button: leaving it out would hide that it is there
+        if label.is_empty() && matches!(short, "btn" | "toggle" | "check" | "radio" | "combo" | "slider" | "spin" | "link") { label = "?".into() }
         if label.is_empty() && !matches!(short, "input" | "password") { continue }
         if wd <= 1 || h <= 1 || !area.has(cx, cy) { outside += 1; continue }
         if !seen.insert((short, label.clone(), cx, cy)) { continue }
@@ -506,8 +530,7 @@ fn by_index(s: &X, w: u32, ax: &A11y, mut nodes: Vec<a11y::Node>, a: &Args) -> R
 
 /// A label inside a control of the same name: GTK4 reports a button's or check box's caption so. It is one control.
 fn is_caption(n: &a11y::Node, among: &[a11y::Node]) -> bool {
-    let inside = |a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)| a.0 >= b.0 && a.1 >= b.1 && a.0 + a.2 <= b.0 + b.2 && a.1 + a.3 <= b.1 + b.3;
-    n.role == "label" && among.iter().any(|c| c.role != "label" && c.name.trim() == n.name.trim() && inside(n.rect, c.rect))
+    n.role == "label" && among.iter().any(|c| c.role != "label" && c.name.trim() == n.name.trim() && is_within(n.rect, c.rect))
 }
 
 /// Exactly one showing control with this name, looked up now so its position and state are current.
@@ -641,6 +664,7 @@ fn spot_now(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         let g = s.content(w)?;
         return Ok((g.x + x, g.y + y));
     }
+    if a.get("seen").is_some() { return seen(s, w, a) }
     if let Some(words) = a.get("ocr") { return written(s, w, words) }
     if !named(a) { return Ok((a.num("x")?, a.num("y")?)) }
     match locate(s, w, a) {
@@ -672,6 +696,154 @@ fn written(s: &X, w: u32, words: &str) -> R<(i32, i32)> {
         [] => Err(Fail::new("WORDS_NOT_SEEN", format!("{words:?} could not be read anywhere in the window")).next("see what is read with `text --id`")),
         _ => Err(Fail::new("AMBIGUOUS_WORDS", format!("{words:?} is written in {} places", hits.len())).next("use more of the line, or a point from `text --match`")),
     }
+}
+
+/// `click --seen N`: the thing `look` listed under that number, if it is still there and looks the same.
+/// `click --seen NAME` looks now: a control, words, or an icon named earlier.
+fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
+    refuse_claude(s, w)?;
+    let asked = a.need("seen")?;
+    if asked.trim().is_empty() { return Err(Fail::new("MISSING_VALUE", "--seen needs a number from `look`, or a name")) }
+    let Ok(n) = asked.trim_start_matches('#').parse::<usize>() else {
+        // reading is the slow part, and an icon with a name does not need it
+        for read in [false, true] {
+            let v = view_of(s, w, read)?;
+            let whole = |t: &&look::Thing| t.name.trim().to_lowercase() == asked.trim().to_lowercase();
+            // a control and its label may have one name
+            let mut hits: Vec<_> = v.things.iter().filter(whole).collect();
+            if hits.iter().any(|t| t.kind != "label" && t.kind != "words") { hits.retain(|t| t.kind != "label" && t.kind != "words") }
+            match hits[..] {
+                [t] => return Ok((v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2)),
+                [] if !read && ocr::installed() => continue,
+                [] => return Err(Fail::new("CONTROL_NOT_FOUND", format!("nothing seen in the window is called {asked:?}")).next(format!("`look --id {w}` lists what is; give an icon a name with `look --id {w} --name N={asked}`"))),
+                _ => return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} things are called {asked:?}", hits.len())).next(format!("take the number of the right one from `look --id {w} --match {asked:?}`"))),
+            }
+        }
+        return Err(Fail::new("CONTROL_NOT_FOUND", format!("nothing seen in the window is called {asked:?}")));
+    };
+    let (thing, print, _) = look::recall(&glow::dir().join(format!("seen-{w}")), n)?;
+    let c = s.content(w)?;
+    let (at, pic) = s.picture(c, None)?;
+    // the list counts from the window's corner, and a window partly off the screen has less of a picture
+    let there = Rect { x: thing.area.x + c.x - at.x, y: thing.area.y + c.y - at.y, w: thing.area.w, h: thing.area.h };
+    if !spots::alike(&print, &spots::print_of(&pic, &there)) {
+        return Err(Fail::new("LOOKS_DIFFERENT", format!("#{n} ({} {:?}) no longer looks as it did when listed, so nothing was sent", thing.kind, thing.name))
+            .next(format!("list again with `look --id {w}` and use the new number")));
+    }
+    Ok((at.x + there.x + there.w / 2, at.y + there.y + there.h / 2))
+}
+
+/// What an app is called, to remember its icons by: the class of its window, which stays the same from run to run, or
+/// its program. Tk, for one, does not say which process a window belongs to.
+fn app_of(s: &X, w: u32) -> String {
+    // "instance class": the instance is counted up when an app runs twice
+    let class = s.class(w);
+    if let Some(c) = class.split_whitespace().last() { return c.into() }
+    std::fs::read_to_string(format!("/proc/{}/comm", s.pid(w))).ok().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).unwrap_or_else(|| "unknown".into())
+}
+
+/// A window as `look` sees it. Places in `things` count from the corner of the picture, which is at `at` on the screen.
+struct View { at: Rect, pic: image::RgbImage, things: Vec<look::Thing>, exposed: usize }
+
+fn view_of(s: &X, w: u32, read: bool) -> R<View> {
+    let area = s.content(w)?;
+    let own = s.covered_by(w).and_then(|_| s.own_pixmap(w, area));
+    let (at, pic) = s.picture(area, own)?;
+    let unit = spots::unit(&pic);
+    // the slow part, reading, goes on beside the other two
+    let (reported, plain, spots, lines) = std::thread::scope(|t| {
+        let lines = t.spawn(|| if read { ocr::read(&pic, "eng").unwrap_or_default() } else { vec![] });
+        let spots = t.spawn(|| spots::find(&pic, unit));
+        let (reported, plain) = reported(s, w, &area, &at);
+        (reported, plain, spots.join().unwrap_or_default(), lines.join().unwrap_or_default())
+    });
+    let exposed = reported.iter().filter(|t| t.kind != "label").count();
+    let mut things = look::merge(reported, &plain, &spots, &lines);
+    look::Memory::of(&app_of(s, w)).recognise(&pic, &mut things);
+    if read { look::name_the_rest(&pic, &mut things, unit) }
+    for t in things.iter_mut().filter(|t| t.name.is_empty() && matches!(t.kind.as_str(), "box" | "icon")) {
+        if let Some(c) = spots::colour_of(&pic, &t.area) { t.note = format!(" {c}") }
+    }
+    Ok(View { at, pic, things, exposed })
+}
+
+/// What the app itself reports: its controls and labels, and the labels' places again, which are nothing to click.
+fn reported(s: &X, w: u32, area: &Rect, at: &Rect) -> (Vec<look::Thing>, Vec<Rect>) {
+    let (mut out, mut plain): (Vec<look::Thing>, _) = (vec![], vec![]);
+    let Ok((ax, nodes)) = access(s, w) else { return (out, plain) };
+    let within = |r: (i32, i32, i32, i32)| Rect { x: r.0 - at.x, y: r.1 - at.y, w: r.2, h: r.3 };
+    let leaves: Vec<_> = nodes.iter().filter(|n| kind_of(&n.role).is_some()).map(|n| n.rect).collect();
+    for n in &nodes {
+        let (x, y, wd, h) = n.rect;
+        if wd <= 1 || h <= 1 || !area.has(x + wd / 2, y + h / 2) { continue }
+        let place = within(n.rect);
+        let Some(kind) = kind_of(&n.role) else {
+            if n.role == "label" && !n.name.is_empty() && !leaves.iter().any(|c| is_within(n.rect, *c)) {
+                plain.push(place);
+                out.push(look::Thing { kind: "label".into(), name: n.name.replace('\n', " "), area: place, note: String::new() });
+            }
+            continue
+        };
+        let mut name = n.name.replace(['\u{fffc}', '\n'], " ").trim().to_string();
+        if name.is_empty() { name = ax.description(n) }
+        let value = if matches!(kind, "input" | "password") { ax.text(n).replace('\u{fffc}', "").trim().to_string() } else { String::new() };
+        let mut note = String::new();
+        if !value.is_empty() { note += &format!(" ={:?}{}", value.chars().take(60).collect::<String>(), if value.chars().count() > 60 { "…" } else { "" }) }
+        for (word, state, is) in [(" on", a11y::CHECKED, true), (" focus", a11y::FOCUSED, true), (" greyed", a11y::SENSITIVE, false)] { if ax.has_state(n.obj, state) == is { note += word } }
+        if !out.iter().any(|o| o.kind == kind && o.name == name && o.area == place) { out.push(look::Thing { kind: kind.into(), name, area: place, note }) }
+    }
+    (out, plain)
+}
+
+/// `look`: the controls the app reports, what the picture shows and the words on it, as one numbered list.
+fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
+    let list = glow::dir().join(format!("seen-{w}"));
+    if let Some(names) = a.get("name") {
+        let mut memory = look::Memory::of(&app_of(s, w));
+        for one in names.split('\u{1f}') {
+            let (n, name) = one.split_once('=').and_then(|(n, t)| Some((n.trim().trim_start_matches('#').parse::<usize>().ok()?, t.trim()))).filter(|p| !p.1.is_empty())
+                .ok_or_else(|| Fail::new("BAD_NAME", format!("cannot read the name {one:?}")).next("use --name N=NAME, with N from the last `look`"))?;
+            let (_, _, (wd, h, print)) = look::recall(&list, n)?;
+            memory.learn(name, (wd, h, &print)).map_err(|e| Fail::new("NAME_NOT_KEPT", e.to_string()))?;
+            println!("NAMED #{n} {name:?}: `click --seen {name:?}` finds it from now on");
+        }
+        return Ok(());
+    }
+    let before = look::all(&list);
+    let v = view_of(s, w, a.get("plain").is_none() && ocr::installed())?;
+    let _ = std::fs::create_dir_all(glow::dir());
+    look::save(&list, &v.things, &v.pic);
+    if let (true, Some(before)) = (a.get("changes").is_some(), before) {
+        let (gone, new) = look::changes(&before, &v.things);
+        for t in &gone { println!("- {} {}", t.kind, if t.name.is_empty() { "?".into() } else { format!("{:?}", t.name) }) }
+        for &i in &new {
+            let t = &v.things[i];
+            println!("+ {} {} {},{}{} #{}", t.kind, if t.name.is_empty() { "?".into() } else { format!("{:?}", t.name) }, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2, t.note, i + 1)
+        }
+        if gone.is_empty() && new.is_empty() { println!("NO_CHANGES since the last `look`") }
+        return Ok(());
+    }
+    let want = a.get("match").map(|m| m.to_lowercase());
+    let max = if a.get("max").is_some() { a.num("max")?.max(1) as usize } else { 150 };
+    let fit: Vec<usize> = (0..v.things.len()).filter(|&i| want.as_ref().is_none_or(|m| format!("{}{}", v.things[i].name, v.things[i].note).to_lowercase().contains(m))).collect();
+    for &i in fit.iter().take(max) {
+        let t = &v.things[i];
+        let name = if t.name.is_empty() { "?".into() } else { format!("{:?}", t.name.chars().take(80).collect::<String>()) };
+        println!("{} {name} {},{}{} #{}", t.kind, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2, t.note, i + 1);
+    }
+    if fit.len() > max { println!("+{} more (narrow with --match or raise --max)", fit.len() - max) }
+    if fit.is_empty() { println!("NO_MATCH among {} things seen. Look with `shot`.", v.things.len()) }
+    if v.exposed == 0 && want.is_none() { println!("NOTE this app reports no controls: this was read off the picture. See the numbers on it with --marks; keep an icon's name with --name N=NAME") }
+    if a.get("marks").is_some() {
+        let out = a.get("out").map(String::from).unwrap_or_else(new_shot);
+        let marks: Vec<_> = fit.iter().filter(|&&i| v.things[i].kind != "label").map(|&i| { let r = v.things[i].area; mark::Mark { area: Rect { x: r.x + v.at.x, y: r.y + v.at.y, ..r }, label: (i + 1).to_string() } }).collect();
+        s.save_picture(v.at, v.pic, &out, 1600, &marks, false)?;
+        if let Some(list) = std::env::var_os("HAND_SHOTS_FILE") {
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(list).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{out}\n").as_bytes()));
+        }
+        println!("SHOT {out}");
+    }
+    Ok(())
 }
 
 /// `--timeout` on a command that acts on a control: wait until it is there and can be used.
@@ -923,8 +1095,9 @@ fn is_read() -> bool {
 fn is_caret(r: &x::Rect) -> bool { r.w <= 2 * STEP && r.h <= 48 && r.h >= 2 * r.w }
 
 /// What the input just sent did, as far as it shows within 0.4 s, so that a click that did nothing is noticed at once.
-fn say_effect(s: &X, w: u32, open_before: &[u32]) {
-    let Some(before) = kept_look(w, false) else { return };
+/// Whether anything was seen to happen.
+fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
+    let Some(before) = kept_look(w, false) else { return true };
     let opened = || listing(s).into_iter().filter(|o| !open_before.contains(&o.0)).collect::<Vec<_>>();
     let gone = || !s.windows().contains(&w) && !s.is_popup(w);
     let moved = |after: &Look| after.area != before.area;
@@ -937,12 +1110,28 @@ fn say_effect(s: &X, w: u32, open_before: &[u32]) {
     sleep(100); // let it finish drawing
     let new = opened();
     for (id, g, t) in &new { println!("OPENED {id}  {}  {t:?}", g.text()) }
-    if gone() { println!("CLOSED window {w}"); return }
-    let Some(after) = look(s, w) else { return };
+    if gone() { println!("CLOSED window {w}"); return true }
+    let Some(after) = look(s, w) else { return true };
     let boxes = changes(&after);
     if moved(&after) { println!("CHANGED the window is now at {}", after.area.text()) }
     else if !boxes.is_empty() { say_boxes(&boxes, &after) }
-    else if new.is_empty() { println!("NO_CHANGE seen so far: a slow app may need `wait`, else look before trying again") }
+    else if new.is_empty() { println!("NO_CHANGE seen so far: a slow app may need `wait`, else look before trying again"); return false }
+    true
+}
+
+/// The same thing done again and again to no effect is how an agent gets stuck: from the second time on, say so.
+fn count_repeats(a: &Args, w: u32, worked: bool) {
+    let path = glow::dir().join(format!("stuck-{w}"));
+    if worked { let _ = std::fs::remove_file(path); return }
+    let mut what: Vec<String> = a.opt.iter().map(|(k, v)| format!("{k}={v:?}")).collect();
+    what.sort();
+    // the text itself is not written down
+    let what = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); (&a.cmd, what).hash(&mut h); h.finish().to_string() };
+    let before = std::fs::read_to_string(&path).ok().and_then(|t| t.split_once(' ').filter(|p| p.0 == what).and_then(|p| p.1.parse::<u32>().ok())).unwrap_or(0);
+    let _ = std::fs::write(&path, format!("{what} {}", before + 1));
+    if before >= 1 {
+        println!("STUCK this exact {} has now done nothing {} times. Do not repeat it. See what is there with `look --id {w} --marks`; then use another way: a shortcut (`shortcuts --id {w}`), another control, or ask the user", a.cmd, before + 1);
+    }
 }
 
 fn wait(s: &X, w: u32, a: &Args) -> R<()> {
@@ -971,8 +1160,12 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
     let (mut last, mut same, mut changed) = (first, 0, false);
     while start.elapsed().as_secs() < limit {
         if let Some(t) = text.as_ref().or(gone.as_ref()) {
-            let (ax, nodes) = access(s, w)?;
-            let here = quietly(|| nodes.iter().any(|n| n.name.to_lowercase().contains(t) || ax.text(n).to_lowercase().contains(t)));
+            let here = match access(s, w) {
+                Ok((ax, nodes)) => quietly(|| nodes.iter().any(|n| n.name.to_lowercase().contains(t) || ax.text(n).to_lowercase().contains(t))),
+                // an app that reports nothing: read its picture
+                Err(e) if e.code == "NO_ACCESSIBILITY" && ocr::installed() => { let (_, pic) = s.picture(s.content(w)?, None)?; ocr::read(&pic, "eng")?.iter().any(|l| ocr::joined(l).to_lowercase().contains(t)) }
+                Err(e) => return Err(e),
+            };
             if here == text.is_some() { println!("{} after {} ms", if here { "APPEARED" } else { "GONE" }, start.elapsed().as_millis()); say_changed(s, w, before); return Ok(()) }
             sleep(250);
         } else {
@@ -1090,6 +1283,7 @@ fn launch(args: &[String]) -> R<()> {
     match new {
         Some((w, g, t)) => {
             println!("LAUNCHED window {w}  {}  {t:?}", g.text());
+            notes::show(&app_of(&s, w));
             for (w, g, t) in also { println!("ALSO OPENED {w}  {}  {t:?} (a dialog may need attention first)", g.text()) }
         }
         None => match child.try_wait() {
@@ -1166,18 +1360,24 @@ fn dispatch(a: &Args) -> R<()> {
         // closed before anyone could wait for it is closed too
         "wait" if a.get("closed").is_some() && a.get("id").is_some_and(|i| i.parse::<u32>().is_ok_and(|w| !s.windows().contains(&w))) => { println!("CLOSED already"); Ok(()) }
         "tree" => tree(&s, target(&s, a)?, a),
+        "look" => look_at(&s, target(&s, a)?, a),
+        "fill" => { let w = target(&s, a)?; fill::run(&s, w, a.need("field")?, a.get("press")) }
+        "notes" => {
+            let app = match a.get("app") { Some(p) => p.to_string(), None => app_of(&s, target(&s, a)?) };
+            notes::run(&app, a.get("add"), if a.get("forget").is_some() { Some(a.num("forget")?.max(0) as usize) } else { None })
+        }
         "wait" => { let r = wait(&s, target(&s, a)?, a); let _ = glow::stamp("until", glow::LINGER); r }
         "shortcuts" => {
             let w = if a.get("id").is_some() || a.get("title").is_some() { Some(target(&s, a)?) } else { None };
             let max = if a.get("max").is_some() { a.num("max")? as usize } else { 120 };
             shortcuts::run(w, &s, a.get("match").map(|m| m.to_lowercase()), max)
         }
-        "press" | "set" => { let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; await_control(&s, w, a)?; keep_look(&s, w); let open = watched(&s, cmd); let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; if let (Ok(()), Some(o)) = (&r, open) { say_effect(&s, w, &o) } let _ = glow::stamp("until", glow::LINGER); r }
+        "press" | "set" => { let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; await_control(&s, w, a)?; keep_look(&s, w); let open = watched(&s, cmd); let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o); count_repeats(a, w, worked) } let _ = glow::stamp("until", glow::LINGER); r }
         _ => {
             // check arguments before showing the glow
             let w = if cmd == "workspace" || (cmd == "shot" || cmd == "text") && a.get("id").is_none() && a.get("title").is_none() { 0 } else { target(&s, a)? };
             match cmd {
-                "click" => { button(a)?; if !named(a) && a.get("at").is_none() && a.get("ocr").is_none() { a.num("x")?; a.num("y")?; } },
+                "click" => { button(a)?; if !named(a) && a.get("at").is_none() && a.get("ocr").is_none() && a.get("seen").is_none() { a.num("x")?; a.num("y")?; } },
                 "drag" if a.get("at").is_some() => { pair(a.need("at")?)?; pair(a.need("by")?)?; button(a)?; }
                 "drag" => for k in ["x", "y", "x2", "y2"] { a.num(k)?; button(a)?; },
                 "scroll" => { a.num("amount")?; }
@@ -1192,7 +1392,7 @@ fn dispatch(a: &Args) -> R<()> {
             if w != 0 { await_control(&s, w, a)?; }
             let open = watched(&s, cmd);
             let r = act(&s, w, a);
-            if let (Ok(()), Some(o)) = (&r, open) { say_effect(&s, w, &o) }
+            if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o); count_repeats(a, w, worked) }
             let _ = glow::stamp("until", glow::LINGER);
             r
         }
@@ -1559,7 +1759,7 @@ fn main() {
             let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0);
             let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             unsafe { libc::alarm(90 + text + extra.min(300)) };
-            acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find");
+            acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); }
             let r = dispatch(&a);
