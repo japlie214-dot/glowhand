@@ -49,8 +49,12 @@ done
 crate=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../rust/Cargo.toml")
 ok "plugin, crate and shipped binary agree on the version" '[[ -n $crate && $(echo "$hello" | $D mcp) == *\"version\":\"$crate\"* ]] && grep -q "\"version\": \"$crate\"" "$here/../.claude-plugin/plugin.json"'
 ok "a screenshot leaves the glow out" '$D begin >/dev/null; sleep 0.5; $D shot --region 0,0,40,40 --out lit.png >/dev/null; /usr/bin/python3 "$here/no_blue.py" lit.png'
+read -r px py < <($D tree --id "$W" --compact --match Ping | grep -oE '[0-9]+,[0-9]+' | head -1 | tr , ' ')
+ok "a click leaves a ripple that fades"     '/usr/bin/python3 "$here/ripple.py" $px $py & r=$!; sleep 0.2; $D click --id "$W" --match Ping >/dev/null; wait $r'
+ok "a screenshot leaves the ripple out"     'reg=$((px-40)),$((py-40)),80,80; $D click --id "$W" --match Ping >/dev/null & up=0; "$here/ripple_up.sh" && up=1; $D shot --region $reg --out rip.png >/dev/null; wait; sleep 1; $D shot --region $reg --out rip2.png >/dev/null; [ $up = 1 ] && cmp -s <(/usr/bin/python3 -c "import gi,sys; gi.require_version(\"GdkPixbuf\",\"2.0\"); from gi.repository import GdkPixbuf as G; sys.stdout.buffer.write(G.Pixbuf.new_from_file(\"rip.png\").get_pixels())") <(/usr/bin/python3 -c "import gi,sys; gi.require_version(\"GdkPixbuf\",\"2.0\"); from gi.repository import GdkPixbuf as G; sys.stdout.buffer.write(G.Pixbuf.new_from_file(\"rip2.png\").get_pixels())")'
 ok "an accessibility client stays connected" '$D tree --id "$W" >/dev/null; ! flock -n "$XDG_RUNTIME_DIR/glowhand/a11y.lock" true'
 ok "wait says where the screen changed"    '$D click --id "$W" --match Load >/dev/null; [[ $($D wait --id "$W" --text "all finished" --timeout 8) == *"CHANGED "[0-9]*,*"shot --region "* ]]'
+ok "the glow fades out as it cools down"    '$D end >/dev/null; /usr/bin/python3 "$here/fade.py"; r=$?; $D begin >/dev/null; [ $r = 0 ]'
 ok "a wait settles while the glow cools down" '$D end >/dev/null; [[ $($D wait --id "$W" --timeout 4) == SETTLED* ]]; r=$?; $D begin >/dev/null; [ $r = 0 ]'
 ok "MCP warns when a password box could not be noticed" 'grep -q HAND_MCP <<<"$(mcp "env")"'
 
@@ -71,6 +75,7 @@ if command -v tmux >/dev/null; then
   $D send --pane "$P" --text 'echo sent-$((40+2))' >/dev/null; $D send --pane "$P" --keys enter >/dev/null; sleep 0.5
   ok "tmux: text goes into a pane"           '[[ $($D panes --pane "$P") == *sent-42* && $($D panes) == *"$P"* ]]'
   $D send --pane "$P" --text 'read -s secret' >/dev/null; $D send --pane "$P" --keys enter >/dev/null; sleep 0.5
+  ok "tmux: sending lights the glow"        'g=${XDG_RUNTIME_DIR:-/tmp}/glowhand/until; before=$(stat -c %Y.%N "$g" 2>/dev/null); sleep 1.1; $D send --pane "$P" --keys enter >/dev/null; [[ $(stat -c %Y.%N "$g") != "$before" ]] && pgrep -f __glow >/dev/null'
   ok "tmux: hidden input is refused"         '[[ $($D send --pane "$P" --text x 2>&1) == *PASSWORD_PROMPT* ]]'
   tmux kill-server
 fi

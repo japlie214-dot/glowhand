@@ -1111,9 +1111,16 @@ fn dispatch(a: &Args) -> R<()> {
         "page" => {
             let port = if a.get("port").is_some() { u16::try_from(a.num("port")?).unwrap_or(0) } else { 9222 };
             let tab = if a.get("tab").is_some() { Some(a.num("tab")?.max(0) as usize) } else { None };
-            if a.get("into").is_some() || a.get("type").is_some() || a.get("keys").is_some() { return page::act(port, tab, a.get("into"), a.get("type"), a.get("keys")) }
+            if a.get("into").is_some() || a.get("type").is_some() || a.get("keys").is_some() {
+                // the tab may be the one the person is typing in: the glow tells them to wait
+                X::open()?; glow::acquire()?;
+                let r = page::act(port, tab, a.get("into"), a.get("type"), a.get("keys"));
+                let _ = glow::stamp("until", glow::LINGER);
+                return r;
+            }
             return page::run(port, tab, if a.get("max").is_some() { a.num("max")?.max(0) as usize } else { 8000 }, a.get("full").is_none());
         }
+        // the person's keyboard is not used, but what they see changes, and typing of theirs could mix with it
         "send" => {
             let pane = a.need("pane")?;
             X::open()?; glow::acquire()?;
@@ -1339,6 +1346,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             Ok(()) })();
             s.hold(&mods, false)?; done?;
             let _ = std::fs::write(&last, "");
+            glow::ripple(px, py);
             println!("CLICKED {px} {py}");
         }
         "hover" => {
@@ -1439,9 +1447,10 @@ fn caption(a: &Args) -> Option<String> {
         "type" => format!("typing {}", characters(count("text"))),
         "paste" => if a.get("file").is_some() { "pasting a file".into() } else { format!("pasting {}", characters(count("text"))) },
         "key" => format!("press {}", a.get("keys").unwrap_or_default().split_whitespace().map(masked).collect::<Vec<_>>().join(" ")),
-        "send" => "typing into a terminal".into(),
         "drag" | "scroll" | "focus" | "maximize" | "unmaximize" | "fullscreen" | "minimize" | "close" | "tile" | "move" => format!("{} a window or its contents", a.cmd),
         "workspace" => "switching workspace".into(),
+        "send" => "typing into a terminal".into(),
+        "page" if a.get("type").is_some() || a.get("keys").is_some() || a.get("into").is_some() => "typing into a browser tab".into(),
         _ => return None,
     })
 }

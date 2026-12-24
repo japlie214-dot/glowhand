@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.15.0)
+# glowhand: summary and to-do (at 0.16.0)
 
 ## Summary
 
@@ -16,21 +16,25 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.13.0 | `text` reads the screen with Tesseract; the best of ClaudeLinus and conux brought over (listed below) |
 | 0.14.0 | `record`: the user does a task once, and it becomes a script; clicks by name twice as fast |
 | 0.15.0 | `page --into --type --keys` types into a browser tab in the background, through DevTools (from conux `devtools.rs`) |
+| 0.16.0 | A ripple where each click lands; the glow is on for anything that changes the screen; it fades out with a countdown instead of blinking |
 
-Last checks for 0.14.0: 36 unit tests and 204 suite checks passed (nine parts side by side, about a minute).
+Last checks for 0.16.0: 40 unit tests and 221 suite checks passed (nine parts side by side, about 70 s).
 
 ## To do
 
 Ideas:
 - [ ] Typing while the second keyboard layout is active. It is refused today, also for someone who always uses it.
-- [ ] A short ripple where the agent clicks, as conux draws it.
 
 Verified on the real desktop since 0.14.0:
 - [x] Shutting the computer down: `launch -- xfce4-session-logout`, then `click --match "Shut Down"` (2026-12-19).
+- [x] `page --into --type --keys` in the shared Helium browser, on a local test form (2026-12-24): typed, read back,
+      submitted, the password box refused, the focus and pointer left alone.
+- [x] The click ripple and the fading cool-down with its countdown, seen by the owner on the real desktop (2026-12-24).
+      Reading the real screen gives the picture without the compositor's overlays, so only eyes can check them there.
 
 Not verified:
-- [ ] `page --type` in your own shared browser and on big web editors (Google Docs, chat boxes built on canvas). Tested
-      on a plain form in Helium on private screens only. Editable text that is not a plain field is not read back.
+- [ ] `page --type` on big web editors (Google Docs, chat boxes built on canvas). Editable text that is not a plain
+      field is not read back.
 - [ ] `record` on the real desktop with a real person. So far only a pretend one, on private screens.
 - [ ] Snap-packaged browsers with the shared profile (none installed here; needs `sudo snap install chromium`).
 - [ ] Super+. and the copy notice (set up outside this project) after a reboot. Both are in the saved settings and
@@ -47,7 +51,20 @@ method does, then reads the field back for up to 1 s. A selection is replaced, c
 counts. `--keys` sends `Input.dispatchKeyEvent`. Symbols that depend on the layout are refused: type those with --type.
 Password, card-number and one-time-code fields are refused, judged by `type=password` and the `autocomplete` value.
 The checks that the port is this user's and the browser is on this screen are the same as for reading.
-It does not take the glow or the caption, since the person's keyboard and pointer stay free.
+It takes the glow all the same (since 0.16.0): the tab may be the one the person is typing in.
+
+## The glow (0.16.0)
+
+Blue means "hands off": it is on whenever an agent changes something on the person's screen, by keyboard, pointer,
+DevTools or tmux. Reading and the second screen leave it off. Three looks, so each says something different:
+- **Warm-up**: a fast blink (400 ms) with "An agent is about to use this computer", 2 s or up to 15 s while someone
+  is using the computer.
+- **In control**: solid, the caption saying what is being done.
+- **Cool-down**: the 5 s after the last action. Solid, fading from full to a fifth through `_NET_WM_WINDOW_OPACITY`,
+  with "Done: yours again in N s". xfwm4's compositor honours that property on the glow's override-redirect windows.
+- **Ripple**: a ring grows and fades for 450 ms where a click landed. The glow process draws it: `click` leaves the
+  point in `ripple`. Without a compositor there is none, as it would be a solid square. Screenshots and the change
+  check leave it out, as they do the glow, being titled the same.
 
 ## How the recorder works (0.14.0)
 

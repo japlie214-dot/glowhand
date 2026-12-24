@@ -44,6 +44,34 @@ pub fn doing(text: &str) {
     let _ = fs::create_dir_all(dir());
     let _ = fs::write(dir().join("doing"), text);
 }
+/// Where a click landed, for the glow to draw a ripple there. Only when the glow is on: nobody is shown otherwise.
+pub fn ripple(x: i32, y: i32) {
+    if !running("until") && !held() { return }
+    let tmp = dir().join(format!("ripple.{}", std::process::id()));
+    if fs::write(&tmp, format!("{x} {y}")).is_ok() { let _ = fs::rename(tmp, dir().join("ripple")); }
+}
+const RIPPLE_MS: f64 = 450.0;
+
+/// One frame of the ripple, `t` from 0 to 1: a ring that grows and fades, round a dot that fades sooner.
+/// Premultiplied BGRA, `size` pixels square.
+fn ripple_frame(size: u16, t: f64) -> Vec<u8> {
+    let n = f64::from(size);
+    let (centre, far) = (n / 2.0, n / 2.0 - 2.0);
+    let ease = 1.0 - (1.0 - t).powi(3);
+    let (radius, width) = (far * (0.25 + 0.75 * ease), (n / 24.0).max(2.0));
+    let ring = 0.9 * (1.0 - t).powf(1.5);
+    let dot = (0.8 * (1.0 - t / 0.35)).max(0.0);
+    let mut out = Vec::with_capacity(usize::from(size) * usize::from(size) * 4);
+    for py in 0..size { for px in 0..size {
+        let d = ((f64::from(px) + 0.5 - centre).powi(2) + (f64::from(py) + 0.5 - centre).powi(2)).sqrt();
+        let on_ring = (1.0 - ((d - radius).abs() - width / 2.0).max(0.0)).clamp(0.0, 1.0) * ring;
+        let in_dot = (far * 0.22 + 0.5 - d).clamp(0.0, 1.0) * dot;
+        let a = on_ring.max(in_dot);
+        out.extend_from_slice(&[(RGB.2 * a) as u8, (RGB.1 * a) as u8, (RGB.0 * a) as u8, (255.0 * a) as u8]);
+    }}
+    out
+}
+
 pub fn drop_hold() { let _ = fs::remove_file(dir().join("hold")); }
 pub fn held() -> bool { dir().join("hold").exists() }
 fn read(name: &str) -> f64 { fs::read_to_string(dir().join(name)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0.0) }
@@ -245,21 +273,72 @@ pub fn run() -> R<()> {
     let middle = c.randr_get_monitors(s.root, true).ok().and_then(|k| k.reply().ok())
         .and_then(|r| r.monitors.iter().find(|m| m.primary).or(r.monitors.first()).map(|m| (i32::from(m.x), i32::from(m.y), i32::from(m.width))))
         .unwrap_or((0, 0, i32::from(screen.width_in_pixels)));
+    // a ripple where the last click landed: (window, its size, when it began)
+    let mut ripple: Option<(Window, u16, std::time::Instant)> = None;
+    let opacity = s.atom("_NET_WM_WINDOW_OPACITY")?;
+    let mut shade: Option<u32> = None;
+    let ripple_size = (middle.2 / 30).clamp(48, 160) as u16 & !1;
+    let gc = x(c.generate_id(), "drawing the ripple")?;
+    // a GC is made for a drawable of one depth: a one-pixel pixmap of the glow's depth will do
+    let like = x(c.generate_id(), "drawing the ripple")?;
+    x(c.create_pixmap(depth, like, s.root, 1, 1), "drawing the ripple")?;
+    x(c.create_gc(gc, like, &CreateGCAux::new()), "drawing the ripple")?;
     while now() < deadline() {
-        // solid while an agent is in control; blinking before it starts and while it cools down
-        let blink = dir().join("waiting").exists() || deadline() - now() <= LINGER;
+        // a click asked for a ripple; without a compositor it would be a solid square, so there is none
+        if let Ok(at) = fs::read_to_string(dir().join("ripple")) {
+            let _ = fs::remove_file(dir().join("ripple"));
+            if let (true, Some((px, py))) = (composited, at.split_once(' ').and_then(|(a, b)| Some((a.trim().parse::<i32>().ok()?, b.trim().parse::<i32>().ok()?)))) {
+                if let Some((w, _, _)) = ripple.take() { let _ = c.destroy_window(w); }
+                let half = i32::from(ripple_size) / 2;
+                if let Ok(win) = c.generate_id() {
+                    let aux = CreateWindowAux::new().override_redirect(1).border_pixel(0).colormap(cmap).background_pixel(0);
+                    let made = c.create_window(depth, win, s.root, (px - half) as i16, (py - half) as i16, ripple_size, ripple_size, 0, WindowClass::INPUT_OUTPUT, visual, &aux).is_ok()
+                        && c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, TITLE.as_bytes()).is_ok()
+                        && c.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, &[]).is_ok();
+                    if made { ripple = Some((win, ripple_size, std::time::Instant::now())) }
+                }
+            }
+        }
+        if let Some((w, size, began)) = ripple {
+            let t = began.elapsed().as_secs_f64() * 1000.0 / RIPPLE_MS;
+            if t >= 1.0 { let _ = c.destroy_window(w); ripple = None }
+            // drawn only while no screenshot is being taken, which takes it off the screen
+            else if let Some(_capture) = capture_lock(false) {
+                let _ = c.map_window(w);
+                let _ = c.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+                let _ = c.put_image(ImageFormat::Z_PIXMAP, w, gc, size, size, 0, 0, 0, depth, &ripple_frame(size, t));
+                let _ = c.get_input_focus().ok().and_then(|c| c.reply().ok());
+            }
+            let _ = c.flush();
+            sleep(16);
+            continue;
+        }
+        // blinking fast before it starts, solid while an agent is in control, fading out while it cools down
+        let warming = dir().join("waiting").exists();
+        let left = deadline() - now();
+        let cooling = !warming && left <= LINGER;
         // a label near the top saying what the agent is doing
-        let says = if dir().join("waiting").exists() { "An agent is about to use this computer".to_string() }
+        let says = if warming { "An agent is about to use this computer".to_string() }
+            else if cooling { format!("Done: yours again in {} s", left.ceil().max(1.0)) }
             else { fs::read_to_string(dir().join("doing")).unwrap_or_default() };
         if says != said {
             if let Some(w) = caption.take() { let _ = c.destroy_window(w); }
             said = says;
             // the caption is a courtesy: the glow goes on without it
-            if !said.is_empty() { caption = label(&s, &said, middle, depth, visual, cmap).ok(); }
+            if !said.is_empty() { caption = label(&s, &said, middle, depth, visual, cmap).ok(); shade = None; }
+        }
+        // the compositor dims the windows: in twenty steps, so the property is not rewritten every time round
+        let want = if cooling { fade(left) } else { 20 };
+        if shade != Some(want) {
+            let value = (u64::from(u32::MAX) * u64::from(want) / 20) as u32;
+            for &w in wins.iter().chain(caption.iter()) {
+                let _ = if want == 20 { c.delete_property(w, opacity).map(drop) } else { c.change_property32(PropMode::REPLACE, w, opacity, AtomEnum::CARDINAL, &[value]).map(drop) };
+            }
+            shade = Some(want);
         }
         // asked every time round, as a screenshot unmaps the glow itself
         if let Some(_capture) = capture_lock(false) {
-            let show = !blink || (start.elapsed().as_millis() / BLINK_MS) % 2 == 0;
+            let show = !warming || (start.elapsed().as_millis() / BLINK_MS) % 2 == 0;
             for &w in wins.iter().chain(caption.iter()) {
                 let _ = if show { c.map_window(w) } else { c.unmap_window(w) };
                 let _ = c.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
@@ -273,14 +352,34 @@ pub fn run() -> R<()> {
             }
         }
         let _ = c.flush();
-        sleep(100);
+        sleep(if cooling { 50 } else { 100 });
     }
     Ok(())
 }
 
+/// How bright the glow is while it cools down, in twentieths: from full to a fifth over `LINGER` seconds, so
+/// the end is plain to see without it vanishing before time.
+fn fade(left: f64) -> u32 { (4.0 + 16.0 * (left / LINGER).clamp(0.0, 1.0)).round() as u32 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_cool_down_fades_but_never_to_nothing() {
+        assert_eq!(fade(LINGER), 20);
+        assert_eq!(fade(0.0), 4);
+        assert!(fade(LINGER / 2.0) > fade(1.0));
+    }
+    #[test]
+    fn the_ripple_is_a_ring_that_fades() {
+        let px = |f: &[u8], x: usize, y: usize| f[(y * 96 + x) * 4 + 3];
+        let start = ripple_frame(96, 0.0);
+        assert!(px(&start, 48, 48) > 150, "a dot in the middle at first");
+        assert_eq!(px(&start, 1, 1), 0, "the corners stay clear");
+        let mid = ripple_frame(96, 0.5);
+        assert!(mid.chunks(4).any(|p| p[3] > 60) && px(&mid, 48, 48) == 0, "a ring, no dot, half way");
+        assert!(ripple_frame(96, 0.999).chunks(4).all(|p| p[3] < 5), "nearly gone at the end");
+    }
     #[test]
     fn a_busy_screen_names_its_holder() {
         assert_eq!(holder("42 100 type", 131), "`type` (pid 42) has had it for 31 s");

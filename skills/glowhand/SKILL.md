@@ -18,8 +18,9 @@ Shell variables last one call; the working directory carries over.
 
 ## Control session
 Tell the user you are taking the keyboard and mouse, then `hand begin`, work, and `hand end`.
-A blue glow shows you are in control. It blinks for 2 s before you start (up to 15 s while the user is using the
-computer), stays solid while you work, and blinks again for the 5 s after your last action. A label at the top of the screen
+A blue glow tells the user to keep their hands off the keyboard and mouse. It is on whenever you change something on
+their screen, also by `page` typing and `send`. Only reading and the second screen leave it off. It blinks for 2 s before you start (up to 15 s while the user is using the
+computer), stays solid while you work, and fades out over the 5 s after your last action, counting down. Each click leaves a short ripple where it landed. A label at the top of the screen
 says what you are doing, without any text you type. Open apps only with `hand launch -- program args`, so the warning comes first.
 
 ## A second screen, to work in parallel
@@ -59,7 +60,7 @@ themselves. Use it, not `launch`, for that browser.
 | Show the user something | `hand shot --id ID --mark 100,200,300,80="Press this" --show` (red box and note) |
 | Terminal in tmux, no focus needed | `hand panes`, `hand panes --pane %1`, `hand send --pane %1 --text "ls"`, `--keys enter` |
 | Read a Chromium page | `hand page` (Markdown with links; `--full` keeps menus and side bars, `--max N`). To click on it, use `tree` and `click --match` |
-| Type into a page in the background | `hand page --into Search --type "words" --keys enter` (`--tab N`): no pointer or keyboard, so the user keeps working. Refuses password and card fields |
+| Type into a page in the background | `hand page --into Search --type "words" --keys enter` (`--tab N`): no pointer or keyboard, but the glow comes on, as the tab may be theirs. Refuses password and card fields |
 | Type / paste | `hand type --id ID --text "..."` / `hand paste --id ID --file f` |
 | Keys | `hand key --id ID --keys "ctrl+s enter"` |
 | Click a point / drag / scroll | `hand click --id ID --x 1 --y 2`, `drag ... --x2 3 --y2 4`, `scroll --id ID --amount -3` (`--sideways`) |

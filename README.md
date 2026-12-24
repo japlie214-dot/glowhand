@@ -14,8 +14,12 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   published through accessibility, accelerator files and the desktop's settings; apps that publish nothing show nothing.
 - `hand run --check ... -- script`: records each step, says whether the task worked, notifies (with a small chart only
   when a step failed or was unusually slow), and `hand report` builds an HTML page of the journey.
+- The blue glow means "hands off": it is on whenever the agent changes something on your screen, typing into a
+  browser tab or a tmux pane included. A fast blink first warns you; at the end it fades out with a countdown.
+  Each click leaves a short blue ripple where it landed, so you can follow along.
+  Only reading the screen and working on the second screen leave it off.
 - `hand page --into Search --type "words" --keys enter`: types into a tab of the shared browser through DevTools,
-  without the pointer or keyboard, so you can go on working meanwhile. It reads each field back, and it refuses
+  without the pointer or keyboard. It reads each field back, and it refuses
   password, card-number and one-time-code fields.
 
 ## Two skills

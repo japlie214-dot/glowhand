@@ -69,6 +69,7 @@ H
   ok "enter submits its form"            '$D page --port $port --tab "$F" --keys enter >/dev/null; sleep 0.3; [[ $($D page --port $port --tab "$F") == *"submitted: héllo wörld"* ]]'
   ok "lines go into a text box"          '[[ $($D page --port $port --tab "$F" --into Notes --type "$(printf "one\ntwo")") == *verified* ]]'
   ok "chords work, and typing replaces the selection" '$D page --port $port --tab "$F" --into Search --keys "ctrl+a" >/dev/null; [[ $($D page --port $port --tab "$F" --type again) == *verified* && $($D page --port $port --tab "$F") == *"\"Search\" =\"again\""* ]]'
+  ok "typing into a tab lights the glow"  'g=$XDG_RUNTIME_DIR/glowhand/until; before=$(stat -c %Y "$g"); sleep 1.1; $D page --port $port --tab "$F" --keys end >/dev/null; [ "$(stat -c %Y "$g")" != "$before" ]'
   ok "the focus and the pointer stay where they were" '[[ $(xprop -root _NET_ACTIVE_WINDOW) == "$active" && $(xdotool getmouselocation) == "$pointer" ]]'
   ok "a password box is refused"         '[[ $($D page --port $port --tab "$F" --into secret --type x 2>&1) == *PASSWORD_FIELD* ]]'
   ok "so are letter keys there"          '[[ $($D page --port $port --tab "$F" --keys a 2>&1) == *PASSWORD_FIELD* ]]'
