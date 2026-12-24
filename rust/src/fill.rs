@@ -1,7 +1,7 @@
 //! `fill`: a whole form in one call. Each field is found by its name and written the way its kind needs, through the
 //! app's own controls or, where it reports none, by the words beside a box on the picture.
 use crate::error::{Fail, R};
-use crate::{a11y, access, dispatch, kind_of, look, ocr, sleep, view_of, Args};
+use crate::{a11y, access, dispatch, silently, kind_of, look, ocr, sleep, view_of, Args};
 use crate::x::{Rect, X};
 
 fn command(cmd: &str, w: u32, opt: &[(&str, &str)]) -> Args {
@@ -19,6 +19,8 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
         }
         done.push(format!("{name:?}"));
     }
+    let right = tell(s, w, &all);
+    if !right { return Err(Fail::new("NOT_FILLED", "a field does not hold what was asked for").next("look with `shot`; some fields take only their own format, or complete what is typed")) }
     if let Some(p) = press {
         let by = if access(s, w).is_ok_and(|(_, n)| n.iter().any(|n| n.name.trim().eq_ignore_ascii_case(p.trim()))) { "match" } else { "seen" };
         dispatch(&command("click", w, &[(by, p)]))?;
@@ -27,27 +29,71 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     Ok(())
 }
 
+/// A step on the way: nobody reads what it says, and so it does not wait to see what came of it either.
+fn go(a: &Args) -> R<()> { silently(|| dispatch(a)) }
+
+/// What the fields hold now, a line each. True when all hold what they were to.
+fn tell(s: &X, w: u32, all: &[(&str, &str)]) -> bool {
+    let Ok((ax, nodes)) = access(s, w) else { return true };
+    let bare = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let mut right = true;
+    for (name, value) in all {
+        let Some(n) = field(&nodes, name).first().copied() else { continue };
+        let (kind, holds) = match kind_of(&n.role).unwrap_or("") {
+            k @ ("check" | "toggle" | "radio") => (k, if ax.has_state(n.obj, a11y::CHECKED) { "on".to_string() } else { "off".into() }),
+            k @ ("slider" | "spin") => (k, format!("{}", (ax.number(n) * 100.0).round() / 100.0)),
+            k => (k, ax.text(n).trim_matches(|c: char| c.is_whitespace() || c == '\u{fffc}').to_string()),
+        };
+        let want = match *value { "yes" | "true" | "1" if holds == "on" || holds == "off" => "on", "no" | "false" | "0" if holds == "on" || holds == "off" => "off", v => v };
+        // a list may show more than the words it was chosen by, and some lists do not say what they show
+        let fits = holds.is_empty() && kind == "combo" || bare(&holds).contains(&bare(want)) && (!want.is_empty() || holds.is_empty());
+        let shown: String = holds.chars().take(60).collect();
+        if holds.is_empty() && kind == "combo" { println!("{kind} {name:?} was set, but does not say to what") } else { println!("{kind} {name:?} = {shown:?}{}", if fits { "" } else { "   NOT what was asked for" }) }
+        right &= fits;
+    }
+    right
+}
+
+/// The fields of this name: a field itself, or the label it goes by.
+fn field<'a>(nodes: &'a [a11y::Node], name: &str) -> Vec<&'a a11y::Node> {
+    let bare = |t: &str| t.trim().trim_end_matches(':').replace('_', "").to_lowercase();
+    nodes.iter().filter(|n| bare(&n.name) == bare(name) && kind_of(&n.role).is_some_and(|k| !matches!(k, "btn" | "row" | "item" | "menu" | "tab" | "link")) && n.rect.2 > 1).collect()
+}
+
 fn one(s: &X, w: u32, name: &str, value: &str) -> R<()> {
     refuse_secret(name)?;
-    let bare = |t: &str| t.trim().trim_end_matches(':').replace('_', "").to_lowercase();
     if let Ok((ax, nodes)) = access(s, w) {
-        // the field itself, or the label it goes by
-        let fields: Vec<&a11y::Node> = nodes.iter().filter(|n| bare(&n.name) == bare(name) && kind_of(&n.role).is_some_and(|k| !matches!(k, "btn" | "row" | "item" | "menu" | "tab" | "link")) && n.rect.2 > 1).collect();
+        let fields = field(&nodes, name);
         if fields.len() > 1 { return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} fields are named {name:?}", fields.len())).next("write that one with `set --match --nth`")) }
         if let Some(n) = fields.first() {
             let (role, exact) = (n.role.clone(), n.name.clone());
             let by = [("match", exact.as_str()), ("role", role.as_str())];
+            // in sight: its point is known, and need not be looked up again. What covers it is still noticed
+            let (x, y) = (n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2);
+            let seen = s.content(w).is_ok_and(|c| c.has(x, y)) && ax.has_state(n.obj, a11y::SENSITIVE);
+            let (px, py) = (x.to_string(), y.to_string());
+            let point = [("x", px.as_str()), ("y", py.as_str())];
+            let to: &[(&str, &str)] = if seen { &point } else { &by };
             return match kind_of(&role).unwrap_or("") {
                 "check" | "toggle" | "radio" => {
                     let want = match value.trim().to_lowercase().as_str() { "on" | "yes" | "true" | "1" => "on", "off" | "no" | "false" | "0" => "off", _ => return Err(Fail::new("BAD_FIELD", format!("{name:?} is a {role}: it takes on or off, not {value:?}"))) };
-                    dispatch(&command("click", w, &[&by[..], &[("want", want)]].concat()))
+                    if ax.has_state(n.obj, a11y::CHECKED) == (want == "on") { return Ok(()) }
+                    go(&command("click", w, &[&by[..], &[("want", want)]].concat()))
                 }
                 "combo" if ax.settable(n).is_none() || !ax.has_state(n.obj, a11y::EDITABLE) => {
-                    dispatch(&command("click", w, &by))?;
+                    go(&command("click", w, to))?;
                     sleep(700); // GTK drops a click on a menu that has just opened
-                    dispatch(&command("click", w, &[("match", value)])).or_else(|_| dispatch(&command("click", w, &[("match", value), ("nth", "1")])))
+                    go(&command("click", w, &[("match", value)])).or_else(|_| go(&command("click", w, &[("match", value), ("nth", "1")])))
                 }
-                _ => dispatch(&command("set", w, &[&by[..], &[("value", value)]].concat())),
+                // a field in a web page takes no value from outside: click it, select what is there and type, as a person does
+                _ if ax.settable(n).is_none() => {
+                    if !ax.has_state(n.obj, a11y::SENSITIVE) || !ax.has_state(n.obj, a11y::EDITABLE) { return Err(Fail::new("CONTROL_DISABLED", format!("{exact:?} cannot be written in")).next("fill in or select whatever it depends on first")) }
+                    go(&command("click", w, to))?;
+                    go(&command("key", w, &[("keys", "ctrl+a")]))?;
+                    if value.is_empty() { return go(&command("key", w, &[("keys", "delete")])) }
+                    go(&command(if value.contains('\n') { "paste" } else { "type" }, w, &[("text", value)]))
+                }
+                _ => go(&command("set", w, &[&by[..], &[("value", value)]].concat())),
             };
         }
         if nodes.iter().any(|n| matches!(n.role.as_str(), "text" | "entry") && !n.name.is_empty()) {
@@ -92,9 +138,9 @@ fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<()> {
     let field = box_of(&label.area, v.things.iter().filter(|t| t.kind == "box" || t.kind == "input").map(|t| &t.area))
         .ok_or_else(|| Fail::new("CONTROL_NOT_FOUND", format!("no field was seen beside or below {name:?}")).next(format!("a check box in an app that reports nothing: see whether it is on with `shot`, then `click --id {w} --x {} --y {}`", v.at.x + label.area.x + label.area.w / 2, v.at.y + label.area.y + label.area.h / 2)).next(format!("click the field by its number from `look --id {w} --marks`, then `type`")))?;
     let at = (v.at.x + field.x + field.w / 2, v.at.y + field.y + field.h / 2);
-    dispatch(&command("click", w, &[("x", &at.0.to_string()), ("y", &at.1.to_string())]))?;
-    dispatch(&command("key", w, &[("keys", "ctrl+a")]))?;
-    dispatch(&command("type", w, &[("text", value)]))?;
+    go(&command("click", w, &[("x", &at.0.to_string()), ("y", &at.1.to_string())]))?;
+    go(&command("key", w, &[("keys", "ctrl+a")]))?;
+    go(&command("type", w, &[("text", value)]))?;
     // read back off the picture
     sleep(250);
     let (_, pic) = s.picture(Rect { x: v.at.x + field.x - 4, y: v.at.y + field.y - 4, w: field.w + 8, h: field.h + 8 }, None)?;

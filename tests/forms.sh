@@ -43,6 +43,8 @@ list=$($D tree --id $W --compact)
 ok "a switch and a field without a name go by the label beside or above" 'grep -q "toggle \"Night light\"" <<<"$list" && grep -q "input \"Street\"" <<<"$list"'
 $D fill --id $W --field "Night light=on" --field "Street=Main 4" >/dev/null 2>&1; $D click --id $W --match "High Contrast" >/dev/null 2>&1; sleep 0.2
 ok "and are filled in by it; a name of two lines is clicked by its first" '[ "$(tail -3 keys.log | paste -sd" ")" = "night 1 street Main 4 two" ]'
+$D click --id $W --seen Store >/dev/null 2>&1; sleep 0.2; ok "a label the app reports elsewhere does not stand in a button's way" '[ "$(tail -1 keys.log)" = store ]'
+out=$($D fill --id $W --field "Street=Side 9" --field "Night light=off" 2>&1); ok "fill says what each field holds now" '[ "$out" = "$(printf "input \"Street\" = \"Side 9\"\ntoggle \"Night light\" = \"off\"\nFILLED 2 fields")" ] || { echo "$out"; false; }'
 out=$($D fill --id $W --field "Card-number=4111" 2>&1); ok "a card number however it is spelled" 'grep -q PASSWORD_FIELD <<<"$out"'
 $D move --id $W --x -45 --y 300 --width 420 --height 220 >/dev/null; sleep 0.5; before=$(wc -l < keys.log)
 n=$($D look --id $W --plain --match 93 | grep -oE '#[0-9]+$' | head -1); $D click --id $W --seen "$n" >/dev/null 2>&1; sleep 0.3

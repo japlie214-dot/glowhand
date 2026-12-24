@@ -331,6 +331,22 @@ fn quietly<T>(f: impl FnOnce() -> T) -> T {
     }
 }
 
+/// The same for what is printed.
+fn silently<T>(f: impl FnOnce() -> T) -> T {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    unsafe {
+        let saved = libc::fcntl(1, libc::F_DUPFD_CLOEXEC, 3);
+        let null = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+        libc::dup2(null, 1);
+        let r = f();
+        let _ = std::io::stdout().flush();
+        libc::dup2(saved, 1);
+        libc::close(saved); libc::close(null);
+        r
+    }
+}
+
 fn access(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
     quietly(|| read_access(s, w))
 }
@@ -571,6 +587,7 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     let role = a.get("role");
     let name = match (a.get("match"), role) { (None, Some(_)) => None, _ => Some(a.need("match")?.trim().to_lowercase()) };
     let nth = if a.get("nth").is_some() { Some(a.num("nth")?.max(1) as usize) } else { None };
+    let unfit = nodes.iter().find(|n| !usable(n) && n.rect.2 > 1 && kind_of(&n.role).is_some() && role.is_none_or(|r| r == n.role) && name.as_ref().is_some_and(|m| short_name(&n.name) == short_name(m))).map(|n| format!("a {} at {},{}", n.role, n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2));
     let all: Vec<a11y::Node> = nodes.into_iter().filter(|n| usable(n)).collect();
     let captions: Vec<_> = if role.is_some() { vec![] } else { all.iter().filter(|n| name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)) && is_caption(n, &all)).map(|n| n.obj).collect() };
     let near: Vec<String> = all.iter().filter(|n| !n.name.is_empty() && name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)) && !captions.contains(&n.obj))
@@ -583,11 +600,15 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     if role.is_none() && hits.iter().filter(|n| kind_of(&n.role).is_some()).count() == 1 { hits.retain(|n| kind_of(&n.role).is_some()) }
     let name = name.unwrap_or_else(|| format!("(any {})", role.unwrap_or_default()));
     if let Some(k) = nth.filter(|&k| k <= hits.len()) { hits = vec![hits.swap_remove(k - 1)]; }
-    if hits.len() != 1 {
-        let f = if hits.is_empty() { Fail::new("CONTROL_NOT_FOUND", format!("no usable control is named exactly {name:?}")) }
-                else { Fail::new("AMBIGUOUS_CONTROL", format!("{} controls are named {name:?}", hits.len())) };
+    if hits.len() > 1 {
+        let each = hits.iter().take(8).enumerate().map(|(i, n)| format!("--nth {}: {} at {},{}", i + 1, n.role, n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).collect::<Vec<_>>().join("; ");
+        return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} controls are named {name:?}", hits.len())).found(each).next("add --nth N or --role"));
+    }
+    if hits.is_empty() {
+        let f = Fail::new("CONTROL_NOT_FOUND", format!("no usable control is named exactly {name:?}"));
+        if let Some(what) = unfit { return Err(f.found(format!("{what} has that name, but `{}` cannot act on it", a.cmd)).next(if a.cmd == "set" { "click it, then `key --keys ctrl+a` and `type`, or use `fill`" } else { "`click` it instead" })) }
         let f = if near.is_empty() { f.found("nothing similar is showing") } else { f.found(format!("candidates: {}", near.join("; "))) };
-        return Err(f.next(if hits.is_empty() { "use an exact name from `tree --compact`, or `scroll` to bring it into view" } else { "add --role or --nth N, or `click` the coordinates `tree` shows" }));
+        return Err(f.next("use an exact name from `tree --compact`, or `scroll` to bring it into view"));
     }
     let n = hits.remove(0);
     if !ax.has_state(n.obj, a11y::SENSITIVE) {
@@ -754,6 +775,8 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
             // a control and the label right beside it may have one name; the same words elsewhere are something else
             let mut hits: Vec<_> = v.things.iter().filter(whole).collect();
             let plain = |t: &look::Thing| t.kind == "label" || t.kind == "words";
+            // a label the app reports is nothing to click; words read off the picture may be a tab
+            if hits.iter().any(|t| !plain(t)) { hits.retain(|t| t.kind != "label") }
             let own: Vec<Rect> = hits.iter().filter(|t| !plain(t)).map(|t| { let r = t.area; Rect { x: r.x - 3 * r.h, y: r.y - r.h, w: r.w + 6 * r.h, h: 3 * r.h } }).collect();
             hits.retain(|t| !plain(t) || !own.iter().any(|o| o.has(t.area.x + t.area.w / 2, t.area.y + t.area.h / 2)));
             match hits[..] {
@@ -762,7 +785,14 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
                 [t] => return Ok((v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2)),
                 [] if !read && ocr::installed() => continue,
                 [] => return Err(Fail::new("CONTROL_NOT_FOUND", format!("nothing seen in the window is called {asked:?}")).next(format!("`look --id {w}` lists what is; give an icon a name with `look --id {w} --name N={asked}`"))),
-                _ => return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} things are called {asked:?}", hits.len())).found(hits.iter().map(|t| format!("{} at {},{}", t.kind, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2)).collect::<Vec<_>>().join("; ")).next(format!("take the number of the right one from `look --id {w} --match {asked:?}`"))),
+                _ => {
+                    // listed at once, so that the answer can be a number
+                    let _ = std::fs::create_dir_all(glow::dir());
+                    look::save(&list, &v.things, &v.pic, s.content(w).map(|c| (v.at.x - c.x, v.at.y - c.y)).unwrap_or((0, 0)));
+                    let number = |t: &look::Thing| v.things.iter().position(|o| std::ptr::eq(o, t)).map_or(0, |i| i + 1);
+                    return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} things are called {asked:?}", hits.len()))
+                        .found(hits.iter().map(|t| format!("#{}: {} at {},{}", number(t), t.kind, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2)).collect::<Vec<_>>().join("; ")).next("take the number of the right one: --seen \"#N\""));
+                }
             }
         }
         return Err(Fail::new("CONTROL_NOT_FOUND", format!("nothing seen in the window is called {asked:?}")));
@@ -1319,7 +1349,7 @@ fn kept_look(w: u32, use_up: bool) -> Option<Look> {
 /// The line `wait` adds about where the window changed.
 fn say_changed(s: &X, w: u32, before: Option<Look>) {
     let (Some(before), Some(after)) = (before, look(s, w)) else { return };
-    say_boxes(&difference(&before, &after), &after);
+    say_boxes(&difference(&before, &after).into_iter().filter(|r| !is_caret(r)).collect::<Vec<_>>(), &after);
 }
 fn say_boxes(boxes: &[x::Rect], after: &Look) {
     if boxes.is_empty() { return }
@@ -1337,7 +1367,7 @@ fn is_read() -> bool {
 }
 
 /// A text cursor blinking, rather than the effect of anything.
-fn is_caret(r: &x::Rect) -> bool { r.w <= 2 * STEP && r.h <= 48 && r.h >= 2 * r.w }
+fn is_caret(r: &x::Rect) -> bool { r.w <= 2 * STEP && r.h <= 100 && r.h >= 2 * r.w }
 
 /// What is on the screen, for whoever has just taken control: every window, and the front one's controls.
 fn orient(s: &X) {
@@ -1417,6 +1447,7 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
     if let Some(ax) = &watcher { quietly(|| ax.watch(s.pid(w))); }
     let mut seen = 0;
     let (mut last, mut same, mut changed) = (first, 0, false);
+    let mut sight = look(s, w);
     while start.elapsed().as_secs() < limit {
         if let Some(t) = text.as_ref().or(gone.as_ref()) {
             let here = match access(s, w) {
@@ -1431,7 +1462,9 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
             sleep(90);
             let now = s.pixels(w)?;
             let events = watcher.as_ref().map(|ax| quietly(|| ax.events())).unwrap_or(0);
-            if now == last && events == seen { same += 1 } else { same = 0; changed = true; last = now; seen = events }
+            // a text cursor blinking is a window at rest
+            let blinks = now != last && events == seen && { let n = look(s, w); let d = match (&sight, &n) { (Some(a), Some(b)) => difference(a, b), _ => vec![] }; sight = n; d.len() == 1 && is_caret(&d[0]) };
+            if (now == last || blinks) && events == seen { same += 1; last = now } else { same = 0; changed = true; last = now; seen = events }
             if same >= 4 { println!("SETTLED after {} ms ({})", start.elapsed().as_millis(), if changed { "it changed, then stopped" } else { "nothing moved" }); say_changed(s, w, before); return Ok(()) }
         }
     }
@@ -1719,7 +1752,16 @@ fn text(s: &X, area: Rect, own: Option<(u32, i32, i32)>, a: &Args) -> R<()> {
 fn act(s: &X, w: u32, a: &Args) -> R<()> {
     match a.cmd.as_str() {
         "shot" | "text" => {
-            let area = if w == 0 { let (wd, h) = s.screen_size(); Rect { x: 0, y: 0, w: wd, h } } else { s.focus(w)?; s.content(w)? };
+            let area = if w == 0 { let (wd, h) = s.screen_size(); Rect { x: 0, y: 0, w: wd, h } } else {
+                let c = s.content(w)?;
+                // its own dialog keeps the front: the window can still be seen as it is under it
+                if let Err(e) = s.focus(w) {
+                    let front = s.active();
+                    if front == 0 || s.covered_by(w).or(s.modal_over(w)).is_none() || s.own_pixmap(w, c).is_none() { return Err(e) }
+                    println!("NOTE window {front} ({:?}) stays in front of it: deal with that first", s.title(front));
+                }
+                c
+            };
             sleep(40);
             let out = a.get("out").map(String::from).unwrap_or_else(new_shot);
             // a picture for the person to look at keeps its full size

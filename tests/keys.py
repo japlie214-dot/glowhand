@@ -10,5 +10,6 @@ for t in "93", "71", "2":
 e = Gtk.Entry(); e.get_accessible().set_name("Card number"); e.connect("changed", lambda e: print("card", len(e.get_text()), file=log)); b.add(e)
 s = Gtk.Box(spacing=8); s.add(Gtk.Label(label="Night light:")); sw = Gtk.ToggleButton(); sw.set_size_request(40, 20); sw.connect("toggled", lambda t: print("night", int(t.get_active()), file=log)); s.add(sw); b.add(s)
 b.add(Gtk.Label(label="Street", xalign=0)); st = Gtk.Entry(); st.connect("changed", lambda e: print("street", e.get_text(), file=log)); b.add(st)
+sv = Gtk.Button(label="Store"); sv.connect("clicked", lambda *_: print("store", file=log)); b.add(sv); b.add(Gtk.Label(label="Store"))
 two = Gtk.Button(label="High Contrast\nfor weak eyes"); two.connect("clicked", lambda *_: print("two", file=log)); b.add(two)
 w.show_all(); Gtk.main()
