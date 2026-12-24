@@ -67,13 +67,15 @@ fn read_at(pic: &image::RgbImage, languages: &str, k: u32) -> R<Vec<Vec<Word>>> 
     }
     let fail = |why: String| Fail::new("TEXT_NOT_READ", "tesseract could not read the picture").found(why)
         .next("for another language the user installs tesseract-ocr-LANG, then pass --lang LANG; `tesseract --list-langs` shows what is there");
-    use image::imageops::FilterType::{CatmullRom, Triangle};
+    use image::imageops::FilterType::{CatmullRom, Nearest, Triangle};
     // The usual threshold on a smoothly enlarged picture reads light text on a coloured selection, such as a chosen
     // file's name; Sauvola, which thresholds each part by itself, on a sharply enlarged one reads a light theme's small
     // and greyed-out buttons. On a light picture both run at once and the surer reading of each line stays. A dark
-    // theme, turned light, needs only the first kind, sharp. Measured on Thunar, the test app and a paragraph.
+    // theme, turned light, is read with the usual threshold on a sharply enlarged picture and with Sauvola on a
+    // blocky one, the second for a word boxed tightly in a frame (a Tk check box) and dim text on a dark button.
+    // Measured on Thunar, the test app, a paragraph and a dark Tk form.
     let (_, was_dark) = light_grey(pic);
-    let passes: &[(image::imageops::FilterType, &str)] = if was_dark { &[(CatmullRom, "thresholding_method=0")] }
+    let passes: &[(image::imageops::FilterType, &str)] = if was_dark { &[(CatmullRom, "thresholding_method=0"), (Nearest, "thresholding_method=2")] }
         else { &[(Triangle, "thresholding_method=0"), (CatmullRom, "thresholding_method=2")] };
     let found: Vec<R<String>> = std::thread::scope(|s| passes.iter().map(|&(filter, threshold)| s.spawn(move || {
         let big = if k == 1 { None } else { Some(image::imageops::resize(pic, pic.width() * k, pic.height() * k, filter)) };
