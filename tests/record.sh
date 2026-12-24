@@ -6,7 +6,10 @@ odd(){ $D launch -- /usr/bin/python3 "$here/odd.py" "$tmp/$1" >/dev/null; W=$(wi
 odd one.log
 ok "recording starts and says so"           '[[ $($D record start --name "Odd things" --goal "try it all") == RECORDING* ]] && $D windows | grep -q glowhand-recording'
 ok "only one at a time"                     '[[ $($D record start 2>&1) == *ALREADY_RECORDING* ]]'
-tap "$W" View; tap "$W" Style; tap "$W" Fancy; tap "$W" "Keep a copy"
+tap "$W" View; tap "$W" Style
+# on a busy computer the menu can open by itself just before the click, which then closes it: a person clicks once more
+[ -n "$(at "$W" Fancy)" ] || { sleep 0.6; [ -n "$(at "$W" Fancy)" ]; } || tap "$W" Style
+tap "$W" Fancy; tap "$W" "Keep a copy"
 read -r x y < <(at "$W" Level); to $((x+60)) "$y"; press
 read -r x y < <($D tree --id "$W" --compact | grep '^combo' | sed -E 's/.*" ([0-9]+),([0-9]+).*/\1 \2/'); to "$x" "$y"; press; tap "$W" Large
 tap "$W" Password; keys "hunter2"; tap "$W" City; keys "Bandung"

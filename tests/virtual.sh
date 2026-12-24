@@ -6,9 +6,11 @@
 here=$(dirname "$(readlink -f "$0")")
 if [ $# = 0 ]; then   # every part of the suite, each on its own screen, at the same time
   out=$(mktemp -d)
-  for part in run more runs real ported busy record record2 record3 record4 firefox look forms blind lazy; do "$0" "$here/$part.sh" > "$out/$part" & done
-  # the varied part on a screen of a size picked at random as well
-  HAND_SCREEN=$(shuf -n1 -e 1024x768 1280x800 1366x768 1600x900 1920x1080 2560x1440 2880x1800) "$0" "$here/terrain.sh" > "$out/terrain" & wait
+  # a few at a time, the longest first: with all at once the pretend person's clicks come too late and tests fail for no fault.
+  # The varied part gets a screen of a size picked at random as well
+  size=$(shuf -n1 -e 1024x768 1280x800 1366x768 1600x900 1920x1080 2560x1440 2880x1800); some=$(($(nproc) * 2 / 3)); [ $some -ge 2 ] || some=2
+  printf '%s\n' real more run forms record3 record blind terrain lazy runs ported busy record2 record4 look firefox |
+    xargs -P "${HAND_JOBS:-$some}" -I{} bash -c 'd=${HAND_SCREEN:-2880x1800}; [ {} = terrain ] && d='"$size"'; s=$SECONDS; HAND_SCREEN=$d "$0" "$1/{}.sh" > "$2/{}"; [ -z "$HAND_TIMES" ] || echo "{} $((SECONDS-s)) s" >&2' "$0" "$here" "$out"
   # a part that did not get to its end counts as failed
   for f in "$out"/*; do grep -q 'passed, .* failed' "$f" || printf 'FAIL  the part "%s" did not run to its end\n0 passed, 1 failed\n' "$(basename "$f")" >> "$f"; done
   grep -hE '^(PASS|FAIL|SKIP)|ERROR' "$out"/*
