@@ -1,6 +1,7 @@
 # Shared by run.sh and more.sh; sourced, not run.
 here=$(dirname "$(readlink -f "$0")")
 D=$here/../skills/glowhand/bin/hand; A=$here/app.py
+export HAND=$D   # drafts and saved scripts run the program that is tested, not the one on the PATH
 tmp=$(mktemp -d); cd "$tmp" || exit 1
 pass=0; fail=0
 ok(){ if eval "$2"; then echo "PASS  $1"; pass=$((pass+1)); else echo "FAIL  $1"; fail=$((fail+1)); fi; }

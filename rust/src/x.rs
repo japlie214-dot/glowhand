@@ -409,22 +409,23 @@ impl X {
         if let Some((code, _)) = Self::lookup(&self.keymap()?, 0xffe5, self.group()?) { self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?; sleep(30); }
         Ok(())
     }
-    pub fn type_text(&self, w: Window, text: &str) -> R<usize> {
+    /// `typed` is called after each character with its place in the text, and may hold the next one back.
+    pub fn type_text(&self, w: Window, text: &str, typed: &dyn Fn(usize)) -> R<usize> {
         self.check_keyboard()?;
         let caps = self.caps_off()?;
         if caps { held::set(Held::CapsOff, true); }
-        let r = self.type_chars(w, text);
+        let r = self.type_chars(w, text, typed);
         if caps { self.tap_caps()?; held::set(Held::CapsOff, false); }
         r
     }
     /// Characters not on the layout each get their own free keycode for the whole text: a key that changes
     /// meaning while its events are still queued is how toolkits end up typing the wrong character.
-    fn type_chars(&self, w: Window, text: &str) -> R<usize> {
+    fn type_chars(&self, w: Window, text: &str, typed: &dyn Fn(usize)) -> R<usize> {
         let (map, group) = (self.keymap()?, self.group()?);
         let spares: Vec<u8> = map.2.chunks(map.1 as usize).enumerate().rev()
             .filter(|(_, k)| k.iter().all(|&s| s == 0)).map(|(i, _)| map.0 + i as u8).collect();
         let mut used = std::collections::HashMap::new();
-        let r = self.type_each(w, text, &map, group, &spares, &mut used);
+        let r = self.type_each(w, text, &map, group, &spares, &mut used, typed);
         let back = self.restore_spares(&mut used);
         r.and_then(|n| back.map(|_| n))
     }
@@ -438,7 +439,8 @@ impl X {
         used.clear();
         Ok(())
     }
-    fn type_each(&self, w: Window, text: &str, map: &(u8, u8, Vec<u32>), group: u8, spares: &[u8], used: &mut std::collections::HashMap<u32, u8>) -> R<usize> {
+    #[allow(clippy::too_many_arguments)]
+    fn type_each(&self, w: Window, text: &str, map: &(u8, u8, Vec<u32>), group: u8, spares: &[u8], used: &mut std::collections::HashMap<u32, u8>, typed: &dyn Fn(usize)) -> R<usize> {
         let shift = Self::lookup(map, 0xffe1, group).map(|k| k.0).unwrap_or(50);
         let total = text.chars().count();
         for (n, ch) in text.chars().enumerate() {
@@ -475,6 +477,7 @@ impl X {
             self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
             if shifted { self.fake(KEY_RELEASE_EVENT, shift, 0, 0)?; }
             sleep(8);
+            typed(n);
         }
         Ok(total)
     }

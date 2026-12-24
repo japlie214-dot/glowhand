@@ -160,6 +160,8 @@ pub fn colour_of(pic: &image::RgbImage, r: &Rect) -> Option<&'static str> {
 
 /// The drawing on a place without the face around it, so that an icon is the same whether its button is chosen or not.
 pub fn drawing(pic: &image::RgbImage, r: &Rect) -> Rect {
+    // no icon is that large, and counting the colours of half a screen takes seconds
+    if r.w > 240 || r.h > 240 { return *r }
     let at = |x: i32, y: i32| pic.get_pixel(x as u32, y as u32).0;
     // from a little outside inwards, until what is drawn is clear of the edge: a frame or a highlight reaches it
     for edge in (-r.w.min(r.h) / 4..=3).rev().step_by(2) {

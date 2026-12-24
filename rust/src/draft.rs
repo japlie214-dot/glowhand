@@ -18,6 +18,8 @@ pub struct Step {
     pub words: String,
     /// what it looks like, for what has neither name nor words, and the words in its row
     pub icon: String, pub beside: String,
+    /// how many others looked like it
+    pub alike: i32,
     pub x: i32, pub y: i32, pub dx: i32, pub dy: i32,
     pub button: i32, pub times: i32, pub mods: String, pub keys: String, pub value: String,
     pub lines: bool,
@@ -112,7 +114,7 @@ fn aim(s: &Step) -> String {
         o += &format!(" --match {} --role {}", quoted(&s.name), quoted(&s.role));
     } else if !s.role.is_empty() { o += &format!(" --role {}", quoted(&s.role)); }
     else if !s.words.is_empty() && s.icon.is_empty() { return format!(" --ocr {} --timeout 10", quoted(&s.words)) }
-    else if !s.icon.is_empty() && s.kind == "click" { return format!(" --like {}{} --near {},{} --timeout 10", s.icon, if s.beside.is_empty() { String::new() } else { format!(" --beside {}", quoted(&s.beside)) }, s.x, s.y) }
+    else if !s.icon.is_empty() && s.kind == "click" { return format!(" --like {}{} --timeout 10", s.icon, match (s.beside.is_empty(), s.alike) { (false, _) => format!(" --beside {}", quoted(&s.beside)), (_, 0) => String::new(), _ => format!(" --near {},{}", s.x, s.y) }) }
     else { return format!(" --at {},{}", s.x, s.y) }
     if s.nth > 0 { o += &format!(" --nth {}", s.nth); }
     o + " --timeout 10"

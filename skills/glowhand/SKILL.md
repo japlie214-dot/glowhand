@@ -69,6 +69,7 @@ themselves. Use it, not `launch`, for that browser.
 | Type / paste | `hand type --id ID --text "..."` / `hand paste --id ID --file f` |
 | Keys | `hand key --id ID --keys "ctrl+s enter"` |
 | Click a point / drag / scroll | `hand click --id ID --x 1 --y 2`, `drag ... --x2 3 --y2 4`, `scroll --id ID --amount -3` (`--sideways`) |
+| A cell of a spreadsheet the app only draws | `look` lists the empty ones as one `grid … #N`: `hand click --id ID --seen N --cell COLUMN,ROW`. A whole table: click its first cell, then `printf 'A\tB\n1\t2' \| hand paste --id ID --file -` |
 | Find something in a long list or page | `hand scroll --id ID --to "Part 117"` |
 | Click a point of the last picture | `hand click --id ID --pic 508,35` |
 | Tile / place | `hand tile --id ID --to left`, `hand move --id ID --x 0 --y 0 --width 900 --height 700` |

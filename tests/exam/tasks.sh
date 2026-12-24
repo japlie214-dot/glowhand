@@ -68,5 +68,13 @@ check_sort(){ [ "$(cd $T/in; ls Pictures Texts | paste -sd' ')" = "Pictures: b.p
 setup_find(){ for i in $(seq 40); do echo "nothing here $i" > $T/note-$i.txt; done; echo "The code is 7319" > $T/note-27.txt; open thunar $T; }
 ask_find="In the file manager on screen, open the file note-27.txt in an editor, read the code written in it, then close the editor. What is the code?"
 check_find(){ grep -q 7319 <<<"$A" && ! $H windows | grep -qi mousepad; }
-HARD="stock player total sign sort find"
+# a spreadsheet that draws its own cells
+setup_sheet(){ WINIT_X11_SCALE_FACTOR=1.5 open gridcraft; sleep 2; }
+ask_sheet="In the spreadsheet app on screen, enter this table starting at cell A1: Month and Rain as headings, then Jan 310, Feb 280, Mar 190, Apr 120. Put the sum of the four numbers in B6 with a formula, and save the workbook as rain.xlsx in the folder $T."
+check_sheet(){ /usr/bin/python3 -c "
+import zipfile,re
+z=zipfile.ZipFile('$T/rain.xlsx'); x=z.read('xl/worksheets/sheet1.xml').decode()
+v=dict(re.findall(r'<c r=\"(\w+)\"[^>]*>(?:<f>[^<]*</f>)?<v>([^<]*)</v>',x)); f=re.findall(r'<c r=\"B6\"[^>]*><f>([^<]*)',x); print(v,f)
+exit(not([float(v.get('B%d'%i,0)) for i in (2,3,4,5)]==[310,280,190,120] and float(v.get('B6',0))==900 and f))"; }
+HARD="stock player total sign sort find sheet"
 TASKS="letter replace rename archive sum red circle theme tabs canvas form order"

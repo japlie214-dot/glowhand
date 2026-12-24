@@ -81,6 +81,18 @@ if command -v tesseract >/dev/null; then
   out=$($D scroll --id $W --to "Part 11" 2>&1); ok "--to does not stop at a longer word" 'grep -q "FOUND \"Part 11\"" <<<"$out" || { echo "$out"; false; }'
   kill $p; wait $p 2>/dev/null
 fi
+# a spreadsheet: its empty cells are one line, and one of them is clicked by column and row
+/usr/bin/python3 "$here/cells.py" cells.log & p=$!; W=$(win Cells); sleep 0.4; $D look --id $W --max 400 > list
+ok "a sheet of 168 cells is a short list"  '[ "$(wc -l < list)" -lt 30 ] && grep -q "^grid \"12x14\"" list || { cat list; false; }'
+$D click --id $W --seen "$(sed -n 's/^grid.*#//p' list)" --cell 4,8 >/dev/null 2>&1; sleep 0.2; ok "a cell by column and row" '[ "$(tail -1 cells.log)" = "cell 4 8" ] || { cat cells.log; false; }'
+if command -v tesseract >/dev/null; then
+  $D click --id $W --seen 1450 >/dev/null 2>&1; sleep 0.2; ok "a cell by what is in it"  '[ "$(tail -1 cells.log)" = "cell 2 2" ]'
+  out=$($D click --id $W --seen Insert 2>&1); sleep 0.2; ok "two things of one name are asked about, not guessed" '[[ $out == *AMBIGUOUS_CONTROL* ]] && [ "$(tail -1 cells.log)" = "cell 2 2" ]'
+fi
+$D type --id $W --text "January" >/dev/null 2>&1; $D key --id $W --keys enter >/dev/null; sleep 0.2
+ok "typing waits for an editor that opens slowly" '[ "$(tail -1 cells.log)" = "typed January" ] || { tail -2 cells.log; false; }'
+ok "a cell that is not there is refused"   '[[ $($D click --id $W --seen "$(sed -n "s/^grid.*#//p" list)" --cell 13,1 2>&1) == *NO_SUCH_CELL* ]]'
+kill $p; wait $p 2>/dev/null
 # further down a list: one the app reports, and one it only draws
 /usr/bin/python3 "$here/exam/list.py" stock.log & p=$!; W=$(win Stock); d=$($D find --app python3 --dialog --timeout 5); $D key --id $d --keys escape >/dev/null; sleep 0.3
 out=$($D scroll --id $W --to "Part 117" 2>&1); at=$(grep -oE '[0-9]+,[0-9]+' <<<"$out" | head -1); $D click --id $W --x ${at%,*} --y ${at#*,} >/dev/null; $D click --id $W --match Delete >/dev/null

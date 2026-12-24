@@ -42,8 +42,8 @@ fn save(r: &Recording) {
             w.by.map_or("null".into(), |b| b.to_string()), w.w, w.h);
     }
     for s in &r.steps {
-        t += &format!("{{\"step\":{},\"in\":{},\"role\":{},\"name\":{},\"nth\":{},\"menu\":{},\"words\":{},\"icon\":{},\"beside\":{},\"x\":{},\"y\":{},\"dx\":{},\"dy\":{},\"button\":{},\"times\":{},\"mods\":{},\"keys\":{},\"value\":{},\"lines\":{},\"fresh\":{},\"closed\":{}}}\n",
-            quote(&s.kind), s.win, quote(&s.role), quote(&s.name), s.nth, list(&s.menu), quote(&s.words), quote(&s.icon), quote(&s.beside), s.x, s.y, s.dx, s.dy, s.button, s.times, quote(&s.mods), quote(&s.keys), quote(&s.value), s.lines, s.fresh, ids(&s.closed));
+        t += &format!("{{\"step\":{},\"in\":{},\"role\":{},\"name\":{},\"nth\":{},\"menu\":{},\"words\":{},\"icon\":{},\"beside\":{},\"alike\":{},\"x\":{},\"y\":{},\"dx\":{},\"dy\":{},\"button\":{},\"times\":{},\"mods\":{},\"keys\":{},\"value\":{},\"lines\":{},\"fresh\":{},\"closed\":{}}}\n",
+            quote(&s.kind), s.win, quote(&s.role), quote(&s.name), s.nth, list(&s.menu), quote(&s.words), quote(&s.icon), quote(&s.beside), s.alike, s.x, s.y, s.dx, s.dy, s.button, s.times, quote(&s.mods), quote(&s.keys), quote(&s.value), s.lines, s.fresh, ids(&s.closed));
     }
     if !r.end.is_empty() { t += &format!("{{\"end\":{},\"changed\":{}}}\n", quote(&r.end), list(&r.changed)); }
     let (to, tmp) = (file(&r.id), dir().join(format!(".{}.tmp", r.id)));
@@ -63,7 +63,7 @@ fn load(path: &Path) -> Option<Recording> {
         else if v.get("win").is_some() { r.wins.push(Win { id: n("win") as u32, app: t("app"), start: t("start"), title: t("title"), dialog: yes("dialog"), new: yes("new"), by: matches!(v.get("by"), Some(J::Num(_))).then(|| n("by") as usize), w: n("w") as i32, h: n("h") as i32 }); }
         else if v.get("step").is_some() {
             let closed = match v.get("closed") { Some(J::Arr(a)) => a.iter().filter_map(|j| if let J::Num(n) = j { Some(*n as u32) } else { None }).collect(), _ => vec![] };
-            r.steps.push(Step { kind: t("step"), win: n("in") as u32, role: t("role"), name: t("name"), nth: n("nth") as i32, menu: many("menu"), words: t("words"), icon: t("icon"), beside: t("beside"), x: n("x") as i32, y: n("y") as i32, dx: n("dx") as i32, dy: n("dy") as i32,
+            r.steps.push(Step { kind: t("step"), win: n("in") as u32, role: t("role"), name: t("name"), nth: n("nth") as i32, menu: many("menu"), words: t("words"), icon: t("icon"), beside: t("beside"), alike: n("alike") as i32, x: n("x") as i32, y: n("y") as i32, dx: n("dx") as i32, dy: n("dy") as i32,
                 button: n("button") as i32, times: n("times") as i32, mods: t("mods"), keys: t("keys"), value: t("value"), lines: yes("lines"), fresh: yes("fresh"), closed });
         }
         else if v.get("end").is_some() { r.end = t("end"); r.changed = many("changed"); }
@@ -436,7 +436,13 @@ impl Watcher {
                 if !hit.icon.is_empty() && crate::ocr::installed() {
                     let top = (p.y - at.y - 40).clamp(0, at.h - 1);
                     let row = image::imageops::crop_imm(&pic, 0, top as u32, pic.width(), 80.min(pic.height() - top as u32)).to_image();
-                    hit.beside = look::beside(&crate::ocr::read(&row, "eng").unwrap_or_default(), &Rect { x: p.x - at.x - 8, y: p.y - at.y - top - 8, w: 16, h: 16 });
+                    // others like it: the words in its row tell it apart, unless one of them is in that row too
+                    let (cx, cy) = (p.x - at.x, p.y - at.y);
+                    let others: Vec<Rect> = look::like(&pic, &hit.icon).unwrap_or_default().into_iter().filter(|r| !Rect { x: r.x - 4, y: r.y - 4, w: r.w + 8, h: r.h + 8 }.has(cx, cy)).collect();
+                    hit.alike = others.len() as i32;
+                    if hit.alike > 0 && !others.iter().any(|r| (r.y + r.h / 2 - cy).abs() < 12) {
+                        hit.beside = look::beside(&crate::ocr::read(&row, "eng").unwrap_or_default(), &Rect { x: cx - 8, y: cy - top - 8, w: 16, h: 16 });
+                    }
                 }
             }
         } }

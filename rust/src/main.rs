@@ -101,7 +101,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["port", "tab", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
-    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at", "seen", "pic", "like", "beside", "near"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
+    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
     ("move", &["id", "title", "x", "y", "width", "height"]), ("focus", &["id", "title"]),
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
@@ -751,14 +751,18 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         for read in [false, true] {
             let v = view_of(s, w, read)?;
             let whole = |t: &&look::Thing| t.name.trim().to_lowercase() == asked.trim().to_lowercase();
-            // a control and its label may have one name
+            // a control and the label right beside it may have one name; the same words elsewhere are something else
             let mut hits: Vec<_> = v.things.iter().filter(whole).collect();
-            if hits.iter().any(|t| t.kind != "label" && t.kind != "words") { hits.retain(|t| t.kind != "label" && t.kind != "words") }
+            let plain = |t: &look::Thing| t.kind == "label" || t.kind == "words";
+            let own: Vec<Rect> = hits.iter().filter(|t| !plain(t)).map(|t| { let r = t.area; Rect { x: r.x - 3 * r.h, y: r.y - r.h, w: r.w + 6 * r.h, h: 3 * r.h } }).collect();
+            hits.retain(|t| !plain(t) || !own.iter().any(|o| o.has(t.area.x + t.area.w / 2, t.area.y + t.area.h / 2)));
             match hits[..] {
+                // a button of that name may have a tab of the same name beside it that is only found by reading
+                [t] if !read && !matches!(t.kind.as_str(), "icon" | "box") && ocr::installed() => continue,
                 [t] => return Ok((v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2)),
                 [] if !read && ocr::installed() => continue,
                 [] => return Err(Fail::new("CONTROL_NOT_FOUND", format!("nothing seen in the window is called {asked:?}")).next(format!("`look --id {w}` lists what is; give an icon a name with `look --id {w} --name N={asked}`"))),
-                _ => return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} things are called {asked:?}", hits.len())).next(format!("take the number of the right one from `look --id {w} --match {asked:?}`"))),
+                _ => return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} things are called {asked:?}", hits.len())).found(hits.iter().map(|t| format!("{} at {},{}", t.kind, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2)).collect::<Vec<_>>().join("; ")).next(format!("take the number of the right one from `look --id {w} --match {asked:?}`"))),
             }
         }
         return Err(Fail::new("CONTROL_NOT_FOUND", format!("nothing seen in the window is called {asked:?}")));
@@ -777,6 +781,11 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         return Err(Fail::new("LOOKS_DIFFERENT", format!("#{n} ({} {:?}) no longer looks as it did when listed, so nothing was sent", thing.kind, thing.name))
             .next(format!("list again with `look --id {w}` and use the new number")));
     }
+    if let Some(which) = a.get("cell") {
+        let (col, row) = pair(which)?;
+        let (x, y) = look::cell(&thing, col, row).ok_or_else(|| Fail::new("NO_SUCH_CELL", if thing.kind == "grid" { format!("the grid is {}: there is no column {col}, row {row}", thing.name) } else { format!("#{n} is no grid") }).next("columns and rows count from 1"))?;
+        return Ok((c.x + x, c.y + y));
+    }
     Ok((c.x + thing.area.x + thing.area.w / 2, c.y + thing.area.y + thing.area.h / 2))
 }
 
@@ -789,22 +798,20 @@ fn like(s: &X, w: u32, looks: &str, a: &Args) -> R<(i32, i32)> {
     let (at, pic) = s.picture(c, s.covered_by(w).and_then(|_| s.own_pixmap(w, c)))?;
     let all = look::like(&pic, looks).ok_or_else(|| Fail::new("BAD_VALUE", "--like takes what a recording noted: a size, a colon and 128 hexadecimal digits"))?;
     let middle = |r: &Rect| (at.x + r.x + r.w / 2, at.y + r.y + r.h / 2);
-    match &all[..] {
-        [] => return Err(Fail::new("CONTROL_NOT_FOUND", "nothing in the window looks like that icon now").next(format!("look with `shot --id {w}`: the app or its theme may have changed; `look --id {w}` lists what is there"))),
-        [one] => return Ok(middle(one)),
-        _ => {}
-    }
+    if all.is_empty() { return Err(Fail::new("CONTROL_NOT_FOUND", "nothing in the window looks like that icon now").next(format!("look with `shot --id {w}`: the app or its theme may have changed; `look --id {w}` lists what is there"))) }
+    // the words count even when only one is in sight: it may belong to another row
     if let Some(words) = a.get("beside") {
         let lines = ocr::read(&pic, "eng")?;
         let rows: Vec<Rect> = lines.iter().filter_map(|l| ocr::matching(l, words).map(ocr::around)).collect();
         let hits: Vec<&Rect> = all.iter().filter(|r| rows.iter().any(|l| { let y = l.y + l.h / 2; y >= r.y - 4 && y <= r.y + r.h + 4 })).collect();
         return match hits[..] {
             [one] => Ok(middle(one)),
-            [] => Err(Fail::new("CONTROL_NOT_FOUND", format!("{} icons look like that, and none is in a row with {words:?}", all.len())).next(format!("`scroll --id {w} --to {words:?}` may bring it up"))),
+            [] => Err(Fail::new("CONTROL_NOT_FOUND", format!("{} in sight that look{} like that, and none is in a row with {words:?}", if all.len() == 1 { "one icon".into() } else { format!("{} icons", all.len()) }, if all.len() == 1 { "s" } else { "" })).next(format!("`scroll --id {w} --to {words:?}` may bring it up"))),
             _ => Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} icons look like that in rows with {words:?}", hits.len())).next(format!("take the right one from `look --id {w}`"))),
         };
     }
-    let near = pair(a.need("near").map_err(|_| Fail::new("AMBIGUOUS_CONTROL", format!("{} icons look like that", all.len())).next("add --beside WORDS, what is written in its row"))?)?;
+    if let [one] = &all[..] { return Ok(middle(one)) }
+    let near = pair(a.need("near").map_err(|_| Fail::new("AMBIGUOUS_CONTROL", format!("{} icons look like that, where there was one", all.len())).next("add --beside WORDS, what is written in its row"))?)?;
     Ok(all.iter().map(middle).min_by_key(|m| (m.0 - c.x - near.0).pow(2) + (m.1 - c.y - near.1).pow(2)).unwrap_or((0, 0)))
 }
 
@@ -966,8 +973,9 @@ fn view_of(s: &X, w: u32, read: bool) -> R<View> {
     let (pw, ph) = (pic.width() as i32, pic.height() as i32);
     for t in things.iter_mut() { let r = t.area; let (x, y) = (r.x.max(0), r.y.max(0)); t.area = Rect { x, y, w: (r.x + r.w).min(pw) - x, h: (r.y + r.h).min(ph) - y }; }
     things.retain(|t| t.area.w > 2 && t.area.h > 2);
+    look::fold_grids(&pic, &mut things);
     look::Memory::of(&app_of(s, w)).recognise(&pic, &mut things);
-    if read { look::name_the_rest(&pic, &mut things, unit) }
+    if read { look::name_the_rest(&pic, &mut things, unit); look::drop_read_twice(&mut things) }
     for t in things.iter_mut().filter(|t| t.name.is_empty() && matches!(t.kind.as_str(), "box" | "icon")) {
         if let Some(c) = spots::colour_of(&pic, &t.area) { t.note = format!(" {c}") }
     }
@@ -1038,6 +1046,11 @@ fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
     for &i in fit.iter().take(max) {
         let t = &v.things[i];
         let name = if t.name.is_empty() { "?".into() } else { format!("{:?}", t.name.chars().take(80).collect::<String>()) };
+        if t.kind == "grid" {
+            let first = look::cell(t, 1, 1).unwrap_or((0, 0));
+            println!("grid {name} of empty cells, the first at {},{}: `click --id {w} --seen {} --cell COLUMN,ROW` #{}", v.at.x + first.0, v.at.y + first.1, i + 1, i + 1);
+            continue;
+        }
         println!("{} {name} {},{}{} #{}", t.kind, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2, t.note, i + 1);
     }
     if fit.len() > max { println!("+{} more (narrow with --match or raise --max)", fit.len() - max) }
@@ -1164,6 +1177,28 @@ fn set(s: &X, w: u32, a: &Args) -> R<()> {
 
 /// The focused text field, for checking that typed or pasted text really arrived.
 /// Refuses when a password box has the focus: passwords are for the person to type.
+/// Typing where nothing says what has arrived. The first letter often opens an editor, as in the cell of a spreadsheet, and
+/// a slow app drops what comes before that is there: "Rain" became "Rin". So the rest waits until the app has reacted.
+fn type_patiently(s: &X, w: u32, text: &str) -> R<usize> {
+    let opens: Vec<bool> = { let c: Vec<char> = text.chars().collect(); (0..c.len()).map(|i| i + 1 < c.len() && (i == 0 || c[i] == '\t' || c[i - 1] == '\t')).collect() };
+    let before = std::cell::RefCell::new(look(s, w));
+    s.type_text(w, text, &|n| {
+        if !opens[n] { if opens.get(n + 1) == Some(&true) { *before.borrow_mut() = look(s, w) } return }
+        let start = std::time::Instant::now();
+        let mut last = None;
+        // an app that shows nothing, such as a terminal without echo, costs half a second
+        while start.elapsed().as_millis() < 500 {
+            sleep(15);
+            let now = look(s, w);
+            let reacted = matches!((&*before.borrow(), &now), (Some(a), Some(b)) if difference(a, b).iter().any(|r| !is_caret(r)));
+            let still = matches!((&last, &now), (Some(a), Some(b)) if difference(a, b).is_empty());
+            if reacted && still { break }
+            last = now;
+        }
+        *before.borrow_mut() = last;
+    })
+}
+
 fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
     let Ok((ax, nodes)) = access(s, w) else {
         // only an agent on MCP is warned: it can look first, a saved script cannot
@@ -1304,7 +1339,6 @@ fn is_read() -> bool {
 /// A text cursor blinking, rather than the effect of anything.
 fn is_caret(r: &x::Rect) -> bool { r.w <= 2 * STEP && r.h <= 48 && r.h >= 2 * r.w }
 
-/// What the input just sent did, as far as it shows within 0.4 s, so that a click that did nothing is noticed at once.
 /// What is on the screen, for whoever has just taken control: every window, and the front one's controls.
 fn orient(s: &X) {
     let all = listing(s);
@@ -1319,6 +1353,7 @@ fn orient(s: &X) {
     } else { println!("it reports none: `look --id {front} --marks` shows and lists what can be clicked") }
 }
 
+/// What the input just sent did, as far as it shows within 0.4 s, so that a click that did nothing is noticed at once.
 /// Whether anything was seen to happen.
 fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
     let Some(before) = kept_look(w, false) else { return true };
@@ -1731,12 +1766,13 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             let text = a.need("text")?;
             // straight into the field where that is safe: faster, and no keyboard layout or held key can garble it
             let direct = a.get("direct").is_some() && !text.contains('\t') && put_directly(s, w, &field, text);
-            let n = if direct { text.chars().count() } else { s.type_text(w, text)? };
+            let n = if direct { text.chars().count() } else if field.is_some() { s.type_text(w, text, &|_| ())? } else { type_patiently(s, w, text)? };
             let check = read_back(field, text)?;
             println!("TYPED {n} chars{}, {check} (no Enter sent)", if direct { " directly" } else { "" })
         }
         "paste" => {
             let text = match a.get("file") {
+                Some("-") => { let mut t = String::new(); std::io::stdin().read_to_string(&mut t).map_err(|e| Fail::new("CANNOT_READ_FILE", "what came through the pipe is not text").found(e.to_string()))?; t }
                 Some(f) => { let mut t = String::new(); std::fs::File::open(f).and_then(|mut h| h.read_to_string(&mut t))
                     .map_err(|e| Fail::new("CANNOT_READ_FILE", format!("cannot read {f:?} as text")).found(e.to_string()).next("pass an existing UTF-8 file"))?; t }
                 None => a.get("text").ok_or_else(|| Fail::new("MISSING_OPTION", "paste needs --text or --file"))?.to_string(),

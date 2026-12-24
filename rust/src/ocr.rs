@@ -58,7 +58,31 @@ fn scale(pic: &image::RgbImage) -> u32 { match pic.width().max(pic.height()) { 0
 /// Every line of text in the picture, in the picture's own pixels.
 pub fn read(pic: &image::RgbImage, languages: &str) -> R<Vec<Vec<Word>>> {
     // it was made for scanned pages: letters of an ordinary screen are too small for it
-    read_at(pic, languages, scale(pic))
+    in_strips(pic, languages, scale(pic), strips(pic))
+}
+
+/// In how many strips a picture is read side by side. Measured on 49 windows: from 800 points high two or three take 35 to
+/// 50 % less time and lose hardly a word; a smaller window gains little and loses more, and a fourth strip gains nothing.
+fn strips(pic: &image::RgbImage) -> u32 {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    (pic.height() / 400).clamp(1, (cores / 3).clamp(1, 3))
+}
+
+/// They overlap, so that no line is only seen cut: each belongs to the strip its middle is in.
+fn in_strips(pic: &image::RgbImage, languages: &str, k: u32, n: u32) -> R<Vec<Vec<Word>>> {
+    const LAP: u32 = 36;
+    if n < 2 { return read_at(pic, languages, k) }
+    let h = pic.height();
+    let parts: Vec<R<Vec<Vec<Word>>>> = std::thread::scope(|s| (0..n).map(|i| s.spawn(move || {
+        let (from, to) = (h * i / n, h * (i + 1) / n);
+        let top = from.saturating_sub(LAP);
+        let cut = image::imageops::crop_imm(pic, 0, top, pic.width(), (to + LAP).min(h) - top).to_image();
+        let mut lines = read_at(&cut, languages, k)?;
+        for w in lines.iter_mut().flatten() { w.area.y += top as i32 }
+        lines.retain(|l| { let r = around(l); (from as i32..to as i32).contains(&(r.y + r.h / 2)) });
+        Ok(lines)
+    })).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap_or_else(|_| Err(Fail::new("TEXT_NOT_READ", "a reading thread failed")))).collect());
+    Ok(parts.into_iter().collect::<R<Vec<_>>>()?.into_iter().flatten().collect())
 }
 
 fn read_at(pic: &image::RgbImage, languages: &str, k: u32) -> R<Vec<Vec<Word>>> {
@@ -205,6 +229,33 @@ mod tests {
         assert_eq!(super::light_grey(&light), (vec![204, 204], false));
     }
     use super::*;
+    /// READS=FOLDER cargo test --release strips_scoreboard -- --nocapture: time and words, whole and in strips, of its pictures.
+    #[test]
+    fn strips_scoreboard() {
+        let Ok(dir) = std::env::var("READS") else { return };
+        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().filter_map(|f| f.ok().map(|f| f.path())).filter(|f| f.extension().is_some_and(|e| e == "png")).collect();
+        files.sort();
+        let mut sum = [[0f64; 3]; 4];
+        for f in &files {
+            let pic = image::open(f).unwrap().to_rgb8();
+            let k = scale(&pic);
+            let words = |l: &[Vec<Word>]| { let mut w: Vec<String> = l.iter().flatten().filter(|w| w.sure >= 60.0).map(|w| w.text.clone()).collect(); w.sort(); w };
+            let mut whole = vec![];
+            let mut line = format!("{:32} {}x{} k{k}", f.file_name().unwrap().to_string_lossy(), pic.width(), pic.height());
+            for (i, n) in [1, 2, 3, 4].into_iter().enumerate() {
+                let t = Instant::now();
+                let w = words(&in_strips(&pic, "eng", k, n).ok().unwrap());
+                let ms = t.elapsed().as_millis() as f64;
+                if n == 1 { whole = w.clone(); }
+                let mut left = whole.clone();
+                let extra = w.iter().filter(|w| match left.iter().position(|l| l == *w) { Some(i) => { left.remove(i); false } None => true }).count();
+                line += &format!("  {n}: {ms:.0} ms -{} +{extra}", left.len());
+                sum[i][0] += ms; sum[i][1] += left.len() as f64; sum[i][2] += extra as f64;
+            }
+            println!("{line}  would take {}", strips(&pic));
+        }
+        println!("{files} pictures, whole / 2 / 3 / 4: {sum:?}", files = files.len());
+    }
     const TSV: &str = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n\
         4\t1\t1\t1\t1\t0\t10\t10\t90\t12\t-1\t\n5\t1\t1\t1\t1\t1\t10\t10\t40\t12\t96.5\tSave\n5\t1\t1\t1\t1\t2\t55\t9\t20\t14\t91\tas\n\
         5\t1\t1\t1\t1\t3\t80\t10\t5\t5\t3\t~~\n5\t1\t2\t1\t1\t1\t10\t40\t60\t12\t90\tCancel\n";

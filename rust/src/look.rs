@@ -35,7 +35,9 @@ pub fn merge(reported: Vec<Thing>, plain: &[Rect], seen: &[Spot], lines: &[Vec<o
     for s in order {
         let (x, y) = centre(&s.area);
         // a control is small next to what it holds, but the app's labels are often as wide as the window
-        let taken = out[..known].iter().any(|t| t.kind != "label" && t.area.has(x, y) && (t.area.w as i64 * t.area.h as i64) < 12 * (s.area.w as i64 * s.area.h as i64).max(400))
+        // a button holds nothing but its own drawing and words, however small they are on it
+        let whole = |t: &Thing| matches!(t.kind.as_str(), "btn" | "toggle" | "check" | "radio" | "tab" | "menu" | "input" | "spin");
+        let taken = out[..known].iter().any(|t| t.kind != "label" && t.area.has(x, y) && (t.area.w as i64 * t.area.h as i64) < if whole(t) { 60 } else { 12 } * (s.area.w as i64 * s.area.h as i64).max(400))
             || plain.iter().any(|r| r.has(x, y) && s.area.h <= r.h + 4);
         if taken { continue }
         let mut name = words_in(&s.area);
@@ -69,6 +71,67 @@ fn in_reading_order(v: &mut Vec<Thing>) {
         }
     }
     for mut r in rows { r.sort_by_key(|t| t.area.x); v.extend(r) }
+}
+
+/// Words read across two cells go when each is also there as a thing of its own.
+pub fn drop_read_twice(things: &mut Vec<Thing>) {
+    let bare = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let boxes: Vec<(Rect, String)> = things.iter().filter(|t| t.kind == "box" && !t.name.is_empty()).map(|t| (t.area, bare(&t.name))).filter(|b| !b.1.is_empty()).collect();
+    things.retain(|t| {
+        if t.kind != "words" { return true }
+        let (y, name) = (t.area.y + t.area.h / 2, bare(&t.name));
+        !boxes.iter().any(|(b, n)| y >= b.y && y < b.y + b.h && b.x < t.area.x + t.area.w && t.area.x < b.x + b.w && name.contains(n.as_str()) && name.len() <= n.len() + 3)
+    });
+}
+
+/// The empty cells of a spreadsheet or a calendar become one line, "23x28": a thousand numbers would hide the rest. Cells
+/// with something in them stay, each with its number.
+pub fn fold_grids(pic: &image::RgbImage, things: &mut Vec<Thing>) {
+    let blank = |r: &Rect| {
+        let (x0, y0, x1, y1) = ((r.x + 4).max(0), (r.y + 4).max(0), (r.x + r.w - 4).min(pic.width() as i32), (r.y + r.h - 4).min(pic.height() as i32));
+        let mut ends = (255u8, 0u8);
+        for y in y0..y1 { for x in x0..x1 { let p = pic.get_pixel(x as u32, y as u32).0[1]; ends = (ends.0.min(p), ends.1.max(p)); } }
+        ends.1.saturating_sub(ends.0) < 16
+    };
+    let near = |a: i32, b: i32| (a - b).abs() <= 3;
+    let mut done = vec![];
+    while things.len() >= 30 {
+        let empty: Vec<usize> = (0..things.len()).filter(|&i| { let t = &things[i]; t.name.is_empty() && t.kind == "box" && t.area.w >= 12 && t.area.h >= 12 && !done.contains(&(t.area.w, t.area.h)) }).collect();
+        // the commonest size
+        let like = |i: usize| empty.iter().copied().filter(|&j| near(things[i].area.w, things[j].area.w) && near(things[i].area.h, things[j].area.h)).collect::<Vec<_>>();
+        let mut sizes: Vec<(i32, i32, usize)> = vec![];
+        for &i in &empty { let a = things[i].area; if !sizes.iter().any(|s| (s.0, s.1) == (a.w, a.h)) { sizes.push((a.w, a.h, i)) } }
+        let Some((size, group)) = sizes.iter().map(|s| ((s.0, s.1), like(s.2))).max_by_key(|g| g.1.len()).filter(|g| g.1.len() >= 30) else { return };
+        done.push(size);
+        let lanes = |v: Vec<i32>| { let mut v = v; v.sort_unstable(); v.dedup_by(|a, b| near(*a, *b)); v };
+        let (xs, ys) = (lanes(group.iter().map(|&i| things[i].area.x).collect()), lanes(group.iter().map(|&i| things[i].area.y).collect()));
+        // evenly spaced; one that is full, and so not among them, leaves a gap of twice the step
+        let step = |v: &[i32]| { let mut g: Vec<i32> = v.windows(2).map(|p| p[1] - p[0]).collect(); g.sort_unstable(); let s = *g.get(g.len() / 2)?; g.iter().all(|d| { let n = (d + s / 2) / s.max(1); n >= 1 && (d - n * s).abs() <= 3 * n }).then_some(s) };
+        let (Some(dx), Some(dy)) = (step(&xs), step(&ys)) else { continue };
+        let (cols, rows) = ((xs[xs.len() - 1] - xs[0] + dx / 2) / dx + 1, (ys[ys.len() - 1] - ys[0] + dy / 2) / dy + 1);
+        if cols < 3 || rows < 3 || (group.len() as i32) * 2 < cols * rows { continue }
+        let all = Rect { x: xs[0], y: ys[0], w: cols * dx, h: rows * dy };
+        let gone: std::collections::HashSet<usize> = group.into_iter().filter(|&i| blank(&things[i].area)).collect();
+        let mut i = 0;
+        things.retain(|t| {
+            i += 1;
+            // the lines between the cells are nothing to click either
+            let (mx, my) = (t.area.x + t.area.w / 2, t.area.y + t.area.h / 2);
+            let line = t.name.is_empty() && t.area.w.min(t.area.h) < dy / 3 && mx >= all.x && mx < all.x + all.w + dx && my >= all.y && my < all.y + all.h + dy;
+            // nor worth a line: cells cut off at the right and at the bottom
+            let cut = t.name.is_empty() && t.kind == "box" && ((t.area.x - all.x - all.w).abs() <= 4 && t.area.w < dx && near(t.area.h, size.1) || (t.area.y - all.y - all.h).abs() <= 4 && t.area.h < dy && (near(t.area.w, size.0) || t.area.w < dx)) && blank(&t.area);
+            // and cells half under a menu or a picture
+            let half = t.name.is_empty() && t.kind == "box" && t.area.w <= dx + 3 && t.area.h <= dy + 3 && all.has(mx, my) && blank(&t.area);
+            !gone.contains(&(i - 1)) && !line && !cut && !half
+        });
+        things.push(Thing { kind: "grid".into(), name: format!("{cols}x{rows}"), area: all, note: String::new() });
+        in_reading_order(things);
+    }
+}
+/// The middle of a cell of such a grid, counted from 1.
+pub fn cell(grid: &Thing, col: i32, row: i32) -> Option<(i32, i32)> {
+    let (cols, rows) = grid.name.split_once('x').and_then(|(c, r)| Some((c.parse::<i32>().ok()?, r.parse::<i32>().ok()?))).filter(|_| grid.kind == "grid")?;
+    ((1..=cols).contains(&col) && (1..=rows).contains(&row)).then(|| (grid.area.x + (2 * col - 1) * grid.area.w / (2 * cols), grid.area.y + (2 * row - 1) * grid.area.h / (2 * rows)))
 }
 
 /// Things with no words read on them get a second look: each is cut out, turned to dark on light by its own colours and
@@ -244,6 +307,20 @@ mod tests {
     use super::*;
     fn r(x: i32, y: i32, w: i32, h: i32) -> Rect { Rect { x, y, w, h } }
     fn word(t: &str, a: Rect) -> ocr::Word { ocr::Word { text: t.into(), area: a, sure: 90.0 } }
+    #[test]
+    fn empty_cells_become_one_grid() {
+        let mut pic = image::RgbImage::from_pixel(700, 400, image::Rgb([255, 255, 255]));
+        let mut things: Vec<Thing> = (0..60).map(|i| Thing { kind: "box".into(), name: if i == 7 { "Rent".into() } else { String::new() }, area: r(20 + i % 10 * 60, 100 + i / 10 * 30, 58, 28), note: String::new() }).collect();
+        things.push(Thing { kind: "box".into(), name: "OK".into(), area: r(20, 20, 58, 28), note: String::new() });
+        // something in the third cell of the second row that could not be read
+        for x in 160..170 { pic.put_pixel(x, 145, image::Rgb([0, 0, 0])) }
+        fold_grids(&pic, &mut things);
+        let got: Vec<String> = things.iter().map(|t| format!("{} {}", t.kind, t.name)).collect();
+        assert_eq!(got, ["box OK", "box Rent", "box ", "grid 10x6"]);
+        assert_eq!(cell(&things[3], 1, 1), Some((50, 115)));
+        assert_eq!(cell(&things[3], 10, 6), Some((590, 265)));
+        assert_eq!(cell(&things[3], 11, 1), None);
+    }
     #[test]
     fn what_is_reported_and_what_is_seen_become_one_list() {
         let reported = vec![Thing { kind: "btn".into(), name: "Save".into(), area: r(10, 10, 60, 20), note: String::new() },
