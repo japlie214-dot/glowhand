@@ -25,7 +25,7 @@ if [ "$1" != --inside ]; then
   Xvfb -displayfd 3 -screen 0 ${HAND_SCREEN:-2880x1800}x24 -nolisten tcp >/dev/null 2>&1 & xvfb=$!
   for _ in $(seq 50); do [ -s "$box/display" ] && break; sleep 0.1; done
   [ -s "$box/display" ] || { echo "Xvfb did not start"; exit 1; }
-  env -i PATH="$PATH" LANG="${LANG:-C.UTF-8}" HOME="$box/home" XDG_RUNTIME_DIR="$box/run" DISPLAY=":$(cat "$box/display")" \
+  env -i PATH="$PATH" ${GLOWHAND_SEED:+GLOWHAND_SEED="$GLOWHAND_SEED"} LANG="${LANG:-C.UTF-8}" HOME="$box/home" XDG_RUNTIME_DIR="$box/run" DISPLAY=":$(cat "$box/display")" \
     GVFS_DISABLE_FUSE=1 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE GTK_MODULES=gail:atk-bridge LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo \
     dbus-run-session -- "$0" --inside "$@" 2>"${HAND_TEST_LOG:-/dev/null}"
   exit

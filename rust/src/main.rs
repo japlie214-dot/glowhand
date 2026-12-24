@@ -504,11 +504,10 @@ fn by_index(s: &X, w: u32, ax: &A11y, mut nodes: Vec<a11y::Node>, a: &Args) -> R
     }
 }
 
-/// Without the labels that lie inside another of these controls: a button's or check box's own caption.
-fn drop_captions(hits: Vec<a11y::Node>) -> Vec<a11y::Node> {
-    let boxes: Vec<(i32, i32, i32, i32, bool)> = hits.iter().map(|n| (n.rect.0, n.rect.1, n.rect.2, n.rect.3, n.role == "label")).collect();
-    let inside = |i: usize| { let a = boxes[i]; a.4 && boxes.iter().enumerate().any(|(j, b)| j != i && !b.4 && a.0 >= b.0 && a.1 >= b.1 && a.0 + a.2 <= b.0 + b.2 && a.1 + a.3 <= b.1 + b.3) };
-    hits.into_iter().enumerate().filter(|(i, _)| !inside(*i)).map(|(_, n)| n).collect()
+/// A label inside a control of the same name: GTK4 reports a button's or check box's caption so. It is one control.
+fn is_caption(n: &a11y::Node, among: &[a11y::Node]) -> bool {
+    let inside = |a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)| a.0 >= b.0 && a.1 >= b.1 && a.0 + a.2 <= b.0 + b.2 && a.1 + a.3 <= b.1 + b.3;
+    n.role == "label" && among.iter().any(|c| c.role != "label" && c.name.trim() == n.name.trim() && inside(n.rect, c.rect))
 }
 
 /// Exactly one showing control with this name, looked up now so its position and state are current.
@@ -523,12 +522,11 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     let name = match (a.get("match"), role) { (None, Some(_)) => None, _ => Some(a.need("match")?.trim().to_lowercase()) };
     let nth = if a.get("nth").is_some() { Some(a.num("nth")?.max(1) as usize) } else { None };
     let all: Vec<a11y::Node> = nodes.into_iter().filter(|n| usable(n)).collect();
-    let near: Vec<String> = all.iter().filter(|n| !n.name.is_empty() && name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)))
+    let captions: Vec<_> = if role.is_some() { vec![] } else { all.iter().filter(|n| name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)) && is_caption(n, &all)).map(|n| n.obj).collect() };
+    let near: Vec<String> = all.iter().filter(|n| !n.name.is_empty() && name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)) && !captions.contains(&n.obj))
         .take(10).map(|n| format!("{} {:?}", n.role, n.name)).collect();
-    let mut hits: Vec<a11y::Node> = all.into_iter().filter(|n| name.as_ref().is_none_or(|m| n.name.trim().to_lowercase() == *m) && role.map(|r| r == n.role).unwrap_or(true)).collect();
+    let mut hits: Vec<a11y::Node> = all.into_iter().filter(|n| !captions.contains(&n.obj) && name.as_ref().is_none_or(|m| n.name.trim().to_lowercase() == *m) && role.map(|r| r == n.role).unwrap_or(true)).collect();
     let name = name.unwrap_or_else(|| format!("(any {})", role.unwrap_or_default()));
-    // GTK4 reports a button's caption as a label of its own inside it, with the same name: that is one control
-    if role.is_none() && hits.len() > 1 { hits = drop_captions(hits); }
     if let Some(k) = nth.filter(|&k| k <= hits.len()) { hits = vec![hits.swap_remove(k - 1)]; }
     if hits.len() != 1 {
         let f = if hits.is_empty() { Fail::new("CONTROL_NOT_FOUND", format!("no usable control is named exactly {name:?}")) }
@@ -1583,6 +1581,14 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_caption_inside_its_control_is_not_a_second_control() {
+        let n = |role: &str, name: &str, rect: (i32, i32, i32, i32)| crate::a11y::Node { obj: std::ptr::null_mut(), depth: 0, role: role.into(), name: name.into(), rect };
+        let all = [n("push button", "Save draft", (10, 10, 100, 30)), n("label", "Save draft", (20, 15, 80, 20)), // GTK4: a button and its caption
+            n("label", "Save draft", (10, 60, 80, 20)), n("label", "Other", (20, 15, 10, 10)), n("push button", "Save draft", (12, 12, 50, 20))];
+        assert_eq!(all.iter().map(|c| super::is_caption(c, &all)).collect::<Vec<_>>(), [false, true, false, false, false]);
+    }
+
     use super::{keysym, parts};
     #[test]
     fn lone_keys_are_not_shown() {

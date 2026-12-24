@@ -53,11 +53,12 @@ fn light_grey(pic: &image::RgbImage) -> (Vec<u8>, bool) {
 
 pub fn installed() -> bool { crate::on_path("tesseract") }
 
+fn scale(pic: &image::RgbImage) -> u32 { match pic.width().max(pic.height()) { 0..=500 => 3, 501..=2199 => 2, _ => 1 } }
+
 /// Every line of text in the picture, in the picture's own pixels.
 pub fn read(pic: &image::RgbImage, languages: &str) -> R<Vec<Vec<Word>>> {
     // it was made for scanned pages: letters of an ordinary screen are too small for it
-    let k = match pic.width().max(pic.height()) { 0..=500 => 3, 501..=2199 => 2, _ => 1 };
-    read_at(pic, languages, k)
+    read_at(pic, languages, scale(pic))
 }
 
 fn read_at(pic: &image::RgbImage, languages: &str, k: u32) -> R<Vec<Vec<Word>>> {
@@ -67,17 +68,14 @@ fn read_at(pic: &image::RgbImage, languages: &str, k: u32) -> R<Vec<Vec<Word>>> 
     }
     let fail = |why: String| Fail::new("TEXT_NOT_READ", "tesseract could not read the picture").found(why)
         .next("for another language the user installs tesseract-ocr-LANG, then pass --lang LANG; `tesseract --list-langs` shows what is there");
-    use image::imageops::FilterType::{CatmullRom, Nearest, Triangle};
-    // The usual threshold on a smoothly enlarged picture reads light text on a coloured selection, such as a chosen
+        // The usual threshold on a smoothly enlarged picture reads light text on a coloured selection, such as a chosen
     // file's name; Sauvola, which thresholds each part by itself, on a sharply enlarged one reads a light theme's small
-    // and greyed-out buttons. On a light picture both run at once and the surer reading of each line stays. A dark
-    // theme, turned light, is read with the usual threshold on a sharply enlarged picture and with Sauvola on a
-    // blocky one, the second for a word boxed tightly in a frame (a Tk check box) and dim text on a dark button.
-    // Measured on Thunar, the test app, a paragraph and a dark Tk form.
+    // and greyed-out buttons. A dark theme, turned light, needs only the first kind, sharp. Each is also read at its
+    // own size: enlarging loses words in a frame, such as a button's or a check box's. All run at once and the surer
+    // reading of each line stays. Measured on Thunar, the test app, a paragraph and the form in Tk and GTK3.
     let (_, was_dark) = light_grey(pic);
-    let passes: &[(image::imageops::FilterType, &str)] = if was_dark { &[(CatmullRom, "thresholding_method=0"), (Nearest, "thresholding_method=2")] }
-        else { &[(Triangle, "thresholding_method=0"), (CatmullRom, "thresholding_method=2")] };
-    let found: Vec<R<String>> = std::thread::scope(|s| passes.iter().map(|&(filter, threshold)| s.spawn(move || {
+    let passes = passes(was_dark, k);
+    let found: Vec<R<String>> = std::thread::scope(|s| passes.iter().map(|&(filter, threshold, k)| s.spawn(move || {
         let big = if k == 1 { None } else { Some(image::imageops::resize(pic, pic.width() * k, pic.height() * k, filter)) };
         let pic = big.as_ref().unwrap_or(pic);
         let mut data = format!("P5 {} {} 255\n", pic.width(), pic.height()).into_bytes();
@@ -85,9 +83,20 @@ fn read_at(pic: &image::RgbImage, languages: &str, k: u32) -> R<Vec<Vec<Word>>> 
         tesseract(&data, threshold, languages)
     })).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap_or_else(|_| Err(fail("a reading thread failed".into())))).collect());
     let mut lines: Vec<Vec<Word>> = vec![];
-    for tsv in found { add_lines(&mut lines, lines_of(&tsv?)); }
-    for a in lines.iter_mut().flatten().map(|w| &mut w.area) { let k = k as i32; *a = Rect { x: a.x / k, y: a.y / k, w: a.w / k, h: a.h / k }; }
+    for (tsv, &(_, _, k)) in found.into_iter().zip(&passes) {
+        let mut more = lines_of(&tsv?);
+        for a in more.iter_mut().flatten().map(|w| &mut w.area) { let k = k as i32; *a = Rect { x: a.x / k, y: a.y / k, w: a.w / k, h: a.h / k }; }
+        add_lines(&mut lines, more);
+    }
     Ok(lines)
+}
+
+/// How a picture is read: each pass is a way to enlarge, a threshold and how many times, all run at once and merged.
+fn passes(dark: bool, k: u32) -> Vec<(image::imageops::FilterType, &'static str, u32)> {
+    use image::imageops::FilterType::{CatmullRom, Triangle};
+    let mut p = if dark { vec![(CatmullRom, "thresholding_method=0", k)] } else { vec![(Triangle, "thresholding_method=0", k), (CatmullRom, "thresholding_method=2", k)] };
+    if k > 1 { p.push((CatmullRom, "thresholding_method=0", 1)); }
+    p
 }
 
 /// Puts the lines of another reading in: where they overlap a line already there, the surer of the two stays.
@@ -159,6 +168,18 @@ pub fn read_closely(pic: &image::RgbImage, languages: &str) -> R<Vec<Vec<Word>>>
 
 #[cfg(test)]
 mod tests {
+    /// Two forms whose framed words were lost when they were only read enlarged: a small dark Tk one, a light GTK3 one.
+    #[test]
+    fn words_in_frames_are_read_and_placed() {
+        if !installed() { return }
+        for (png, order) in [(&include_bytes!("../../tests/dark_form.png")[..], ["Name", "Subscribe", "Save draft"]), (&include_bytes!("../../tests/light_form.png")[..], ["Save draft", "Name", "Subscribe"])] {
+            let pic = image::load_from_memory(png).unwrap().to_rgb8();
+            let Ok(lines) = read(&pic, "eng") else { panic!("the picture was not read") };
+            let y = order.map(|w| lines.iter().find_map(|l| matching(l, w)).map(|m| around(m).y).unwrap_or_else(|| panic!("{w} was not read")));
+            assert!(y[0] < y[1] && y[1] < y[2] && y[2] < pic.height() as i32, "{order:?} at {y:?}");
+        }
+    }
+
     #[test]
     fn the_surer_of_two_overlapping_readings_stays() {
         let w = |t: &str, x, sure| super::Word { text: t.into(), area: crate::x::Rect { x, y: 0, w: 40, h: 10 }, sure };

@@ -5,21 +5,22 @@
 . "$(dirname "$(readlink -f "$0")")/lib.sh"
 F=$here/form.py
 seed=${GLOWHAND_SEED:-$((RANDOM * 32768 + RANDOM))}; RANDOM=$seed
-pick(){ local a=("$@"); echo "${a[RANDOM % ${#a[@]}]}"; }
+# pick NAME VALUES...: sets NAME to one of them. Not through $(...): a subshell draws from a seed of its own.
+pick(){ local -n picked=$1; shift; picked=${@:RANDOM % $# + 1:1}; }
 read -r sw sh < <($D doctor | sed -n 's/.*display [^ ]* \([0-9]*\)x\([0-9]*\).*/\1 \2/p')
 [ -n "$sw" ] || read -r sw sh < <(xdpyinfo | awk '/dimensions:/{split($2,a,"x"); print a[1], a[2]}')
-layout=$(pick us de fr)
+pick layout us de fr
 setxkbmap "$layout" 2>/dev/null
 texts=("Crème brûlée" "Zoë & Ana, 50% (x+y)" "Привет мир" "terrain check 42" "a_b-c/d @home #7" "Ñandú über straße")
 echo "NOTE seed $seed: screen ${sw}x${sh}, keyboard $layout (replay: GLOWHAND_SEED=$seed HAND_SCREEN=${sw}x${sh} tests/virtual.sh tests/terrain.sh)"
 $D begin >/dev/null
 
 for kit in $(printf '%s\n' gtk3 gtk4 tk | shuf --random-source=<(yes $seed)); do
-  theme=$(pick Greybird Adwaita Adwaita:dark HighContrast Greybird-compact Greybird-dark)
-  font=$(pick 9 11 13 16 20); scale=$(pick 1 1 2)
+  pick theme Greybird Adwaita Adwaita:dark HighContrast Greybird-compact Greybird-dark
+  pick font 9 11 13 16 20; pick scale 1 1 2
   [ "$kit" = tk ] && scale=1
   dark=; [[ $theme == *dark* ]] && dark=--dark
-  text=$(pick "${texts[@]}")
+  pick text "${texts[@]}"
   title="terrain-$kit"; log=$kit.log
   # the window keeps to the screen, anywhere on it, at a size from cramped to roomy
   ww=$((560 + RANDOM % 600)); wh=$((420 + RANDOM % 500)); ww=$((ww * scale)); wh=$((wh * scale))
@@ -34,12 +35,12 @@ for kit in $(printf '%s\n' gtk3 gtk4 tk | shuf --random-source=<(yes $seed)); do
   out=$($D type --id "$W" --text "$text" 2>&1)
   ok "$kit: \"$text\" is typed in a $layout layout" '[ "$(sed -n "s/^name //p" $log | tail -1)" = "$text" ] || { echo "$out"; tail -2 $log; false; }'
   out=$($D click --id "$W" --ocr "Save draft" 2>&1)
-  ok "$kit: a button is clicked by the words on it" 'grep -qxF "save $text" $log || { echo "$out"; false; }'
+  ok "$kit: a button is clicked by the words on it" 'grep -qxF "save $text" $log || { echo "$out"; echo "read there:"; $D text --id "$W" | head -12; false; }'
   if [ $kit = tk ]; then
     out=$($D click --id "$W" --ocr Subscribe 2>&1)
   else
-    out=$($D click --id "$W" --match "Save draft" 2>&1)
-    ok "$kit: and by its name"                   '[ "$(grep -c "^save " $log)" = 2 ] || { echo "$out"; false; }'
+    before=$(grep -c "^save " $log); out=$($D click --id "$W" --match "Save draft" 2>&1)
+    ok "$kit: and by its name"                   '[ "$(grep -c "^save " $log)" = $((before + 1)) ] || { echo "$out"; false; }'
     out=$($D click --id "$W" --match Subscribe 2>&1)
   fi
   ok "$kit: a check box is ticked"               'grep -qx "subscribe 1" $log || { echo "$out"; echo "read there:"; $D text --id "$W" | head -12; false; }'

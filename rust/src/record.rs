@@ -288,6 +288,12 @@ struct Watcher {
 fn is_any(hay: &Seen, list: &[&str]) -> bool { let t = format!("{} {} {}", hay.class, hay.app.to_lowercase(), hay.title.to_lowercase()); list.iter().any(|p| t.contains(p)) }
 fn of_desktop(w: &Seen) -> bool { let t = format!("{} {}", w.class, w.app.to_lowercase()); DESKTOP.iter().any(|p| t.contains(p)) }
 
+/// A step in a window that is gone came before its closing, though it was taken in after it: the closing moves to it.
+/// Otherwise a draft waits for a dialog to close before it presses the button that closes it.
+fn take_closing(steps: &mut [Step], s: &mut Step) {
+    for o in steps { if let Some(i) = o.closed.iter().position(|&c| c == s.win) { s.closed.push(o.closed.remove(i)); } }
+}
+
 impl Watcher {
     fn read(&self, w: &Seen) -> Option<Snap> {
         let ax = self.ax.as_ref()?;
@@ -364,7 +370,10 @@ impl Watcher {
         if self.r.steps.last().is_none_or(|s| s.kind != kind) { self.add(Step { kind: kind.into(), ..Default::default() }) }
         None
     }
-    fn add(&mut self, s: Step) { self.r.steps.push(s); self.said(); save(&self.r); }
+    fn add(&mut self, mut s: Step) {
+        if self.r.steps.iter().any(|o| o.closed.contains(&s.win)) && !self.s.windows().contains(&s.win) { take_closing(&mut self.r.steps, &mut s); }
+        self.r.steps.push(s); self.said(); save(&self.r);
+    }
     fn flush(&mut self) { if let Some(s) = self.run.take() { self.add(s) } }
 
     fn handle(&mut self, ev: Ev) {
@@ -686,6 +695,13 @@ mod tests {
     fn letters_have_no_name_and_so_are_never_kept() {
         assert!((0x20..0x100).all(|s| key_name(s).is_none()));
         assert_eq!((key_name(0xff0d), key_name(0xffbe)), (Some("enter"), Some("f1")));
+    }
+    #[test]
+    fn a_closing_moves_to_a_step_taken_in_late() {
+        let on = |win: u32, closed: Vec<u32>| Step { win, closed, ..Default::default() };
+        let (mut steps, mut click) = (vec![on(1, vec![]), on(2, vec![2, 3])], on(2, vec![]));
+        take_closing(&mut steps, &mut click);
+        assert_eq!((steps[1].closed.clone(), click.closed), (vec![3], vec![2]));
     }
     #[test]
     fn private_windows_are_known() {
