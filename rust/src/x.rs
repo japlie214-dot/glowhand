@@ -81,6 +81,11 @@ impl X {
         !kinds.is_empty() && !self.atom("_NET_WM_WINDOW_TYPE_NORMAL").is_ok_and(|n| kinds.contains(&n))
     }
     pub fn is_tooltip(&self, w: Window) -> bool { self.atom("_NET_WM_WINDOW_TYPE_TOOLTIP").is_ok_and(|t| self.prop32(w, "_NET_WM_WINDOW_TYPE").contains(&t)) }
+    /// A menu or the list of a combo box, by its own word.
+    pub fn is_menu(&self, w: Window) -> bool {
+        let of = self.prop32(w, "_NET_WM_WINDOW_TYPE");
+        ["DROPDOWN_MENU", "POPUP_MENU", "MENU", "COMBO"].iter().any(|t| self.atom(&format!("_NET_WM_WINDOW_TYPE_{t}")).is_ok_and(|t| of.contains(&t)))
+    }
     /// The open menus of the program that has this window, topmost first.
     pub fn menus_of(&self, w: Window) -> Vec<Window> {
         let pid = self.pid(w);

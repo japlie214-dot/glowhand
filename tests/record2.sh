@@ -9,8 +9,10 @@ draft(){ rm -f draft.sh; $D record draft --out draft.sh >/dev/null; }
 mkdir -p ~/work; echo "alpha beta" > ~/work/words.txt; $D launch -- thunar ~/work >/dev/null; T=$($D find --app thunar)
 $D record start --name "Copy over" >/dev/null
 to $(written "$T" words.txt); xdotool click --repeat 2 --delay 120 1; M=$($D find --app mousepad --timeout 8); sleep 1
-xdotool key ctrl+a; sleep 0.3; xdotool key ctrl+c; sleep 0.3; tap "$M" File; tap "$M" "New Window"; sleep 1.2
-xdotool key ctrl+v; sleep 0.5; keys " gamma"; xdotool key ctrl+s; sleep 1; keys "joined.txt"; xdotool key Return; sleep 0.8; finish > brief
+xdotool key ctrl+a; sleep 0.3; xdotool key ctrl+c; sleep 0.3; tap "$M" File; tap "$M" "New Window"
+# a person looks whether the window is there, and whether the file was saved, before going on
+N=$($D find --app mousepad --not "$M" --timeout 10); sleep 0.6
+xdotool key ctrl+v; sleep 0.5; keys " gamma"; xdotool key ctrl+s; Q=$($D find --app mousepad --dialog --timeout 10); sleep 0.6; keys "joined.txt"; xdotool key Return; $D wait --id "$Q" --closed --timeout 10 >/dev/null; sleep 0.8; finish > brief
 ok "a file is known by its written name"    'grep -q "double-clicked “words.txt”" brief'
 ok "the file that was made is named"        'grep -q "/work/joined.txt" brief'
 ok "what was typed is not in there"         '! grep -q gamma brief && ! grep -rq gamma ~/.local/state/glowhand/recordings'

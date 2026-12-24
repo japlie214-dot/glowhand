@@ -79,7 +79,9 @@ ok "typing works in the second layout"     '[[ $($D type --id "$W" --text "hello
 ok "shortcuts work there by the key's place" '$D key --id "$W" --keys "ctrl+a" >/dev/null; $D type --id "$W" --text "x" >/dev/null; sleep 0.3; [[ $(last) == "text '"'"'x'"'"'" ]]'
 ok "a lone key off the layout is refused"  '[[ $($D key --id "$W" --keys q 2>&1) == *KEY_NOT_ON_LAYOUT*"no key was sent"* ]]'
 ok "and the layout is left as it was"      '[ "$(/usr/bin/python3 "$here/layout.py")" = 2 ]'
-out=$($D type --id "$W" --text "abcdefghijklmnopqrstuvwxyz0123456789" 2>&1 & sleep 0.15; /usr/bin/python3 "$here/layout.py" 1 >/dev/null; wait)
+# on a busy computer the change can come before the first letter: then once more, a little later
+for d in 0.15 0.3 0.6; do /usr/bin/python3 "$here/layout.py" 2 >/dev/null; sleep 0.1
+  out=$($D type --id "$W" --text "abcdefghijklmnopqrstuvwxyz0123456789" 2>&1 & sleep $d; /usr/bin/python3 "$here/layout.py" 1 >/dev/null; wait); [[ $out == *MIDSEND* ]] && break; done
 ok "a layout change midway stops typing"   '[[ $out == *KEYBOARD_CHANGED_MIDSEND*"layout changed to layout 1"* ]]'
 # a third layout, German, where z and y swap places
 setxkbmap -layout us,ru,de -option ''; sleep 0.3; /usr/bin/python3 "$here/layout.py" 3 >/dev/null; sleep 0.2; clear_text

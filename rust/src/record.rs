@@ -214,6 +214,102 @@ fn written(at: Rect, pic: &image::RgbImage, (px, py): (i32, i32), icons: bool) -
     }).or(under).filter(|t| t.chars().filter(|c| c.is_alphanumeric()).count() > 1)
 }
 
+/// The name of the menu item in whose row a point lies: people click anywhere in the row, often between the name on the
+/// left and the shortcut on the right.
+fn row(lines: &[Vec<crate::ocr::Word>], cy: i32) -> Option<String> {
+    let mut words: Vec<&crate::ocr::Word> = lines.iter().flatten().filter(|v| cy >= v.area.y - 6 && cy <= v.area.y + v.area.h + 6).collect();
+    // rows stand close: only those as near as the nearest
+    let off = |v: &crate::ocr::Word| (v.area.y + v.area.h / 2 - cy).abs();
+    let near = words.iter().map(|v| off(v)).min()?;
+    words.retain(|v| off(v) <= near + v.area.h / 2);
+    words.sort_by_key(|v| v.area.x);
+    // a mark in front of the name is no part of it
+    let first = words.iter().position(|v| v.text.chars().filter(|c| c.is_alphanumeric()).count() > 1)?;
+    let mut name = words[first].text.clone();
+    for p in words[first..].windows(2) {
+        if p[1].area.x - p[0].area.x - p[0].area.w > p[0].area.h.max(p[1].area.h) * 3 / 2 { break }
+        name += " "; name += &p[1].text;
+    }
+    Some(name)
+}
+
+/// The same from a picture. Words on a highlight are often lost among the other rows, so the row is read by itself too,
+/// cut at three heights: which one catches every word depends on where in the row the click was. The fullest wins.
+fn row_in(pic: &image::RgbImage, cy: i32) -> Option<String> {
+    let read = |half: i32| {
+        let top = (cy - half).clamp(0, pic.height() as i32 - 1);
+        let cut = image::imageops::crop_imm(pic, 0, top as u32, pic.width(), (2 * half as u32).min(pic.height() - top as u32)).to_image();
+        row(&crate::ocr::read(&cut, "eng").unwrap_or_default(), cy - top)
+    };
+    let all: Vec<Option<String>> = std::thread::scope(|s| [70, 20, 16, 12].map(|h| s.spawn(move || read(h))).into_iter().map(|t| t.join().ok().flatten()).collect());
+    all.into_iter().flatten().max_by_key(|t| t.chars().filter(|c| c.is_alphanumeric()).count())
+}
+
+/// A menu as it was while it was open. A click closes it, and on a busy computer it is gone before anyone can look.
+struct Shown { menu: Seen, rows: bool, owner: Option<Seen>, area: Rect, pic: Option<image::RgbImage>, from: u32, gone: Option<u32> }
+type Menus = std::sync::Arc<std::sync::Mutex<Vec<Shown>>>;
+
+/// The X server's clock, which its reports of clicks carry too.
+fn clock() -> u32 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    (t.tv_sec as u64 * 1000 + t.tv_nsec as u64 / 1_000_000) as u32
+}
+/// Whether something seen from `from` until `gone` was open at a moment. The clock starts again from 0 every 49 days.
+fn open_at(from: u32, gone: Option<u32>, t: u32) -> bool {
+    let not_before = |a: u32, b: u32| a.wrapping_sub(b) < u32::MAX / 2;
+    not_before(t, from) && gone.is_none_or(|g| not_before(g, t))
+}
+
+/// The thread that takes a picture of each menu while it is open. The pictures stay in memory.
+fn watch_menus(menus: Menus, not: u32) {
+    use x11rb::protocol::Event;
+    let Ok(s) = X::open() else { return };
+    if s.c.change_window_attributes(s.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY)).is_err() { return }
+    let _ = s.c.flush();
+    // when to look at which menu, and how often it was looked at
+    let mut due: Vec<(u32, Instant, u32)> = vec![];
+    loop {
+        let next = if due.is_empty() { s.c.wait_for_event().map(Some) } else { s.c.poll_for_event() };
+        match next {
+            Err(_) => return,
+            Ok(Some(Event::MapNotify(e))) if e.override_redirect && e.window != not => {
+                let from = clock();
+                let Some(menu) = see(&s, e.window).filter(|w| w.area.w > 30 && w.area.h > 20 && !s.is_tooltip(w.id) && !is_any(w, PRIVATE) && !of_desktop(w) && !w.class.contains("claude")
+                    // glowhand's own label comes and goes with every picture
+                    && w.title != glow::TITLE && w.title != TITLE) else { continue };
+                let active = s.active();
+                let owner = if active != 0 && s.pid(active) == menu.pid { Some(active) } else { s.windows().into_iter().find(|&w| menu.pid != 0 && s.pid(w) == menu.pid) }.and_then(|w| see(&s, w));
+                let a = menu.area;
+                due.push((menu.id, Instant::now() + Duration::from_millis(30), 0));
+                let Ok(mut all) = menus.lock() else { return };
+                if all.len() >= 8 { all.remove(0); }
+                all.push(Shown { rows: s.is_menu(menu.id), menu, owner, area: Rect { x: a.x, y: a.y, w: a.w, h: a.h }, pic: None, from, gone: None });
+            }
+            Ok(Some(Event::UnmapNotify(UnmapNotifyEvent { window, .. }) | Event::DestroyNotify(DestroyNotifyEvent { window, .. }))) => {
+                due.retain(|d| d.0 != window);
+                let Ok(mut all) = menus.lock() else { return };
+                if let Some(m) = all.iter_mut().rev().find(|m| m.menu.id == window && m.gone.is_none()) { m.gone = Some(clock()) }
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                let now = Instant::now();
+                for d in due.iter_mut().filter(|d| d.1 <= now) {
+                    d.2 += 1;
+                    d.1 = now + Duration::from_millis([60, 150, 400][(d.2 as usize - 1).min(2)]);
+                    let Ok(g) = s.geometry(d.0) else { continue };
+                    let Ok((area, pic)) = s.picture(Rect { x: g.x, y: g.y, w: g.w, h: g.h }, None) else { continue };
+                    // it counts only if the menu was still there afterwards
+                    if !s.is_popup(d.0) { continue }
+                    let Ok(mut all) = menus.lock() else { return };
+                    if let Some(m) = all.iter_mut().rev().find(|m| m.menu.id == d.0 && m.gone.is_none()) { m.area = area; m.pic = Some(pic); }
+                }
+                sleep(15);
+            }
+        }
+    }
+}
+
 /// The thread that listens. It only notes which window was meant, as that can be gone a moment later.
 fn listen(to: Sender<Ev>, ready: Sender<R<()>>) {
     let set_up = || -> R<(X, X, u32)> {
@@ -282,6 +378,7 @@ struct Watcher {
     /// the typing under way: its step, not yet in the list
     /// what was around the pointer when it came to rest, before any press changed it
     rest: Option<((i32, i32), Rect, image::RgbImage)>,
+    menus: Menus,
     run: Option<Step>, last_click: Option<(u32, i32, i32, u8)>, last_input: Instant, alive: Vec<u32>, pill: u32, skipped: usize, locked: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -294,6 +391,23 @@ fn take_closing(steps: &mut [Step], s: &mut Step) {
     for o in steps { if let Some(i) = o.closed.iter().position(|&c| c == s.win) { s.closed.push(o.closed.remove(i)); } }
 }
 
+/// Whether the words read at a point are this control's, letter case and marks aside.
+fn may_be(read: &str, name: &str) -> bool {
+    let bare = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let (t, n) = (bare(read), bare(name));
+    !t.is_empty() && !n.is_empty() && (n.contains(&t) || t.contains(&n))
+}
+
+/// Which one of these names was read as `text`: the same letters, or else the only one of which one is a part of the other.
+fn named(text: &str, names: &[&str]) -> Option<usize> {
+    let bare = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let t = bare(text);
+    let of = |f: &dyn Fn(&str) -> bool| { let all: Vec<usize> = (0..names.len()).filter(|&i| f(&bare(names[i]))).collect(); (all.len() == 1).then(|| all[0]) };
+    if t.is_empty() { return None }
+    // a few letters are in many names
+    of(&|n| n == t).or_else(|| of(&|n| t.chars().count() >= 4 && may_be(&t, n)))
+}
+
 impl Watcher {
     fn read(&self, w: &Seen) -> Option<Snap> {
         let ax = self.ax.as_ref()?;
@@ -302,6 +416,22 @@ impl Watcher {
         let nodes = ax.nodes(root, (a.x, a.y, a.w));
         let on = nodes.iter().map(|n| ["check", "radio", "toggle", "switch"].iter().any(|r| n.role.contains(r)) && ax.has_state(n.obj, a11y::CHECKED)).collect();
         Some(Snap { win: w.id, area: a, at: Instant::now(), nodes, on })
+    }
+    /// The menu item that was read as `text`, by the app's own word: it still knows its items after the menu has closed.
+    fn item(&self, w: &Seen, text: &str) -> Option<Step> {
+        let ax = self.ax.as_ref()?;
+        ax.include_hidden.set(true);
+        let all = self.read(w);
+        ax.include_hidden.set(false);
+        let mut all = all?;
+        // what is hidden has no place, or a stale one
+        for n in &mut all.nodes { n.rect = (0, 0, 0, 0) }
+        let under = self.r.steps.last().filter(|l| l.kind == "click" && l.role == "menu" && l.win == w.id).map(|l| l.name.clone());
+        let of: Vec<(usize, Step)> = (0..all.nodes.len()).filter(|&i| { let n = &all.nodes[i]; n.role.contains("menu") && n.role != "menu bar" && !n.name.trim().is_empty() })
+            .map(|i| (i, self.aim(&all, i))).filter(|(_, s)| under.as_ref().is_none_or(|u| s.menu.last() == Some(u))).collect();
+        let names: Vec<&str> = of.iter().map(|(_, s)| s.name.as_str()).collect();
+        let i = named(text, &names)?;
+        Some(of[i].1.clone())
     }
     fn look(&mut self, w: &Seen) {
         if is_any(w, PRIVATE) || w.class.contains("claude") || of_desktop(w) { return }
@@ -381,10 +511,31 @@ impl Watcher {
         self.last_input = Instant::now();
         match ev { Ev::Press(p) => self.press(*p), Ev::Release { button, x, y } => self.release(button, x, y), Ev::Key { code, down, win, count } => self.key(code, down, win, count) }
     }
-    fn press(&mut self, p: Press) {
+    /// The picture, from while it was open, of the menu that was clicked. A click that was taken in too late to see the
+    /// menu itself is put right.
+    fn shown(&self, p: &mut Press) -> Option<(Rect, image::RgbImage, bool)> {
+        if (4..=7).contains(&p.button) { return None }
+        let all = self.menus.lock().ok()?;
+        let m = all.iter().rev().find(|m| m.area.has(p.x, p.y) && open_at(m.from, m.gone, p.time))?;
+        if p.popup.is_none() {
+            p.popup = Some(m.menu.clone());
+            p.frame = false;
+            if m.owner.is_some() { p.win = m.owner.clone() }
+        } else if p.popup.as_ref().is_some_and(|o| o.id != m.menu.id) { return None }
+        // the item and what is near it: reading a whole menu takes longer
+        let pic = m.pic.as_ref()?;
+        let (l, wide) = if m.rows { (0, pic.width().min(700)) } else { ((p.x - m.area.x - 170).max(0), 340) };
+        let t = (p.y - m.area.y - 70).max(0);
+        let near = image::imageops::crop_imm(pic, l as u32, t as u32, wide.min(pic.width().saturating_sub(l as u32)), 140.min(pic.height().saturating_sub(t as u32))).to_image();
+        Some((Rect { x: m.area.x + l, y: m.area.y + t, w: near.width() as i32, h: near.height() as i32 }, near, m.rows))
+    }
+    fn press(&mut self, mut p: Press) {
         // the label itself, or a button already held
         if p.popup.as_ref().is_some_and(|w| w.id == self.pill) || self.down.is_some() { return }
         let button = p.button;
+        let shown = self.shown(&mut p).filter(|_| crate::ocr::installed()).and_then(|(a, i, rows)| {
+            if rows { row_in(&i, p.y - a.y) } else { written(a, &i, (p.x, p.y), false) }
+        });
         let Some(mut w) = self.allowed(p.win.clone().or_else(|| p.popup.clone())) else { return };
         self.flush();
         self.window(&w);
@@ -410,6 +561,13 @@ impl Watcher {
             // a click on a popup is never on what lies hidden under it: when the popup's own items were not seen in
             // time (a busy computer), its words are read from the picture taken at the click instead
             .filter(|h| p.popup.is_none() || { let r = self.snaps[h.0].nodes[h.1].role.as_str(); r.contains("menu") || r == "table cell" });
+            // a row may lie hidden under the open menu, and what was read for the menu may be the whole window: only the
+            // words seen at the point tell which of the two was clicked
+            let found = found.filter(|h| {
+                let n = &self.snaps[h.0].nodes[h.1];
+                if p.popup.is_none() || n.role != "table cell" || !crate::ocr::installed() { return true }
+                shown.clone().or_else(|| rested.as_ref().and_then(|(_, a, i)| written(*a, i, (p.x, p.y), false))).or_else(|| p.strip.as_ref().and_then(|(a, i)| written(*a, i, (p.x, p.y), false))).is_some_and(|t| may_be(&t, &n.name))
+            });
             // the frame of an opened list is not what was clicked: its item had not been reported yet
             let found = found.filter(|h| { let n = &self.snaps[h.0].nodes[h.1]; !(n.role == "menu" && n.name.trim().is_empty()) });
             if let Some((si, ni)) = found {
@@ -420,7 +578,8 @@ impl Watcher {
             } else if crate::ocr::installed() {
                 // no control there: what is written under the pointer, in a picture from before the press if it rested
                 let icons = self.snaps.iter().rev().find(|s| s.win == w.id).is_some_and(|s| s.nodes.iter().any(|n| matches!(n.role.as_str(), "directory pane" | "layered pane") && { let r = n.rect; p.x >= r.0 && p.y >= r.1 && p.x < r.0 + r.2 && p.y < r.1 + r.3 }));
-                hit.words = rested.as_ref().and_then(|(_, a, i)| written(*a, i, (p.x, p.y), icons))
+                hit.words = shown.clone()
+                    .or_else(|| rested.as_ref().and_then(|(_, a, i)| written(*a, i, (p.x, p.y), icons)))
                     .or_else(|| p.strip.as_ref().and_then(|(a, i)| written(*a, i, (p.x, p.y), icons)))
                     .or_else(|| p.strip.as_ref().and_then(|(a, i)| {
                         // light letters on a highlight are only read from close by
@@ -428,6 +587,7 @@ impl Watcher {
                         let near = image::imageops::crop_imm(i, l as u32, t as u32, 120.min(i.width() - l as u32), 30.min(i.height() - t as u32)).to_image();
                         written(Rect { x: a.x + l, y: a.y + t, w: near.width() as i32, h: near.height() as i32 }, &near, (p.x, p.y), false)
                     })).unwrap_or_default();
+                if shown.is_some() { if let Some(own) = p.win.clone().and_then(|w| self.item(&w, &hit.words)) { hit = own } }
             }
         }
         if hit.name.is_empty() && hit.role.is_empty() { if let (Some((a, i)), Some(of)) = (rested.as_ref().map(|r| (&r.1, &r.2)).or(p.strip.as_ref().map(|s| (&s.0, &s.1))), &p.win) {
@@ -648,7 +808,9 @@ pub fn watch(a: &[String]) -> R<()> {
     let alive = s.windows();
     let locked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     { let l = locked.clone(); std::thread::spawn(move || loop { l.store(glow::locked_screen(), std::sync::atomic::Ordering::Relaxed); sleep(1500); }); }
-    let mut w = Watcher { s, ax: A11y::load().ok(), r: Recording { id: id.clone(), name: name.clone(), goal: goal.clone(), ..Default::default() }, snaps: vec![], cost: Duration::ZERO, keymap: per, held: vec![], down: None, rest: None, run: None, last_click: None,
+    let menus = Menus::default();
+    { let m = menus.clone(); std::thread::spawn(move || watch_menus(m, pill)); }
+    let mut w = Watcher { s, ax: A11y::load().ok(), r: Recording { id: id.clone(), name: name.clone(), goal: goal.clone(), ..Default::default() }, snaps: vec![], cost: Duration::ZERO, keymap: per, held: vec![], down: None, rest: None, menus: menus.clone(), run: None, last_click: None,
         last_input: Instant::now(), alive, pill, skipped: 0, locked };
     w.said();
     x(w.s.c.map_window(pill), "showing the label")?;
@@ -713,6 +875,35 @@ pub fn watch(a: &[String]) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_was_read_goes_by_the_name_the_app_gives_it() {
+        let names = ["New Tab", "New Window", "Create Folder...", "Create Document"];
+        assert_eq!(named("create folde", &names), Some(2));
+        assert_eq!(named("New Window", &names), Some(1));
+        assert_eq!(named("Create", &names), None); // two of them
+        assert_eq!(named("", &names), None);
+        assert_eq!(named("os", &["New", "Close"]), None);
+    }
+    #[test]
+    fn a_menu_item_is_known_wherever_its_row_is_clicked() {
+        let w = |t: &str, x: i32, y: i32, w: i32| crate::ocr::Word { text: t.into(), area: Rect { x, y, w, h: 12 }, sure: 90.0 };
+        let lines = vec![vec![w("New", 32, 38, 28), w("Window", 64, 38, 50), w("Ctrl+N", 230, 38, 40)], vec![w("v", 12, 65, 8), w("Create", 32, 65, 40), w("Folder...", 76, 65, 50)], vec![w("Shift+Ctrl+N", 194, 66, 76)]];
+        assert_eq!(row(&lines, 71).as_deref(), Some("Create Folder..."));
+        assert_eq!(row(&lines, 44).as_deref(), Some("New Window"));
+        assert_eq!(row(&lines, 120), None);
+    }
+    #[test]
+    fn a_click_belongs_to_the_menu_open_at_that_moment() {
+        assert!(open_at(100, None, 200) && open_at(100, Some(200), 200) && open_at(100, Some(260), 200));
+        assert!(!open_at(300, None, 200) && !open_at(100, Some(150), 200));
+        assert!(open_at(u32::MAX - 50, Some(40), 10) && !open_at(10, None, u32::MAX - 50));
+    }
+    #[test]
+    fn a_row_under_a_menu_is_not_what_was_clicked() {
+        assert!(!may_be("Create Folder...", "Places"));
+        assert!(!may_be("", "Places") && !may_be("Places", ""));
+        assert!(may_be("create folder", "Create Folder...") && may_be("| Large", "Large"));
+    }
     #[test]
     fn letters_have_no_name_and_so_are_never_kept() {
         assert!((0x20..0x100).all(|s| key_name(s).is_none()));
