@@ -42,6 +42,15 @@ pub fn matching<'a>(words: &'a [Word], wanted: &str) -> Option<&'a [Word]> {
     (1..=words.len()).find_map(|n| words.windows(n).find(|w| joined(w).to_lowercase().contains(&wanted)))
 }
 
+/// The picture in grey, light on the whole: a dark theme's light letters on a dark ground are turned round, as
+/// Tesseract reads dark letters on light best. Measured on the test app and a paragraph in Adwaita and Adwaita-dark.
+fn light_grey(pic: &image::RgbImage) -> (Vec<u8>, bool) {
+    let mut grey: Vec<u8> = pic.pixels().map(|p| ((u32::from(p[0]) * 3 + u32::from(p[1]) * 6 + u32::from(p[2])) / 10) as u8).collect();
+    let mean = grey.iter().map(|&v| u64::from(v)).sum::<u64>() / grey.len().max(1) as u64;
+    if mean < 128 { for v in &mut grey { *v = 255 - *v } }
+    (grey, mean < 128)
+}
+
 pub fn installed() -> bool { crate::on_path("tesseract") }
 
 /// Every line of text in the picture, in the picture's own pixels.
@@ -58,12 +67,48 @@ fn read_at(pic: &image::RgbImage, languages: &str, k: u32) -> R<Vec<Vec<Word>>> 
     }
     let fail = |why: String| Fail::new("TEXT_NOT_READ", "tesseract could not read the picture").found(why)
         .next("for another language the user installs tesseract-ocr-LANG, then pass --lang LANG; `tesseract --list-langs` shows what is there");
-    let big = if k == 1 { None } else { Some(image::imageops::resize(pic, pic.width() * k, pic.height() * k, image::imageops::FilterType::CatmullRom)) };
-    let pic = big.as_ref().unwrap_or(pic);
-    let mut data = format!("P6 {} {} 255\n", pic.width(), pic.height()).into_bytes();
-    data.extend_from_slice(pic.as_raw());
+    use image::imageops::FilterType::{CatmullRom, Triangle};
+    // The usual threshold on a smoothly enlarged picture reads light text on a coloured selection, such as a chosen
+    // file's name; Sauvola, which thresholds each part by itself, on a sharply enlarged one reads a light theme's small
+    // and greyed-out buttons. On a light picture both run at once and the surer reading of each line stays. A dark
+    // theme, turned light, needs only the first kind, sharp. Measured on Thunar, the test app and a paragraph.
+    let (_, was_dark) = light_grey(pic);
+    let passes: &[(image::imageops::FilterType, &str)] = if was_dark { &[(CatmullRom, "thresholding_method=0")] }
+        else { &[(Triangle, "thresholding_method=0"), (CatmullRom, "thresholding_method=2")] };
+    let found: Vec<R<String>> = std::thread::scope(|s| passes.iter().map(|&(filter, threshold)| s.spawn(move || {
+        let big = if k == 1 { None } else { Some(image::imageops::resize(pic, pic.width() * k, pic.height() * k, filter)) };
+        let pic = big.as_ref().unwrap_or(pic);
+        let mut data = format!("P5 {} {} 255\n", pic.width(), pic.height()).into_bytes();
+        data.extend_from_slice(&light_grey(pic).0);
+        tesseract(&data, threshold, languages)
+    })).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap_or_else(|_| Err(fail("a reading thread failed".into())))).collect());
+    let mut lines: Vec<Vec<Word>> = vec![];
+    for tsv in found { add_lines(&mut lines, lines_of(&tsv?)); }
+    for a in lines.iter_mut().flatten().map(|w| &mut w.area) { let k = k as i32; *a = Rect { x: a.x / k, y: a.y / k, w: a.w / k, h: a.h / k }; }
+    Ok(lines)
+}
+
+/// Puts the lines of another reading in: where they overlap a line already there, the surer of the two stays.
+fn add_lines(lines: &mut Vec<Vec<Word>>, more: Vec<Vec<Word>>) {
+    let overlaps = |a: &Rect, b: &Rect| a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    let sure = |l: &[Word]| l.iter().map(|w| w.sure * w.text.chars().count() as f32).sum::<f32>() / l.iter().map(|w| w.text.chars().count()).sum::<usize>().max(1) as f32;
+    for l in more {
+        let r = around(&l);
+        let clash: Vec<usize> = (0..lines.len()).filter(|&i| overlaps(&around(&lines[i]), &r)).collect();
+        if clash.iter().all(|&i| sure(&lines[i]) < sure(&l)) {
+            for &i in clash.iter().rev() { lines.remove(i); }
+            lines.push(l);
+        }
+    }
+}
+
+/// One run of tesseract over a greyscale picture: its table of words.
+fn tesseract(data: &[u8], threshold: &str, languages: &str) -> R<String> {
+    let fail = |why: String| Fail::new("TEXT_NOT_READ", "tesseract could not read the picture").found(why)
+        .next("for another language the user installs tesseract-ocr-LANG, then pass --lang LANG; `tesseract --list-langs` shows what is there");
+    let data = data.to_vec();
     // 11: text wherever it is found, as on a screen, and not the columns of a page
-    let mut child = Command::new("tesseract").args(["stdin", "stdout", "--psm", "11", "-l", languages, "tsv"])
+    let mut child = Command::new("tesseract").args(["stdin", "stdout", "--psm", "11", "-c", threshold, "-l", languages, "tsv"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| fail(e.to_string()))?;
     let (mut to, mut from, mut errors) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let sent = std::thread::spawn(move || {
@@ -84,9 +129,7 @@ fn read_at(pic: &image::RgbImage, languages: &str, k: u32) -> R<Vec<Vec<Word>>> 
     };
     let _ = sent.join();
     if !status.success() { return Err(fail(said.join().unwrap_or_default().trim().to_string())) }
-    let mut lines = lines_of(&tsv.join().unwrap_or_default());
-    for a in lines.iter_mut().flatten().map(|w| &mut w.area) { let k = k as i32; *a = Rect { x: a.x / k, y: a.y / k, w: a.w / k, h: a.h / k }; }
-    Ok(lines)
+    Ok(tsv.join().unwrap_or_default())
 }
 
 /// Every part of a picture three times as big, four at a time: a second look, slower, that finds small print such as
@@ -114,6 +157,21 @@ pub fn read_closely(pic: &image::RgbImage, languages: &str) -> R<Vec<Vec<Word>>>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_surer_of_two_overlapping_readings_stays() {
+        let w = |t: &str, x, sure| super::Word { text: t.into(), area: crate::x::Rect { x, y: 0, w: 40, h: 10 }, sure };
+        let mut lines = vec![vec![w("yf", 0, 40.0)], vec![w("Load", 200, 90.0)]];
+        super::add_lines(&mut lines, vec![vec![w("City", 10, 92.0)], vec![w("Lood", 205, 50.0)], vec![w("idle", 400, 80.0)]]);
+        let texts: Vec<_> = lines.iter().map(|l| super::joined(l)).collect();
+        assert_eq!(texts, ["Load", "City", "idle"]);
+    }
+    #[test]
+    fn dark_pictures_are_turned_light() {
+        let dark = image::RgbImage::from_fn(4, 1, |x, _| if x == 0 { image::Rgb([250, 250, 250]) } else { image::Rgb([20, 20, 20]) });
+        assert_eq!(super::light_grey(&dark), (vec![5, 235, 235, 235], true));
+        let light = image::RgbImage::from_pixel(2, 1, image::Rgb([220, 200, 180]));
+        assert_eq!(super::light_grey(&light), (vec![204, 204], false));
+    }
     use super::*;
     const TSV: &str = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n\
         4\t1\t1\t1\t1\t0\t10\t10\t90\t12\t-1\t\n5\t1\t1\t1\t1\t1\t10\t10\t40\t12\t96.5\tSave\n5\t1\t1\t1\t1\t2\t55\t9\t20\t14\t91\tas\n\

@@ -304,21 +304,31 @@ impl X {
     }
     pub fn click(&self, b: u8) -> R<()> { self.button(b, true)?; sleep(30); self.button(b, false) }
 
+    /// The keyboard as eight columns a key: for each of the four layouts, what it types without Shift and with it.
+    /// From the XKB map, which knows every layout; without XKB from the core map, which knows the first two.
     fn keymap(&self) -> R<(u8, u8, Vec<u32>)> {
+        if let Some(m) = self.xkb_keymap() { return Ok(m) }
         let s = self.c.setup(); let (min, max) = (s.min_keycode, s.max_keycode);
         let m = x(x(self.c.get_keyboard_mapping(min, max - min + 1), "reading the keyboard layout")?.reply(), "reading the keyboard layout")?;
-        Ok((min, m.keysyms_per_keycode, m.keysyms))
+        Ok((min, 8, from_core(m.keysyms_per_keycode as usize, &m.keysyms)))
+    }
+    fn xkb_keymap(&self) -> Option<(u8, u8, Vec<u32>)> {
+        use x11rb::protocol::xkb::{ConnectionExt as _, MapPart, ID};
+        self.c.xkb_use_extension(1, 0).ok()?.reply().ok().filter(|r| r.supported)?;
+        let r = self.c.xkb_get_map(ID::USE_CORE_KBD.into(), MapPart::KEY_TYPES | MapPart::KEY_SYMS, 0u16.into(),
+            0, 0, 0, 0, 0, 0, 0, 0, 0u16.into(), 0, 0, 0, 0, 0, 0).ok()?.reply().ok()?;
+        let (types, keys) = (r.map.types_rtrn?, r.map.syms_rtrn?);
+        // the level Shift alone reaches in each key type, if any
+        let shift: Vec<Option<usize>> = types.iter().map(|t| t.map.iter().find(|e| e.active && u16::from(e.mods_mask) == u16::from(ModMask::SHIFT)).map(|e| usize::from(e.level))).collect();
+        let keys: Vec<(u8, [u8; 4], usize, &[u32])> = keys.iter().map(|k| (k.group_info & 0x0f, k.kt_index, usize::from(k.width), &k.syms[..])).collect();
+        Some((r.min_key_code, 8, from_xkb(usize::from(r.min_key_code), usize::from(r.max_key_code), usize::from(r.first_key_sym), &shift, &keys)))
     }
     /// keycode and whether Shift is needed, in keyboard layout `group` (0 is the first); None if that layout has no
-    /// such key. The core mapping lists layout 1 in columns 0 and 1, layout 2 in 2 and 3, and repeats a key that is
-    /// the same in both. Layouts 3 and 4 cannot be told apart there: only keys that are the same in layouts 1 and 2
-    /// are trusted for them, and the rest is typed on borrowed keys.
+    /// such key.
     fn lookup(map: &(u8, u8, Vec<u32>), sym: u32, group: u8) -> Option<(u8, bool)> {
-        let per = map.1 as usize;
-        let (first, neutral_only) = match group { 0 => (0, false), 1 if per >= 4 => (2, false), 1 => (0, false), _ => (0, true) };
-        for col in [first, first + 1].into_iter().filter(|&c| c < per) {
-            let found = map.2.chunks(per).position(|k| k[col] == sym && (!neutral_only || per < 4 || k[0..2] == k[2..4]));
-            if let Some(i) = found { return Some((map.0 + i as u8, col == first + 1)) }
+        let first = 2 * usize::from(group.min(3));
+        for col in [first, first + 1] {
+            if let Some(i) = map.2.chunks(8).position(|k| k[col] == sym) { return Some((map.0 + i as u8, col == first + 1)) }
         }
         None
     }
@@ -567,6 +577,38 @@ impl X {
     }
 }
 
+/// Eight columns a key from the core map. It lists layout 1 in columns 0 and 1 and layout 2 in 2 and 3, repeating a key
+/// that is the same in both; layouts 3 and 4 cannot be found in it, so only such keys are trusted for them, and the
+/// rest is typed on borrowed keys.
+fn from_core(per: usize, syms: &[u32]) -> Vec<u32> {
+    syms.chunks(per.max(1)).flat_map(|k| {
+        let col = |i: usize| k.get(i).copied().unwrap_or(0);
+        let (one, two) = ([col(0), col(1)], if per >= 4 { [col(2), col(3)] } else { [col(0), col(1)] });
+        let rest = if per < 4 || one == two { one } else { [0, 0] };
+        [one, two, rest, rest].concat()
+    }).collect()
+}
+
+/// Eight columns a key from the XKB map: for each layout the key's symbol at level 1 and at the level Shift reaches.
+/// A key with fewer layouts wraps round, as XKB does by default. `keys` is (layouts, type of each, width, symbols).
+fn from_xkb(min: usize, max: usize, first: usize, shift: &[Option<usize>], keys: &[(u8, [u8; 4], usize, &[u32])]) -> Vec<u32> {
+    let mut out = vec![0; (max + 1 - min) * 8];
+    for (i, &(groups, types, width, syms)) in keys.iter().enumerate() {
+        let Some(row) = (first + i).checked_sub(min).filter(|r| r * 8 < out.len()) else { continue };
+        if groups == 0 || width == 0 { continue }
+        for g in 0..4 {
+            let own = g % usize::from(groups);
+            let at = |level: usize| syms.get(own * width + level).copied().unwrap_or(0);
+            // the level Shift reaches; for a type without one (the keypad's, which Num Lock moves) its second level,
+            // as the core map lists it
+            let up = shift.get(usize::from(types[own])).copied().flatten().or((width > 1).then_some(1)).filter(|&l| l > 0 && l < width);
+            out[row * 8 + 2 * g] = at(0);
+            out[row * 8 + 2 * g + 1] = up.map_or(0, at);
+        }
+    }
+    out
+}
+
 /// Why keys would not mean what they say, from the core state mask: a held modifier. The layout is no reason:
 /// keys are looked up in the one in use.
 fn keyboard_busy(mask: u16) -> Option<String> {
@@ -587,8 +629,8 @@ mod tests {
     }
     #[test]
     fn keys_are_found_in_the_layout_in_use() {
-        // us,ru as the X server lists it: q/й, a/ф, Return the same in both
-        let map = (24u8, 4u8, vec![0x71, 0x51, 0x6ca, 0x6ea,  0xff0d, 0, 0xff0d, 0,  0x61, 0x41, 0x6c6, 0x6e6]);
+        // us,ru as the core map lists it: q/й, a/ф, Return the same in both
+        let map = (24u8, 8u8, super::from_core(4, &[0x71, 0x51, 0x6ca, 0x6ea,  0xff0d, 0, 0xff0d, 0,  0x61, 0x41, 0x6c6, 0x6e6]));
         assert_eq!(X::lookup(&map, 0x71, 0), Some((24, false)));
         assert_eq!(X::lookup(&map, 0x71, 1), None, "q is not on the Russian layout");
         assert_eq!(X::lookup(&map, 0x6ea, 1), Some((24, true)), "Й is Shift on the q key");
@@ -596,5 +638,22 @@ mod tests {
         assert_eq!(X::lookup(&map, 0xff0d, 2), Some((25, false)), "Return is the same everywhere");
         assert_eq!(X::lookup(&map, 0x61, 2), None, "a third layout is unknown for keys that differ");
         assert_eq!(X::shortcut_key(&map, 0x61, 1), Some((26, false)), "ctrl+a where a is on the first layout");
+    }
+    #[test]
+    fn the_xkb_map_knows_the_third_layout() {
+        // us,ru,de: the key of q types q, й, q; the key of y types y, н, z; Return has one layout and wraps
+        let shift = [Some(1), None, None];
+        let q: &[u32] = &[0x71, 0x51, 0x6ca, 0x6ea, 0x71, 0x51];
+        let y: &[u32] = &[0x79, 0x59, 0x6ce, 0x6ee, 0x7a, 0x5a];
+        let ret: &[u32] = &[0xff0d];
+        let kp5: &[u32] = &[0xff9d, 0xffb5];   // KP_Begin, and KP_5 with Num Lock
+        let keys = [(3, [0, 0, 0, 0], 2, q), (3, [0, 0, 0, 0], 2, y), (1, [1, 0, 0, 0], 1, ret), (1, [2, 0, 0, 0], 2, kp5)];
+        let map = (24u8, 8u8, super::from_xkb(24, 27, 24, &shift, &keys));
+        assert_eq!(X::lookup(&map, 0xffb5, 0), Some((27, true)), "KP_5 is on its key's second level");
+        assert_eq!(X::lookup(&map, 0x7a, 2), Some((25, false)), "z is on the y key in German");
+        assert_eq!(X::lookup(&map, 0x5a, 2), Some((25, true)));
+        assert_eq!(X::lookup(&map, 0x7a, 0), None);
+        assert_eq!(X::lookup(&map, 0xff0d, 3), Some((26, false)), "Return wraps to every layout");
+        assert_eq!(X::lookup(&map, 0x6ea, 1), Some((24, true)));
     }
 }

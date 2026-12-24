@@ -1,14 +1,14 @@
 #!/bin/bash
 # Run the tests (or any command) on a private, invisible X screen with its own D-Bus, window manager and
 # accessibility bus. Your own screen, pointer and clipboard are not touched.
-# usage: tests/virtual.sh [command...]     default: the whole suite, its nine parts side by side
+# usage: tests/virtual.sh [command...]     default: the whole suite, its ten parts side by side
 # Needs: xvfb dbus-x11 xfwm4 xfce4-panel at-spi2-core
 here=$(dirname "$(readlink -f "$0")")
 if [ $# = 0 ]; then   # every part of the suite, each on its own screen, at the same time
   out=$(mktemp -d)
-  for part in run more runs real ported busy record record2 record3; do "$0" "$here/$part.sh" > "$out/$part" & done; wait
+  for part in run more runs real ported busy record record2 record3 firefox; do "$0" "$here/$part.sh" > "$out/$part" & done; wait
   grep -hE '^(PASS|FAIL|SKIP)|ERROR' "$out"/*
-  cat "$out"/* | awk '/passed, .* failed/{p+=$1; f+=$3; n++} END{printf "%d passed, %d failed\n", p, f; exit !(n==9 && f==0)}'
+  cat "$out"/* | awk '/passed, .* failed/{p+=$1; f+=$3; n++} END{printf "%d passed, %d failed\n", p, f; exit !(n==10 && f==0)}'
   rc=$?; rm -rf "$out"; exit $rc
 fi
 if [ "$1" != --inside ]; then

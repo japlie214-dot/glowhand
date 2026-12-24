@@ -81,6 +81,9 @@ ok "a lone key off the layout is refused"  '[[ $($D key --id "$W" --keys q 2>&1)
 ok "and the layout is left as it was"      '[ "$(/usr/bin/python3 "$here/layout.py")" = 2 ]'
 out=$($D type --id "$W" --text "abcdefghijklmnopqrstuvwxyz0123456789" 2>&1 & sleep 0.15; /usr/bin/python3 "$here/layout.py" 1 >/dev/null; wait)
 ok "a layout change midway stops typing"   '[[ $out == *KEYBOARD_CHANGED_MIDSEND*"layout changed to layout 1"* ]]'
+# a third layout, German, where z and y swap places
+setxkbmap -layout us,ru,de -option ''; sleep 0.3; /usr/bin/python3 "$here/layout.py" 3 >/dev/null; sleep 0.2; clear_text
+ok "the third layout types its own keys"   '$D key --id "$W" --keys "z" >/dev/null && $D type --id "$W" --text "y Grüße Мир" >/dev/null; sleep 0.3; [[ $(last) == "text '"'"'zy Grüße Мир'"'"'" ]]'
 setxkbmap -layout us -option ''; sleep 0.3
 ok "refusal says nothing was sent"        '[[ $($D click --id "$W" --x -5 --y -5 2>&1) == *"Effect: nothing was sent"* ]]'
 

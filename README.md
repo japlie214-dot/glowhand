@@ -19,8 +19,12 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   Each click leaves a short blue ripple where it landed, so you can follow along.
   Only reading the screen and working on the second screen leave it off.
 - `hand page --into Search --type "words" --keys enter`: types into a tab of the shared browser through DevTools,
-  without the pointer or keyboard. It reads each field back, and it refuses
-  password, card-number and one-time-code fields.
+  or of Firefox through WebDriver BiDi, without the pointer or keyboard. It types first, then presses the keys. It
+  reads each field back, rich editors too (ProseMirror, CodeMirror, Quill, Lexical, Monaco); Google Docs takes the text
+  but draws it itself, so check it with `shot`. `--into editor` finds an editor by its placeholder, and `--nth N`
+  picks one of several. It refuses password, card-number and one-time-code fields.
+- Typing and shortcuts work in every keyboard layout you have set up, up to four, Japanese or Russian included.
+- `hand text` reads light and dark themes alike, greyed-out labels and selected file names included.
 
 ## Two skills
 - **glowhand**: the agent operates the desktop itself, look-act-check, through the MCP `exec` tool by default.
@@ -58,6 +62,11 @@ profile of that browser and adds a menu entry of your own, so that its icon open
 and its cookies use Chromium's basic password store. Use another browser for accounts that must be kept apart.
 `hand browser --unshare` puts the menu back.
 
+**Firefox** can be read and typed in too: `hand firefox URL` opens your own Firefox with WebDriver BiDi on port 9223
+(close Firefox first; it works as a Snap). The same warning applies: while it runs that way, any program of your user
+can control it. `hand page` uses port 9223 when the shared Chromium is not open. Firefox's own controls (menus,
+tabs) stay out of reach of `tree` when it is a Snap, as AppArmor blocks accessibility there.
+
 ## Requirements
 - Xfce on X11 (not Wayland)
 - x86_64, glibc 2.39 or newer (Ubuntu 24.04 and later)
@@ -92,8 +101,8 @@ buttons and text directly, which is faster and more accurate.
     tests/virtual.sh
     cargo test --release --manifest-path rust/Cargo.toml
 Runs on a private invisible screen with its own D-Bus session, so your screen, pointer and clipboard are not
-touched. Needs `xvfb dbus-x11 xfwm4 xfce4-panel xdotool xclip`. The suite is in nine parts which run side by side:
-`run.sh`, `more.sh`, `runs.sh`, `real.sh` (Mousepad and your Chromium browser with an empty profile, where installed), `ported.sh`, `busy.sh` and `record.sh`, `record2.sh`, `record3.sh` for the recorder.
+touched. Needs `xvfb dbus-x11 xfwm4 xfce4-panel xdotool xclip`. The suite is in ten parts which run side by side:
+`run.sh`, `more.sh`, `runs.sh`, `real.sh` (Mousepad and your Chromium browser with an empty profile, where installed), `ported.sh`, `busy.sh` and `record.sh`, `record2.sh`, `record3.sh` for the recorder, and `firefox.sh` (a headless Firefox with a throwaway profile, where installed).
 `run.sh`, `more.sh` and `runs.sh` can also run alone on your real screen: leave the keyboard and mouse alone while they do.
 
 ## Safety

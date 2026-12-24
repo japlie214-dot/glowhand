@@ -34,6 +34,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   screen  start [WxH] | stop | status | -- CMD   a second screen, to work in parallel; CMD runs on it
   screen  view                         show the second screen live in a window on the user's (view only)
   browser [--unshare] [URL]            the Chromium browser you and the user share: one profile, port 9222
+  firefox [URL]                        the user's Firefox, opened with port 9223 so `page` can read and type in it
   windows                              list windows with ids
   find    (--app A | --title T) [--dialog] [--not ID,ID] [--timeout S]   the id of one window, waiting for it to open; nothing else is printed
   tree    --id ID [--compact [--changes]] [--match W] [--max N]
@@ -51,7 +52,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   panes   [--pane %N] [--lines N]      tmux panes, or what one shows
   send    --pane %N (--text T | --keys K)     type into a tmux pane without taking the focus
   page    [--tab N] [--full] [--max N]   read a Chromium page as Markdown through its DevTools port (--port 9222)
-  page    [--tab N] [--into FIELD] [--type T] [--keys K]   type into it in the background: the real keyboard and pointer stay free
+  page    [--tab N] [--into FIELD [--nth N]] [--type T] [--keys K]   type into it in the background: the real keyboard and pointer stay free
   type    --id ID --text T             never presses Enter
   paste   --id ID (--text T | --file F) [--keys ctrl+v]
   key     --id ID --keys \"ctrl+s enter\"
@@ -81,7 +82,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
-    ("page", &["port", "tab", "max", "full", "into", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
+    ("page", &["port", "tab", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at"]), ("drag", &["id", "title", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
@@ -1109,12 +1110,13 @@ fn dispatch(a: &Args) -> R<()> {
         }
         "panes" => return term::panes(a.get("pane"), if a.get("lines").is_some() { a.num("lines")? } else { 0 }),
         "page" => {
-            let port = if a.get("port").is_some() { u16::try_from(a.num("port")?).unwrap_or(0) } else { 9222 };
+            let port = if a.get("port").is_some() { u16::try_from(a.num("port")?).unwrap_or(0) } else { page::default_port() };
             let tab = if a.get("tab").is_some() { Some(a.num("tab")?.max(0) as usize) } else { None };
             if a.get("into").is_some() || a.get("type").is_some() || a.get("keys").is_some() {
                 // the tab may be the one the person is typing in: the glow tells them to wait
                 X::open()?; glow::acquire()?;
-                let r = page::act(port, tab, a.get("into"), a.get("type"), a.get("keys"));
+                let nth = if a.get("nth").is_some() { a.num("nth")?.max(0) as usize } else { 0 };
+                let r = page::act(port, tab, a.get("into"), nth, a.get("type"), a.get("keys"));
                 let _ = glow::stamp("until", glow::LINGER);
                 return r;
             }
@@ -1519,6 +1521,7 @@ fn main() {
         None | Some("help" | "--help" | "-h") => { println!("{HELP}"); return }
         Some("mcp") => { mcp::run(); return }
         Some("screen") => match screen::run(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
+        Some("firefox") => screen::firefox_command(&v[1..]).and_then(|a| match a { Some(a) => { glow::doing("open Firefox"); launch(&a) } None => Ok(()) }),
         Some("browser") => screen::browser_command(&v[1..]).and_then(|a| match a { Some(a) => { glow::doing("open the shared browser"); launch(&a) } None => Ok(()) }),
         Some("__reap") => { mcp::reap(v.get(1).map(String::as_str)); return }
         Some("__glow") => glow::run(),

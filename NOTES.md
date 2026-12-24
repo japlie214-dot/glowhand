@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.17.0)
+# glowhand: summary and to-do (at 0.18.0)
 
 ## Summary
 
@@ -18,14 +18,17 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.15.0 | `page --into --type --keys` types into a browser tab in the background, through DevTools (from conux `devtools.rs`) |
 | 0.16.0 | A ripple where each click lands; the glow is on for anything that changes the screen; it fades out with a countdown instead of blinking |
 | 0.17.0 | `type` and `key` work while the second keyboard layout is on |
+| 0.18.0 | Firefox through WebDriver BiDi (`hand firefox`); rich web editors and Google Docs; layouts 3 and 4; `text` reads dark themes and selections |
 
-Last checks for 0.17.0: 41 unit tests and 226 suite checks passed (nine parts side by side, about 70 s).
+Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
+(record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
 
 ## To do
 
 Ideas:
-- [ ] Layouts 3 and 4 by their own keys. The core keyboard mapping does not say where their keys are, so `type` puts
-      everything that is not the same in layouts 1 and 2 on borrowed keys there. Reading the XKB map would fix it.
+- [ ] A helper process that holds the Firefox BiDi session, so a `hand` call killed with SIGKILL cannot leave Firefox
+      held (Firefox keeps a session whose connection dropped, and refuses to rejoin it). Stopping signals are held back
+      while a session is open, so only SIGKILL or a crash can do it today; the error then says to restart Firefox.
 
 Verified on the real desktop since 0.14.0:
 - [x] Shutting the computer down: `launch -- xfce4-session-logout`, then `click --match "Shut Down"` (2026-12-19).
@@ -34,15 +37,24 @@ Verified on the real desktop since 0.14.0:
 - [x] The click ripple and the fading cool-down with its countdown, seen by the owner on the real desktop (2026-12-24).
       Reading the real screen gives the picture without the compositor's overlays, so only eyes can check them there.
 
+- [x] Typing in the second layout on the real desktop: the owner added Japanese for good (`us,jp`, 2026-12-24). A line of
+      symbols that sit elsewhere on it (@ " [ ] { } ~ ^ _ \\ |) was typed into Mousepad and read back; ctrl+a worked.
+- [x] `page --into "Document content" --type` in a new Google Doc in the shared Helium (2026-12-24): the text shows in
+      the document (seen in a screenshot). It is "not verified", as Docs draws its text itself.
+
+- [x] `text --lang` in other languages (2026-12-24, after the owner installed `ind` and `rus`): an Indonesian and a
+      Russian paragraph read 37 of 37 words each, light and dark themes. Russian needs `--lang rus` or `eng+rus`;
+      plain `eng` reads none of it. The suite checks Russian where it is installed.
+
 Not verified:
-- [ ] `page --type` on big web editors (Google Docs, chat boxes built on canvas). Editable text that is not a plain
-      field is not read back.
-- [ ] Typing in the second layout on the real desktop (only `us` is set up here; tested with `us,ru` on private screens).
-- [ ] `record` on the real desktop with a real person. So far only a pretend one, on private screens.
-- [ ] Snap-packaged browsers with the shared profile (none installed here; needs `sudo snap install chromium`).
+- [ ] `record` on the real desktop with a real person. So far only a pretend one, on private screens. (Started once on
+      2026-12-24; the owner was away and it stopped at its time limit.)
+- [ ] `hand firefox` on the owner's own Firefox (a Snap): tested with a headless Firefox and a throwaway profile only,
+      as the owner's Firefox was open. It refuses while Firefox is open without the port.
+- [ ] Snap Chromium with the shared profile (not installed; the owner chose not to: Helium and Firefox are enough).
 - [ ] Super+. and the copy notice (set up outside this project) after a reboot. Both are in the saved settings and
       autostart, but the computer has not been restarted since.
-- [ ] `text` in languages other than English, and on dark themes.
+
 - [ ] Finding the session from a real cron job or MCP client (with an empty environment `hand doctor` does find the real one).
 
 ## How background typing works (0.15.0)
@@ -66,6 +78,38 @@ its place on layout 1, as a person presses ctrl+c on a Cyrillic layout. A lone k
 refused: pressed, it would type that layout's character instead. The layout is never switched. If it changes while
 typing, typing stops, as for a key pressed midway. Tests switch layouts with `XkbLockGroup` (tests/layout.py), as a
 layout switcher does: `xdotool key ISO_Next_Group` did not switch it on the private screen.
+
+## Firefox (0.18.0)
+
+Firefox 129 dropped its Chromium DevTools protocol; it speaks WebDriver BiDi on `--remote-debugging-port`, at
+`ws://127.0.0.1:PORT/session`. The message shape is the same as DevTools (`id`, `method`, `params`), so `page.rs` keeps
+one websocket client. `page` tells Firefox by the process holding the port. It opens a session (`session.new`), lists
+tabs with `browsingContext.getTree`, runs the same page scripts with `script.evaluate`, and types with
+`input.performActions` (one keyDown and keyUp per character, WebDriver key codes for named keys). Typing in Firefox
+works while its window is in the background, without focus emulation. Found on the way:
+- Firefox allows one session and keeps it when the connection drops, and refuses `/session/ID` to rejoin it. So the
+  session is always ended (`Drop`), with SIGINT, SIGTERM and SIGHUP held back meanwhile. Marionette does the same.
+- Firefox drops websocket frames masked with zeros, which Chromium takes. Frames now have a real mask.
+- Snap Firefox will not start from a process in another app's cgroup ("not a snap cgroup"): `hand firefox` starts it
+  with `systemd-run --user --scope`. It needs the real home and session bus, so on private screens the suite runs it
+  headless, with those passed in. A Snap process cannot be killed from outside (AppArmor): stop its systemd scope.
+
+## Web editors (0.18.0)
+
+`--into` finds `contenteditable`, `role=textbox` and EditContext (Monaco) elements, named by aria-label,
+aria-labelledby, aria-placeholder or data-placeholder; `--into editor` takes any editor, page ones before those in
+frames. `--nth N` picks one of several of a name. An editor is read back by its text with spaces taken out. Tested on
+the public demos of ProseMirror, CodeMirror, Quill, Lexical and Monaco (all verified), and Google Docs, which takes
+typing in a same-site frame it keeps off the screen: frames of the same site are searched, where a field needs only
+a size of its own.
+
+## Reading text (0.18.0)
+
+`ocr.rs` sends Tesseract the picture in grey. A dark picture (mean below 128) is turned light and read once with the
+usual threshold. A light one is read twice at once: the usual threshold on a smoothly enlarged picture (Triangle),
+which keeps light text on a coloured selection, and Sauvola on a sharply enlarged one (CatmullRom), which keeps small
+and greyed-out buttons. Where lines overlap, the surer reading stays. Measured on the test app (7 of 7 labels in both
+themes; before, 3 in the light one), a paragraph (65 of 65 words) and a selected file in Thunar.
 
 ## The glow (0.16.0)
 

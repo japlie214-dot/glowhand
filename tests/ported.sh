@@ -13,6 +13,16 @@ if command -v tesseract >/dev/null; then
   ok "it gives a point that can be clicked" 'read -r x y <<<"$($D text --id "$W" --match Load | sed -E "s/^\"[^\"]*\" ([0-9]+),([0-9]+) .*/\1 \2/;q")"; $D click --id "$W" --x "$x" --y "$y" >/dev/null; [[ $($D wait --id "$W" --text "all finished" --timeout 4) == APPEARED* ]]'
   ok "a region reads only that"             'out=$($D text --region 100,180,1000,40); [[ $out == *Ping* && ${out,,} != *city* ]]'
   ok "text that is not there is said so"    '[[ $($D text --id "$W" --match zebra) == NO_MATCH* ]]'
+  for theme in Adwaita Adwaita:dark; do
+    $D launch -- env GTK_THEME=$theme /usr/bin/python3 "$A" hand-theme theme.log >/dev/null; T=$(win hand-theme)
+    ok "every label is read in $theme"      'out=$($D text --id "$T"); miss=0; for w in Ping Disabled Tools fixed Load idle; do [[ $out == *\"$w\"* ]] || miss=1; done; [ $miss = 0 ] && [[ ${out,,} == *city* ]]'
+    $D close --id "$T" >/dev/null; sleep 0.5
+  done
+  if tesseract --list-langs 2>/dev/null | grep -qx rus; then
+    /usr/bin/python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk; w=Gtk.Window(title="hand-rus"); w.add(Gtk.Label(label="Настройки клавиатуры и сохранить отчёт")); w.set_default_size(500,120); w.show_all(); w.connect("destroy",Gtk.main_quit); Gtk.main()' & R=$(win hand-rus)
+    ok "another language is read with --lang"  'out=$($D text --id "$R" --lang eng+rus); [[ $out == *Настройки* && $out == *отчёт* ]]'
+    $D close --id "$R" >/dev/null
+  else echo "SKIP  reading Russian (tesseract-ocr-rus is not installed)"; fi
   ok "a missing language is explained"      '[[ $($D text --id "$W" --lang xyz 2>&1) == *TEXT_NOT_READ*tesseract-ocr-LANG* ]]'
 else echo "SKIP  tesseract is not installed"; fi
 ok "without tesseract it says what to install" '[[ $(PATH=$tmp "$(dirname "$D")/hand-x86_64" text --id "$W" 2>&1) == *NO_TESSERACT*"apt install tesseract-ocr"* ]]'

@@ -262,6 +262,37 @@ fn unshare(program: &str) {
     }
 }
 
+/// The arguments that start the user's Firefox with its remote control port, which `page` uses. Firefox from a Snap
+/// starts only in a scope of its own, as from the desktop menu, so it goes through systemd-run where that works.
+pub fn firefox_command(args: &[String]) -> R<Option<Vec<String>>> {
+    let port = crate::page::FIREFOX_PORT;
+    let listening = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), std::time::Duration::from_millis(300)).is_ok();
+    let mine = unsafe { libc::getuid() };
+    let open: Vec<u32> = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|p| p.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| std::fs::metadata(format!("/proc/{pid}")).is_ok_and(|m| std::os::unix::fs::MetadataExt::uid(&m) == mine))
+        .filter(|pid| std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| {
+            let exe = c.split(|&b| b == 0).next().map(|e| String::from_utf8_lossy(e).rsplit('/').next().unwrap_or_default().to_string()).unwrap_or_default();
+            exe == "firefox" || exe == "firefox-bin"
+        })).collect();
+    if !open.is_empty() && !listening {
+        return Err(Fail::new("FIREFOX_OPEN_WITHOUT_PORT", "Firefox is open without its remote control port, so it cannot be read or typed in")
+            .next("ask the user to close Firefox (its tabs come back if it restores the session), then run `hand firefox URL` again"));
+    }
+    let program = which("firefox").ok_or_else(|| Fail::new("NO_FIREFOX", "Firefox is not installed"))?;
+    let mut out = vec!["--".to_string()];
+    let snap = std::fs::canonicalize(&program).is_ok_and(|p| p.starts_with("/snap") || p.ends_with("snap"));
+    if snap && which("systemd-run").is_some() && !private() { out.extend(["systemd-run", "--user", "--scope", "--quiet", "--"].map(String::from)) }
+    out.push(program.to_string_lossy().into_owned());
+    // with it open already, this only opens the address there
+    if open.is_empty() { out.extend(["--remote-debugging-port".to_string(), port.to_string()]) }
+    out.extend(args.iter().filter(|a| *a != "--").cloned());
+    Ok(Some(out))
+}
+
+fn which(program: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(program)).find(|f| f.is_file()))
+}
+
 /// The arguments that start the browser with the shared profile; nothing when there was only setup to do.
 pub fn browser_command(args: &[String]) -> R<Option<Vec<String>>> {
     let program = browser()?;

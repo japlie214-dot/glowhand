@@ -59,6 +59,8 @@ if [ -n "$real" ]; then
 <title>Form</title><form onsubmit="event.preventDefault(); document.getElementById('out').textContent='submitted: '+this.q.value">
 <label>Search <input name=q></label> <label>Notes <textarea></textarea></label> <label>Secret <input type=password></label>
 <label>Fixed <input value=x readonly></label> <button>Go</button></form><p id=out>nothing yet</p>
+<div contenteditable aria-placeholder="Write a note" style="min-height:3em;border:1px solid"><p>Old line</p></div>
+<iframe style="position:absolute;top:-10000px;height:1px" srcdoc="<div contenteditable role=textbox aria-label='Hidden page text' style='width:600px'></div>"></iframe>
 H
   $D browser "file://$tmp/form.html" >/dev/null; sleep 1
   F=$($D page --port $port | awk -F'\t' '$2=="Form"{print $1}')
@@ -71,7 +73,11 @@ H
   ok "chords work, and typing replaces the selection" '$D page --port $port --tab "$F" --into Search --keys "ctrl+a" >/dev/null; [[ $($D page --port $port --tab "$F" --type again) == *verified* && $($D page --port $port --tab "$F") == *"\"Search\" =\"again\""* ]]'
   ok "typing into a tab lights the glow"  'g=$XDG_RUNTIME_DIR/glowhand/until; before=$(stat -c %Y "$g"); sleep 1.1; $D page --port $port --tab "$F" --keys end >/dev/null; [ "$(stat -c %Y "$g")" != "$before" ]'
   ok "the focus and the pointer stay where they were" '[[ $(xprop -root _NET_ACTIVE_WINDOW) == "$active" && $(xdotool getmouselocation) == "$pointer" ]]'
-  ok "a password box is refused"         '[[ $($D page --port $port --tab "$F" --into secret --type x 2>&1) == *PASSWORD_FIELD* ]]'
+  ok "an editor is found and read back"   '[[ $($D page --port $port --tab "$F" --into editor --keys "ctrl+end"; $D page --port $port --tab "$F" --type " and more ✓") == *"FOCUSED editable text \"Write a note\""*"TYPED 11 characters"*verified* ]]'
+  ok "the editor shows it"               '[[ $($D page --port $port --tab "$F") == *"Old line and more ✓"* ]]'
+  ok "two fields of one name are told apart" '[[ $($D page --port $port --tab "$F" --into e --type x 2>&1) == *SEVERAL_FIELDS*--nth* ]]'
+  ok "a box in a frame off the screen is typed into, as in Google Docs" '[[ $($D page --port $port --tab "$F" --into "hidden page" --type "in the frame") == *"FOCUSED editable text \"Hidden page text\""*"TYPED 12 characters"*verified* ]]'
+  ok "the password box is refused"         '[[ $($D page --port $port --tab "$F" --into secret --type x 2>&1) == *PASSWORD_FIELD* ]]'
   ok "so are letter keys there"          '[[ $($D page --port $port --tab "$F" --keys a 2>&1) == *PASSWORD_FIELD* ]]'
   ok "a read-only field is refused"      '[[ $($D page --port $port --tab "$F" --into fixed --type x 2>&1) == *READ_ONLY* ]]'
   ok "a wrong name lists the fields"     '[[ $($D page --port $port --tab "$F" --into nope --type x 2>&1) == *NO_SUCH_FIELD*"\"Search\", \"Notes\""* ]]'
