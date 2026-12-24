@@ -34,6 +34,19 @@ kill $p; wait $p 2>/dev/null
 a=$($D click --id $W --at 400,150); b=$($D click --id $W --at 400,150); c=$($D click --id $W --at 80,30); d=$($D click --id $W --at 400,150)
 ok "the same click to no effect twice is called stuck, and another one clears it" '! grep -q STUCK <<<"$a" && grep -q "STUCK.*2 times" <<<"$b" && ! grep -q STUCK <<<"$c$d"'
 kill $p; wait $p 2>/dev/null
+/usr/bin/python3 "$here/keys.py" keys keys.log & p=$!; W=$(win keys); sleep 0.5; $D look --id $W --plain >/dev/null
+$D click --id $W --seen "=7" >/dev/null 2>&1; sleep 0.2; ok "a button called 7 is clicked by its name" '[ "$(cat keys.log)" = "key 7" ]'
+$D click --id $W --seen 9 >/dev/null 2>&1; sleep 0.2; ok "a number beyond the list can only be a name" '[ "$(tail -1 keys.log)" = "key 9" ]'
+out=$($D click --id $W --seen 2 2>&1); sleep 0.2; ok "a number that is also a name is asked about, not guessed" 'grep -q AMBIGUOUS_CONTROL <<<"$out" && [ "$(wc -l < keys.log)" = 2 ]'
+out=$($D fill --id $W --field "Card number=4111" 2>&1); sleep 0.2; ok "a card number is not written, though the app reports its field" 'grep -q PASSWORD_FIELD <<<"$out" && ! grep -q card keys.log'
+$D move --id $W --x -45 --y 300 --width 420 --height 220 >/dev/null; sleep 0.5; before=$(wc -l < keys.log)
+n=$($D look --id $W --plain --match 9 | grep -oE '#[0-9]+$' | head -1); $D click --id $W --seen "$n" >/dev/null 2>&1; sleep 0.3
+ok "a button partly off the screen is clicked on the part that shows" '[ "$(tail -1 keys.log)" = "key 9" ] && [ "$(wc -l < keys.log)" = $((before + 1)) ]'
+kill $p; wait $p 2>/dev/null
+/usr/bin/python3 "$here/canvas.py" off off.log --light & p=$!; W=$(win off); sleep 0.5; $D move --id $W --x -150 --y 200 --width 560 --height 320 >/dev/null; sleep 0.4
+n=$($D look --id $W --plain --match red | grep -oE '#[0-9]+$' | head -1); $D click --id $W --seen "$n" >/dev/null 2>&1; sleep 0.3
+ok "a window partly off the screen: a listed number still clicks" '[ "$(tail -1 off.log)" = red ]'
+kill $p; wait $p 2>/dev/null
 $D notes --app xfce4-appfinder --add "typing narrows  the list" >/dev/null; $D notes --app xfce4-appfinder --add second >/dev/null; $D notes --app xfce4-appfinder --forget 2 >/dev/null
 out=$($D launch -- xfce4-appfinder); ok "a note on an app is shown when it is opened again" 'grep -q "NOTE 1 on xfce4-appfinder: typing narrows the list" <<<"$out" && ! grep -q second <<<"$out"'
 kill $(mine xfce4-appfinder) 2>/dev/null

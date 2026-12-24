@@ -152,12 +152,12 @@ fn hex(b: &[u8]) -> String { b.iter().map(|b| format!("{b:02x}")).collect() }
 fn bytes(p: &str) -> Vec<u8> { (0..p.len() / 2).filter_map(|i| u8::from_str_radix(p.get(i * 2..i * 2 + 2)?, 16).ok()).collect() }
 
 /// What `click --seen` needs to find a listed thing again: where it is within the window, and what it looks like.
-pub fn save(path: &std::path::Path, things: &[Thing], pic: &image::RgbImage) {
+pub fn save(path: &std::path::Path, things: &[Thing], pic: &image::RgbImage, (dx, dy): (i32, i32)) {
     let text: String = things.iter().map(|t| {
         let r = &t.area;
         let print = hex(&spots::print_of(pic, r));
         let core = spots::drawing(pic, r);
-        format!("{}\t{},{},{},{}\t{print}\t{}\t{}\t{}\t{}\n", t.kind, r.x, r.y, r.w, r.h, t.name.replace(['\t', '\n'], " "), core.w, core.h, hex(&spots::print_of(pic, &core)))
+        format!("{}\t{},{},{},{}\t{print}\t{}\t{}\t{}\t{}\n", t.kind, r.x + dx, r.y + dy, r.w, r.h, t.name.replace(['\t', '\n'], " "), core.w, core.h, hex(&spots::print_of(pic, &core)))
     }).collect();
     let _ = std::fs::write(path, text);
 }
@@ -239,7 +239,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hand-look-{}", std::process::id()));
         let pic = image::RgbImage::from_fn(100, 40, |x, _| image::Rgb([x as u8 * 2; 3]));
         let t = Thing { kind: "box".into(), name: "Go\ton".into(), area: r(-4, 5, 30, 20), note: String::new() };
-        save(&dir, std::slice::from_ref(&t), &pic);
+        save(&dir, std::slice::from_ref(&t), &pic, (0, 0));
         let (back, print, _) = recall(&dir, 1).unwrap_or_else(|e| panic!("{}", e.code));
         let none = [recall(&dir, 0), recall(&dir, 2)].iter().all(|r| r.is_err());
         let _ = std::fs::remove_file(&dir);

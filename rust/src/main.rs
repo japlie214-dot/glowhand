@@ -48,7 +48,8 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   look    --id ID [--match W] [--marks] [--plain] [--changes] | --name N=NAME
                                        everything clickable in one numbered list, whatever the app: its controls, what
                                        the picture shows (box, icon) and words; --marks draws the numbers on a picture;
-                                       `click|hover --seen N` uses one, `--seen NAME` looks and clicks in one go;
+                                       `click|hover --seen N` uses one, `--seen NAME` looks and clicks in one go
+                                       (`\"=7\"` for something called 7);
                                        --name keeps a name for an icon, known again from then on in that app;
                                        --changes tells only what came and went since the last look;
                                        --plain skips reading words, for speed
@@ -704,7 +705,15 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     refuse_claude(s, w)?;
     let asked = a.need("seen")?;
     if asked.trim().is_empty() { return Err(Fail::new("MISSING_VALUE", "--seen needs a number from `look`, or a name")) }
-    let Ok(n) = asked.trim_start_matches('#').parse::<usize>() else {
+    let list = glow::dir().join(format!("seen-{w}"));
+    // "=7" is always a name and "#7" always a number; a bare 7 is the number, unless something is called 7
+    let mut number = if asked.starts_with('=') { None } else { asked.trim_start_matches('#').parse::<usize>().ok() };
+    let listed = if number.is_some() && !asked.starts_with('#') { look::all(&list).unwrap_or_default() } else { vec![] };
+    if listed.iter().enumerate().any(|(i, t)| t.name.trim() == asked.trim() && Some(i + 1) != number) {
+        if number > Some(listed.len()) { number = None } else { return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{asked} is a number in the list and the name of something else")).next(format!("--seen \"#{asked}\" for the number, --seen \"={asked}\" for the name"))) }
+    }
+    let Some(n) = number else {
+        let asked = asked.strip_prefix('=').unwrap_or(asked);
         // reading is the slow part, and an icon with a name does not need it
         for read in [false, true] {
             let v = view_of(s, w, read)?;
@@ -721,7 +730,7 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         }
         return Err(Fail::new("CONTROL_NOT_FOUND", format!("nothing seen in the window is called {asked:?}")));
     };
-    let (thing, print, _) = look::recall(&glow::dir().join(format!("seen-{w}")), n)?;
+    let (thing, print, _) = look::recall(&list, n)?;
     let c = s.content(w)?;
     let (at, pic) = s.picture(c, None)?;
     // the list counts from the window's corner, and a window partly off the screen has less of a picture
@@ -759,6 +768,10 @@ fn view_of(s: &X, w: u32, read: bool) -> R<View> {
     });
     let exposed = reported.iter().filter(|t| t.kind != "label").count();
     let mut things = look::merge(reported, &plain, &spots, &lines);
+    // of what is partly off the screen, the part that shows is the part to click
+    let (pw, ph) = (pic.width() as i32, pic.height() as i32);
+    for t in things.iter_mut() { let r = t.area; let (x, y) = (r.x.max(0), r.y.max(0)); t.area = Rect { x, y, w: (r.x + r.w).min(pw) - x, h: (r.y + r.h).min(ph) - y }; }
+    things.retain(|t| t.area.w > 2 && t.area.h > 2);
     look::Memory::of(&app_of(s, w)).recognise(&pic, &mut things);
     if read { look::name_the_rest(&pic, &mut things, unit) }
     for t in things.iter_mut().filter(|t| t.name.is_empty() && matches!(t.kind.as_str(), "box" | "icon")) {
@@ -775,7 +788,7 @@ fn reported(s: &X, w: u32, area: &Rect, at: &Rect) -> (Vec<look::Thing>, Vec<Rec
     let leaves: Vec<_> = nodes.iter().filter(|n| kind_of(&n.role).is_some()).map(|n| n.rect).collect();
     for n in &nodes {
         let (x, y, wd, h) = n.rect;
-        if wd <= 1 || h <= 1 || !area.has(x + wd / 2, y + h / 2) { continue }
+        if wd <= 1 || h <= 1 || !(area.has(x + wd / 2, y + h / 2) || at.x > area.x && area.has(at.x + 1, y + h / 2) && x < at.x && at.x < x + wd) { continue }
         let place = within(n.rect);
         let Some(kind) = kind_of(&n.role) else {
             if n.role == "label" && !n.name.is_empty() && !leaves.iter().any(|c| is_within(n.rect, *c)) {
@@ -812,7 +825,9 @@ fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
     let before = look::all(&list);
     let v = view_of(s, w, a.get("plain").is_none() && ocr::installed())?;
     let _ = std::fs::create_dir_all(glow::dir());
-    look::save(&list, &v.things, &v.pic);
+    // counted from the window's corner, which is not the picture's where the window is partly off the screen
+    let c = s.content(w)?;
+    look::save(&list, &v.things, &v.pic, (v.at.x - c.x, v.at.y - c.y));
     if let (true, Some(before)) = (a.get("changes").is_some(), before) {
         let (gone, new) = look::changes(&before, &v.things);
         for t in &gone { println!("- {} {}", t.kind, if t.name.is_empty() { "?".into() } else { format!("{:?}", t.name) }) }

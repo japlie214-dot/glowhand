@@ -28,6 +28,7 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
 }
 
 fn one(s: &X, w: u32, name: &str, value: &str) -> R<()> {
+    refuse_secret(name)?;
     let bare = |t: &str| t.trim().trim_end_matches(':').replace('_', "").to_lowercase();
     if let Ok((ax, nodes)) = access(s, w) {
         // the field itself, or the label it goes by
@@ -65,11 +66,16 @@ fn box_of<'a>(label: &Rect, boxes: impl Iterator<Item = &'a Rect>) -> Option<Rec
     boxes.filter(|b| b.w > label.h * 2 && b.h >= label.h && b.h <= label.h * 5 + 20).filter_map(|b| Some((right(b).or_else(|| below(b))?, *b))).min_by_key(|p| p.0).map(|p| p.1)
 }
 
-fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<()> {
+/// Whatever the app says a field is, its name may tell that it is not ours to write.
+fn refuse_secret(name: &str) -> R<()> {
     let secret = name.to_lowercase();
     if ["password", "passcode", "pin", "cvv", "cvc", "card number", "secret", "token"].iter().any(|p| secret.split(|c: char| !c.is_alphanumeric()).any(|t| t == *p) || p.contains(' ') && secret.contains(p)) {
         return Err(Fail::new("PASSWORD_FIELD", "this tool does not write passwords or card numbers").next("ask the user to type it"));
     }
+    Ok(())
+}
+
+fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<()> {
     if !ocr::installed() { return Err(Fail::new("CONTROL_NOT_FOUND", format!("the app reports no field named {name:?}, and without tesseract its picture cannot be read"))) }
     let v = view_of(s, w, true)?;
     let bare = |t: &str| t.trim().trim_end_matches([':', '*', ' ']).to_lowercase();
