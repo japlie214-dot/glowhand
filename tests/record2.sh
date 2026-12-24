@@ -17,6 +17,6 @@ ok "a file is known by its written name"    'grep -q "double-clicked “words.tx
 ok "the file that was made is named"        'grep -q "/work/joined.txt" brief'
 ok "what was typed is not in there"         '! grep -q gamma brief && ! grep -rq gamma ~/.local/state/glowhand/recordings'
 quit mousepad; draft; ./draft.sh " delta" two.txt > ran 2>&1; rc=$?; sleep 0.3
-ok "the draft makes the other file"         '[ $rc = 0 ] && [ "$(cat ~/work/two.txt)" = "$(printf "alpha beta\n delta")" ] || { cat ran; false; }'
+ok "the draft makes the other file"         '[ $rc = 0 ] && [ "$(cat ~/work/two.txt)" = "$(printf "alpha beta\n delta")" ] || { cat ran; cat brief; grep -E "HAND" draft.sh; ls ~/work; false; }'
 quit mousepad
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

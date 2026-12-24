@@ -391,6 +391,19 @@ fn take_closing(steps: &mut [Step], s: &mut Step) {
     for o in steps { if let Some(i) = o.closed.iter().position(|&c| c == s.win) { s.closed.push(o.closed.remove(i)); } }
 }
 
+/// A window that has steps, is gone and was never listed: its last step closed it.
+fn unseen_closings(steps: &mut [Step], alive: &[u32], now: &[u32]) -> bool {
+    let told: Vec<u32> = steps.iter().flat_map(|s| s.closed.iter().copied()).collect();
+    let mut any = false;
+    for i in (0..steps.len()).rev() {
+        let w = steps[i].win;
+        if w == 0 || now.contains(&w) || alive.contains(&w) || told.contains(&w) || steps[i + 1..].iter().any(|s| s.win == w) { continue }
+        steps[i].closed.push(w);
+        any = true;
+    }
+    any
+}
+
 /// Whether the words read at a point are this control's, letter case and marks aside.
 fn may_be(read: &str, name: &str) -> bool {
     let bare = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
@@ -713,6 +726,8 @@ impl Watcher {
             if let Some(l) = self.r.steps.last_mut() { l.closed.extend(used); }
             save(&self.r);
         }
+        // one that opened and closed without a quiet moment in between was never seen here, but its steps tell of it
+        if unseen_closings(&mut self.r.steps, &self.alive, &now) { save(&self.r) }
         self.alive = now;
     }
     /// Keep a fresh idea of what is under the pointer, at most a fifth of the time, so that a click that closes its
@@ -883,6 +898,16 @@ mod tests {
         assert_eq!(named("Create", &names), None); // two of them
         assert_eq!(named("", &names), None);
         assert_eq!(named("os", &["New", "Close"]), None);
+    }
+    #[test]
+    fn a_dialog_that_came_and_went_unseen_was_closed_by_its_last_step() {
+        let of = |win: u32| Step { win, ..Default::default() };
+        let mut steps = vec![of(1), of(7), of(7), of(1), of(0)];
+        assert!(unseen_closings(&mut steps, &[1], &[1]));
+        assert_eq!(steps.iter().map(|s| s.closed.clone()).collect::<Vec<_>>(), [vec![], vec![], vec![7], vec![], vec![]]);
+        assert!(!unseen_closings(&mut steps, &[1], &[1]), "told once");
+        // one that was listed is told of the ordinary way
+        assert!(!unseen_closings(&mut [of(3)], &[3], &[]));
     }
     #[test]
     fn a_menu_item_is_known_wherever_its_row_is_clicked() {
