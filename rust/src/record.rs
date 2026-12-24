@@ -97,7 +97,7 @@ pub fn command(a: &[String]) -> R<()> {
         Some("start") => start(&value("--name").unwrap_or_else(|| "Recorded task".into()), &value("--goal").unwrap_or_default(), value("--minutes").map_or(Ok(LIMIT_MIN), |m| m.parse().map_err(|_| usage()))?),
         Some("wait") => finished(secs.unwrap_or(100)),
         Some("stop") | Some("cancel") if !going() => Err(Fail::new("NOT_RECORDING", "nothing is being recorded").next("`hand record list` shows finished recordings")),
-        Some("stop") => { let _ = std::fs::write(control("record.stop"), "stop"); finished(45) }
+        Some("stop") => { let _ = std::fs::write(control("record.stop"), "stop"); finished(95) }
         Some("cancel") => {
             let _ = std::fs::write(control("record.stop"), "cancel");
             for _ in 0..200 { if !going() { println!("CANCELLED nothing was kept"); return Ok(()) } sleep(100); }
@@ -460,6 +460,8 @@ impl Watcher {
         let item = |me: &Watcher, h: &(usize, usize)| p.popup.is_none() || me.snaps[h.0].nodes[h.1].role.contains("menu");
         let before = find(self, true);
         if let Some(h) = before.filter(|h| item(self, h)) { return Some(h) }
+        // when the recorder is behind, a picture taken for an earlier click is closer to this one than a new one would be
+        if let Some(h) = find(self, false).filter(|h| item(self, h)) { return Some(h) }
         self.look(seen);
         find(self, false).or(if p.popup.is_some() { None } else { before })
     }
@@ -585,7 +587,9 @@ impl Watcher {
             let found = found.filter(|h| { let n = &self.snaps[h.0].nodes[h.1]; !(n.role == "menu" && n.name.trim().is_empty()) });
             if let Some((si, ni)) = found {
                 hit = self.aim(&self.snaps[si], ni);
-                if ["check", "switch", "toggle"].iter().any(|r| hit.role.contains(r)) { hit.value = if self.snaps[si].on[ni] { "off" } else { "on" }.into(); }
+                // seen before the click it was the other way round; seen well after it, it is as the click left it
+                let after = self.snaps[si].at > p.at + Duration::from_millis(300);
+                if ["check", "switch", "toggle"].iter().any(|r| hit.role.contains(r)) { hit.value = if self.snaps[si].on[ni] == after { "on" } else { "off" }.into(); }
                 if hit.role.starts_with("radio") { hit.value = "on".into(); }
                 node = Some(ni); snap_at = Some(self.snaps[si].at);
             } else if crate::ocr::installed() {
@@ -870,7 +874,7 @@ pub fn watch(a: &[String]) -> R<()> {
     // naming what was clicked takes time, so on a busy computer the recorder runs behind the person: what they did
     // before stopping is still on its way, and is kept, until the input has been quiet for a moment
     let catch_up = Instant::now();
-    while catch_up.elapsed() < Duration::from_secs(30) {
+    while catch_up.elapsed() < Duration::from_secs(90) {
         match rx.recv_timeout(Duration::from_millis(500)) { Ok(ev) => w.handle(ev), Err(_) => break }
     }
     w.flush();
