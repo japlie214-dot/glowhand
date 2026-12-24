@@ -35,18 +35,38 @@ a=$($D click --id $W --at 400,150); b=$($D click --id $W --at 400,150); c=$($D c
 ok "the same click to no effect twice is called stuck, and another one clears it" '! grep -q STUCK <<<"$a" && grep -q "STUCK.*2 times" <<<"$b" && ! grep -q STUCK <<<"$c$d"'
 kill $p; wait $p 2>/dev/null
 /usr/bin/python3 "$here/keys.py" keys keys.log & p=$!; W=$(win keys); sleep 0.5; $D look --id $W --plain >/dev/null
-$D click --id $W --seen "=7" >/dev/null 2>&1; sleep 0.2; ok "a button called 7 is clicked by its name" '[ "$(cat keys.log)" = "key 7" ]'
-$D click --id $W --seen 9 >/dev/null 2>&1; sleep 0.2; ok "a number beyond the list can only be a name" '[ "$(tail -1 keys.log)" = "key 9" ]'
+$D click --id $W --seen "=71" >/dev/null 2>&1; sleep 0.2; ok "a button called 71 is clicked by its name" '[ "$(cat keys.log)" = "key 71" ]'
+$D click --id $W --seen 93 >/dev/null 2>&1; sleep 0.2; ok "a number beyond the list can only be a name" '[ "$(tail -1 keys.log)" = "key 93" ]'
 out=$($D click --id $W --seen 2 2>&1); sleep 0.2; ok "a number that is also a name is asked about, not guessed" 'grep -q AMBIGUOUS_CONTROL <<<"$out" && [ "$(wc -l < keys.log)" = 2 ]'
 out=$($D fill --id $W --field "Card number=4111" 2>&1); sleep 0.2; ok "a card number is not written, though the app reports its field" 'grep -q PASSWORD_FIELD <<<"$out" && ! grep -q card keys.log'
+list=$($D tree --id $W --compact)
+ok "a switch and a field without a name go by the label beside or above" 'grep -q "toggle \"Night light\"" <<<"$list" && grep -q "input \"Street\"" <<<"$list"'
+$D fill --id $W --field "Night light=on" --field "Street=Main 4" >/dev/null 2>&1; $D click --id $W --match "High Contrast" >/dev/null 2>&1; sleep 0.2
+ok "and are filled in by it; a name of two lines is clicked by its first" '[ "$(tail -3 keys.log | paste -sd" ")" = "night 1 street Main 4 two" ]'
+out=$($D fill --id $W --field "Card-number=4111" 2>&1); ok "a card number however it is spelled" 'grep -q PASSWORD_FIELD <<<"$out"'
 $D move --id $W --x -45 --y 300 --width 420 --height 220 >/dev/null; sleep 0.5; before=$(wc -l < keys.log)
-n=$($D look --id $W --plain --match 9 | grep -oE '#[0-9]+$' | head -1); $D click --id $W --seen "$n" >/dev/null 2>&1; sleep 0.3
-ok "a button partly off the screen is clicked on the part that shows" '[ "$(tail -1 keys.log)" = "key 9" ] && [ "$(wc -l < keys.log)" = $((before + 1)) ]'
+n=$($D look --id $W --plain --match 93 | grep -oE '#[0-9]+$' | head -1); $D click --id $W --seen "$n" >/dev/null 2>&1; sleep 0.3
+ok "a button partly off the screen is clicked on the part that shows" '[ "$(tail -1 keys.log)" = "key 93" ] && [ "$(wc -l < keys.log)" = $((before + 1)) ]'
 kill $p; wait $p 2>/dev/null
 /usr/bin/python3 "$here/canvas.py" off off.log --light & p=$!; W=$(win off); sleep 0.5; $D move --id $W --x -150 --y 200 --width 560 --height 320 >/dev/null; sleep 0.4
 n=$($D look --id $W --plain --match red | grep -oE '#[0-9]+$' | head -1); $D click --id $W --seen "$n" >/dev/null 2>&1; sleep 0.3
 ok "a window partly off the screen: a listed number still clicks" '[ "$(tail -1 off.log)" = red ]'
 kill $p; wait $p 2>/dev/null
+# cut off at the top, where the panel lies over it: what shows can be clicked, what the panel hides is refused by name
+/usr/bin/python3 "$here/canvas.py" top top.log --light & p=$!; W=$(win top); sleep 0.4; $D move --id $W --x 300 --y -40 --width 560 --height 320 >/dev/null; sleep 0.4
+$D look --id $W >/dev/null; $D click --id $W --seen "Reset for free" >/dev/null 2>&1; sleep 0.2; ok "a window cut off at the top is clicked where it shows" '[ "$(tail -1 top.log)" = reset ]'
+n=$($D look --id $W --plain --match red | grep -oE '#[0-9]+$' | head -1); out=$($D click --id $W --seen "$n" 2>&1); sleep 0.2
+ok "and under the panel nothing is clicked by mistake" '[ "$(tail -1 top.log)" = red ] || ! grep -q "LOOKS_DIFFERENT\|CLICKED" <<<"$out" || { echo "$out"; false; }'
+kill $p; wait $p 2>/dev/null
+# another window over it: `look` sees what is underneath, and the click brings it up
+/usr/bin/python3 "$here/canvas.py" under under.log --light & p=$!; U=$(win under); $D move --id $U --x 300 --y 200 --width 560 --height 320 >/dev/null
+/usr/bin/python3 "$here/canvas.py" over over.log --dark & q=$!; O=$(win over); $D move --id $O --x 420 --y 180 --width 560 --height 320 >/dev/null; $D focus --id $O >/dev/null; sleep 0.4
+n=$($D look --id $U --plain --match green | grep -oE '#[0-9]+$' | head -1); $D click --id $U --seen "$n" > cov 2>&1; sleep 0.3
+ok "a number from a window that another one covers" '[ "$(tail -1 under.log)" = green ] && [ ! -s over.log ] || { cat cov; false; }'
+# the same two, the one below asked for by its point while the other one is kept above it: nothing goes to the wrong one
+xprop -id $O -f _NET_WM_STATE 32a -set _NET_WM_STATE _NET_WM_STATE_ABOVE 2>/dev/null; wmctrl -i -r $O -b add,above 2>/dev/null; sleep 0.3; $D focus --id $U >/dev/null 2>&1; : > over.log
+$D click --id $U --x 500 --y 300 >/dev/null 2>&1; sleep 0.2; ok "a stranger's window on top gets no click meant for the one below" '[ ! -s over.log ]'
+kill $p $q; wait $p $q 2>/dev/null
 $D notes --app xfce4-appfinder --add "typing narrows  the list" >/dev/null; $D notes --app xfce4-appfinder --add second >/dev/null; $D notes --app xfce4-appfinder --forget 2 >/dev/null
 out=$($D launch -- xfce4-appfinder); ok "a note on an app is shown when it is opened again" 'grep -q "NOTE 1 on xfce4-appfinder: typing narrows the list" <<<"$out" && ! grep -q second <<<"$out"'
 kill $(mine xfce4-appfinder) 2>/dev/null

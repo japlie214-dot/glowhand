@@ -168,7 +168,7 @@ impl X {
         self.tell_wm(w, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0])?;
         for _ in 0..40 { sleep(25); if self.active() == w { sleep(150); return Ok(()) } }
         let a = self.active();
-        if a != 0 && a != w && self.pid(a) == self.pid(w) {
+        if a != 0 && a != w && self.pid(w) != 0 && self.pid(a) == self.pid(w) {
             return Err(Fail::new("DIALOG_IN_FRONT", format!("window {w} is blocked by its own dialog; nothing was sent"))
                 .found(format!("in front: {a} ({:?})", self.title(a)))
                 .next(format!("deal with the dialog first: tree --id {a} --compact")));
@@ -273,8 +273,11 @@ impl X {
         if under == 0 || under == w || under == self.top(w) { return Ok(()) }
         // a menu or dialog of the same program, or a popup that does not say whose it is
         let pid = self.pid(w);
-        let owner = self.windows().into_iter().find(|&o| self.top(o) == under).unwrap_or(under);
-        if self.pid(owner) == pid || self.pid(owner) == 0 { return Ok(()) }
+        let window = self.windows().into_iter().find(|&o| self.top(o) == under);
+        let owner = window.unwrap_or(under);
+        // a whole window that does not say whose it is may be a stranger's: only a dialog of this one will do
+        let known = pid != 0 && self.pid(owner) == pid;
+        if known || self.prop32(owner, "WM_TRANSIENT_FOR").contains(&w) || window.is_none() && self.pid(owner) == 0 { return Ok(()) }
         Err(Fail::new("COVERED", format!("another window came up over {px},{py}; nothing was pressed"))
             .found(format!("on top: {owner} ({:?})", self.title(owner))).next("look with `shot`, deal with that window, then try again"))
     }
@@ -513,7 +516,8 @@ impl X {
         let list: Vec<u32> = self.c.get_property(false, self.root, a, AtomEnum::ANY, 0, 1024).ok()?.reply().ok()?.value32()?.collect();
         let (g, pid) = (self.geometry(w).ok()?, self.pid(w));
         let at = list.iter().position(|&o| o == w)?;
-        list[at + 1..].iter().copied().find(|&o| self.pid(o) != pid && !self.minimized(o)
+        // a window that does not say whose it is (Tk) may be anybody's
+        list[at + 1..].iter().copied().find(|&o| (pid == 0 || self.pid(o) != pid) && !self.minimized(o)
             && self.c.get_window_attributes(o).ok().and_then(|c| c.reply().ok()).map(|a| a.map_state == MapState::VIEWABLE).unwrap_or(false)
             && self.outer(o).map(|r| r.x < g.x + g.w && g.x < r.x + r.w && r.y < g.y + g.h && g.y < r.y + r.h).unwrap_or(false))
     }

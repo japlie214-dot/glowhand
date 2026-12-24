@@ -68,8 +68,14 @@ fn box_of<'a>(label: &Rect, boxes: impl Iterator<Item = &'a Rect>) -> Option<Rec
 
 /// Whatever the app says a field is, its name may tell that it is not ours to write.
 fn refuse_secret(name: &str) -> R<()> {
-    let secret = name.to_lowercase();
-    if ["password", "passcode", "pin", "cvv", "cvc", "card number", "secret", "token"].iter().any(|p| secret.split(|c: char| !c.is_alphanumeric()).any(|t| t == *p) || p.contains(' ') && secret.contains(p)) {
+    // "Card-number", "card_number" and "CardNumber" are one name; the short ones only count as a word of their own
+    let mut spaced = String::new();
+    let mut last = ' ';
+    for c in name.chars() { if c.is_uppercase() && last.is_lowercase() { spaced.push(' ') } spaced.push(if c.is_alphanumeric() { c } else { ' ' }); last = c; }
+    let spaced = spaced.to_lowercase();
+    let joined: String = spaced.split_whitespace().collect();
+    if spaced.split_whitespace().any(|t| ["pin", "cvv", "cvc", "csc", "secret", "token", "otp", "iban"].contains(&t))
+        || ["password", "passwort", "passcode", "passphrase", "cardnumber", "cardno", "creditcard", "debitcard", "securitycode", "accountnumber", "apikey", "katasandi"].iter().any(|p| joined.contains(p)) {
         return Err(Fail::new("PASSWORD_FIELD", "this tool does not write passwords or card numbers").next("ask the user to type it"));
     }
     Ok(())
@@ -101,6 +107,11 @@ fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn secrets_are_known_however_they_are_written() {
+        for n in ["Card number", "Card-number", "card_number", "CardNumber", "Credit card no.", "PIN", "Your PIN:", "New Password", "API key", "CVV2 / CVC"] { assert!(refuse_secret(n).is_err(), "{n}") }
+        for n in ["Name", "Pinned", "Postcard text", "Spinning", "Opinion", "Number of cards"] { assert!(refuse_secret(n).is_ok(), "{n}") }
+    }
     #[test]
     fn a_label_has_the_box_beside_it_or_else_below() {
         let r = |x, y, w, h| Rect { x, y, w, h };

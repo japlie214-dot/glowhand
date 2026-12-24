@@ -87,6 +87,7 @@ step where clicking is three. The list holds only what the app publishes, so a m
 none.
 
 ## Loop
+`begin` lists the windows and the front one's controls, with points and #numbers: start from those.
 `windows` > `tree --compact` > act > `wait` > check with `--changes`, `tree --match` or `shot`. Read the full `tree`
 only when you need the text on a window: it can be ten times longer.
 

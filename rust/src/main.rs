@@ -32,7 +32,7 @@ use x::{sleep, Rect, X};
 
 pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinates are screen pixels.
   doctor                               check this machine
-  begin | end                          hold / release control (blue glow)
+  begin | end                          hold / release control (blue glow); begin lists the windows and the front one's controls
   launch -- PROGRAM [ARGS]             open an app, only after the warning has been shown; its menu name works too
   apps    [--match W]                  the apps in the application menu
   screen  start [WxH] | stop | status | -- CMD   a second screen, to work in parallel; CMD runs on it
@@ -378,7 +378,8 @@ fn read_access(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
         };
         return Err(f);
     };
-    let nodes = a.nodes(root, (g.x, g.y, g.w));
+    let mut nodes = a.nodes(root, (g.x, g.y, g.w));
+    borrow_names(&mut nodes);
     Ok((a, nodes))
 }
 
@@ -414,6 +415,29 @@ fn tree(s: &X, w: u32, a: &Args) -> R<()> {
     }
     Ok(())
 }
+
+/// A field or a switch without a name goes by the label beside it, as a person reads it: the nearest one in its row with
+/// no other control in between, before it or else after it; for a field also the one right above.
+fn borrow_names(nodes: &mut [a11y::Node]) {
+    // a number beside a field is a value, and a long text an explanation: neither is what it is called
+    let words = |n: &a11y::Node| n.role == "label" && n.name.chars().filter(|c| c.is_alphabetic()).count() >= 2 && n.name.chars().count() <= 60 && n.rect.2 > 1 && n.rect.3 > 1;
+    let control = |n: &a11y::Node| kind_of(&n.role).is_some_and(|k| k != "row") && n.rect.2 > 1;
+    let mut names = vec![];
+    for (i, n) in nodes.iter().enumerate() {
+        let (x, y, w, h) = n.rect;
+        if !n.name.trim().is_empty() || w <= 1 || !matches!(kind_of(&n.role), Some("input" | "toggle" | "check" | "combo" | "spin" | "slider")) || h > 120 { continue }
+        let row = |o: &a11y::Node| { let m = o.rect.1 + o.rect.3 / 2; m >= y && m < y + h };
+        let free = |from: i32, to: i32| !nodes.iter().any(|o| control(o) && row(o) && o.rect.0 >= from && o.rect.0 + o.rect.2 <= to && !std::ptr::eq(o, n));
+        let before = nodes.iter().filter(|o| words(o) && row(o) && o.rect.0 + o.rect.2 <= x + 4 && free(o.rect.0 + o.rect.2, x)).min_by_key(|o| x - o.rect.0 - o.rect.2);
+        let after = || nodes.iter().filter(|o| words(o) && row(o) && o.rect.0 + 4 >= x + w && o.rect.0 - x - w < 40 && free(x + w, o.rect.0)).min_by_key(|o| o.rect.0 - x - w);
+        let above = || nodes.iter().filter(|o| kind_of(&n.role) == Some("input") && words(o) && o.rect.1 + o.rect.3 <= y + 4 && y - o.rect.1 - o.rect.3 < o.rect.3 && o.rect.0 < x + w && x < o.rect.0 + o.rect.2).max_by_key(|o| o.rect.1);
+        if let Some(l) = before.or_else(after).or_else(above) { names.push((i, l.name.trim().trim_end_matches(':').to_string())) }
+    }
+    for (i, name) in names { nodes[i].name = name }
+}
+
+/// What a control is called for short: its first line, without the marks of menus and forms.
+fn short_name(n: &str) -> String { n.trim().lines().next().unwrap_or("").trim().trim_end_matches(['…', ':']).trim_end_matches("...").trim().to_lowercase() }
 
 fn is_within(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool { a.0 >= b.0 && a.1 >= b.1 && a.0 + a.2 <= b.0 + b.2 && a.1 + a.3 <= b.1 + b.3 }
 
@@ -488,8 +512,8 @@ fn compact(s: &X, w: u32, a: &Args, ax: &A11y, nodes: &[a11y::Node], want: Optio
         let bare = |l: &str| l.rsplit_once(" #").map(|p| p.0.to_string()).unwrap_or_else(|| l.to_string());
         let old: std::collections::HashSet<String> = before.lines().map(bare).collect();
         let new: std::collections::HashSet<String> = lines.iter().map(|l| bare(l)).collect();
-        for l in before.lines().filter(|l| !new.contains(&bare(l))) { println!("- {l}") }
-        for l in lines.iter().filter(|l| !old.contains(&bare(l))) { println!("+ {l}") }
+        let news: Vec<String> = before.lines().filter(|l| !new.contains(&bare(l))).map(|l| format!("- {l}")).chain(lines.iter().filter(|l| !old.contains(&bare(l))).map(|l| format!("+ {l}"))).collect();
+        for l in &news { println!("{l}") }
         if old == new { println!("NO_CHANGES in controls since the last --compact (plain text is not listed: use --match or shot)") }
         return Ok(());
     }
@@ -549,7 +573,12 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     let captions: Vec<_> = if role.is_some() { vec![] } else { all.iter().filter(|n| name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)) && is_caption(n, &all)).map(|n| n.obj).collect() };
     let near: Vec<String> = all.iter().filter(|n| !n.name.is_empty() && name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)) && !captions.contains(&n.obj))
         .take(10).map(|n| format!("{} {:?}", n.role, n.name)).collect();
-    let mut hits: Vec<a11y::Node> = all.into_iter().filter(|n| !captions.contains(&n.obj) && name.as_ref().is_none_or(|m| n.name.trim().to_lowercase() == *m) && role.map(|r| r == n.role).unwrap_or(true)).collect();
+    let fits = |n: &a11y::Node, exact: bool| !captions.contains(&n.obj) && role.map(|r| r == n.role).unwrap_or(true) && name.as_ref().is_none_or(|m| if exact { n.name.trim().to_lowercase() == *m } else { short_name(&n.name) == short_name(m) });
+    // the whole name first; else its first line, as a row in a list may have a second one below it
+    let exact = all.iter().any(|n| fits(n, true));
+    let mut hits: Vec<a11y::Node> = all.into_iter().filter(|n| fits(n, exact)).collect();
+    // a control and the label it goes by have one name: the control is meant
+    if role.is_none() && hits.iter().filter(|n| kind_of(&n.role).is_some()).count() == 1 { hits.retain(|n| kind_of(&n.role).is_some()) }
     let name = name.unwrap_or_else(|| format!("(any {})", role.unwrap_or_default()));
     if let Some(k) = nth.filter(|&k| k <= hits.len()) { hits = vec![hits.swap_remove(k - 1)]; }
     if hits.len() != 1 {
@@ -732,14 +761,19 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     };
     let (thing, print, _) = look::recall(&list, n)?;
     let c = s.content(w)?;
-    let (at, pic) = s.picture(c, None)?;
-    // the list counts from the window's corner, and a window partly off the screen has less of a picture
-    let there = Rect { x: thing.area.x + c.x - at.x, y: thing.area.y + c.y - at.y, w: thing.area.w, h: thing.area.h };
-    if !spots::alike(&print, &spots::print_of(&pic, &there)) {
+    // on the screen or in the window's own picture: a panel or another window may lie over it, and one just brought up is
+    // not drawn yet. What still covers the spot when it is to be pressed is found and named by the click itself
+    let own = || s.own_pixmap(w, c).and_then(|p| s.picture(c, Some(p)).ok());
+    let same = |(at, pic): &(Rect, image::RgbImage)| {
+        // the list counts from the window's corner, and a window partly off the screen has less of a picture
+        let there = Rect { x: thing.area.x + c.x - at.x, y: thing.area.y + c.y - at.y, w: thing.area.w, h: thing.area.h };
+        spots::alike(&print, &spots::print_of(pic, &there))
+    };
+    if !same(&s.picture(c, None)?) && !own().is_some_and(|p| same(&p)) {
         return Err(Fail::new("LOOKS_DIFFERENT", format!("#{n} ({} {:?}) no longer looks as it did when listed, so nothing was sent", thing.kind, thing.name))
             .next(format!("list again with `look --id {w}` and use the new number")));
     }
-    Ok((at.x + there.x + there.w / 2, at.y + there.y + there.h / 2))
+    Ok((c.x + thing.area.x + thing.area.w / 2, c.y + thing.area.y + thing.area.h / 2))
 }
 
 /// What an app is called, to remember its icons by: the class of its window, which stays the same from run to run, or
@@ -1110,6 +1144,20 @@ fn is_read() -> bool {
 fn is_caret(r: &x::Rect) -> bool { r.w <= 2 * STEP && r.h <= 48 && r.h >= 2 * r.w }
 
 /// What the input just sent did, as far as it shows within 0.4 s, so that a click that did nothing is noticed at once.
+/// What is on the screen, for whoever has just taken control: every window, and the front one's controls.
+fn orient(s: &X) {
+    let all = listing(s);
+    let app = |w: u32| std::fs::read_to_string(format!("/proc/{}/comm", s.pid(w))).map(|c| c.trim().to_string()).unwrap_or_default();
+    for (w, g, t) in &all { if !matches!(app(*w).as_str(), "xfdesktop" | "xfce4-panel") { println!("{w}\t{}\t{t}\t{}", g.text(), app(*w)) } }
+    let front = s.active();
+    if !all.iter().any(|o| o.0 == front) { return }
+    println!("In front: {front}. Its controls:");
+    if let Ok((ax, nodes)) = access(s, front) {
+        let a = Args { cmd: "tree".into(), opt: HashMap::from([("max".to_string(), "40".to_string())]) };
+        let _ = compact(s, front, &a, &ax, &nodes, None);
+    } else { println!("it reports none: `look --id {front} --marks` shows and lists what can be clicked") }
+}
+
 /// Whether anything was seen to happen.
 fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
     let Some(before) = kept_look(w, false) else { return true };
@@ -1326,6 +1374,7 @@ fn dispatch(a: &Args) -> R<()> {
     if cmd == "begin" {
         X::open()?; glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
         println!("IN_CONTROL (call end when finished)");
+        if let Ok(s) = X::open() { orient(&s) }
         return Ok(());
     }
     match cmd {
