@@ -495,7 +495,12 @@ pub fn act(port: u16, tab: Option<usize>, into: Option<&str>, nth: usize, text: 
     if into.is_some() { println!("FOCUSED {}", f.what) }
     if text.is_some() || presses.iter().any(|p| p.2) {
         if f.secret { return Err(Fail::new("PASSWORD_FIELD", format!("the focused {} is for a password, card number or one-time code, so nothing was typed", f.what)).next("ask the user to type it")) }
+    }
+    // a letter key outside a field is the page's shortcut (k plays a video); only text needs a field
+    if text.is_some() {
         if !matches!(f.kind.as_str(), "field" | "editable") { return Err(Fail::new("NOT_A_FIELD", format!("the focus is on {}, which takes no text, so nothing was typed", f.what)).next("name the field with --into")) }
+    }
+    if text.is_some() || (presses.iter().any(|p| p.2) && f.kind == "field") {
         if f.read_only { return Err(Fail::new("READ_ONLY", format!("the focused {} cannot be changed, so nothing was typed", f.what))) }
     }
     if let Some(text) = text {

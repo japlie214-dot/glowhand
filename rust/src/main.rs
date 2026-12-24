@@ -34,7 +34,8 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   screen  start [WxH] | stop | status | -- CMD   a second screen, to work in parallel; CMD runs on it
   screen  view                         show the second screen live in a window on the user's (view only)
   browser [--unshare] [URL]            the Chromium browser you and the user share: one profile, port 9222
-  firefox [URL]                        the user's Firefox, opened with port 9223 so `page` can read and type in it
+  firefox [URL]                        the user's Firefox with port 9223, so `page` can read and type in it, until it
+                                       is restarted; sites see it as automated meanwhile
   windows                              list windows with ids
   find    (--app A | --title T) [--dialog] [--not ID,ID] [--timeout S]   the id of one window, waiting for it to open; nothing else is printed
   tree    --id ID [--compact [--changes]] [--match W] [--max N]

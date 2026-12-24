@@ -284,7 +284,11 @@ pub fn firefox_command(args: &[String]) -> R<Option<Vec<String>>> {
     if snap && which("systemd-run").is_some() && !private() { out.extend(["systemd-run", "--user", "--scope", "--quiet", "--"].map(String::from)) }
     out.push(program.to_string_lossy().into_owned());
     // with it open already, this only opens the address there
-    if open.is_empty() { out.extend(["--remote-debugging-port".to_string(), port.to_string()]) }
+    if open.is_empty() {
+        out.extend(["--remote-debugging-port".to_string(), port.to_string()]);
+        // tested: with the port open, Firefox sets navigator.webdriver on every page, which bot checks look for
+        println!("NOTE tell the user: while Firefox runs with this port, every site it opens is told it is automated (navigator.webdriver), even while they browse themselves, and some sites may block or challenge it. Restarting Firefox normally ends it. For everyday browsing with you, the shared browser (`hand browser`) does not do this.");
+    }
     out.extend(args.iter().filter(|a| *a != "--").cloned());
     Ok(Some(out))
 }

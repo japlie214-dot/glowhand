@@ -63,8 +63,10 @@ and its cookies use Chromium's basic password store. Use another browser for acc
 `hand browser --unshare` puts the menu back.
 
 **Firefox** can be read and typed in too: `hand firefox URL` opens your own Firefox with WebDriver BiDi on port 9223
-(close Firefox first; it works as a Snap). The same warning applies: while it runs that way, any program of your user
-can control it. `hand page` uses port 9223 when the shared Chromium is not open. Firefox's own controls (menus,
+(close Firefox first; it works as a Snap). While it runs that way, any program of your user can control it, and **every site
+it opens is told it is automated** (`navigator.webdriver` is true, even while you browse yourself), so some sites may
+block or challenge it. Restarting Firefox normally ends both. The shared Chromium browser does not do this: started
+with glowhand's options, it reports `navigator.webdriver` false, so it is the one to browse in day to day. `hand page` uses port 9223 when the shared Chromium is not open. Firefox's own controls (menus,
 tabs) stay out of reach of `tree` when it is a Snap, as AppArmor blocks accessibility there.
 
 ## Requirements

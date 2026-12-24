@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.18.0)
+# glowhand: summary and to-do (at 0.18.1)
 
 ## Summary
 
@@ -19,6 +19,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.16.0 | A ripple where each click lands; the glow is on for anything that changes the screen; it fades out with a countdown instead of blinking |
 | 0.17.0 | `type` and `key` work while the second keyboard layout is on |
 | 0.18.0 | Firefox through WebDriver BiDi (`hand firefox`); rich web editors and Google Docs; layouts 3 and 4; `text` reads dark themes and selections |
+| 0.18.1 | Letter keys reach a page as its shortcuts (`k` plays a YouTube video); `hand firefox` warns that sites see Firefox as automated |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -90,6 +91,10 @@ works while its window is in the background, without focus emulation. Found on t
 - Firefox allows one session and keeps it when the connection drops, and refuses `/session/ID` to rejoin it. So the
   session is always ended (`Drop`), with SIGINT, SIGTERM and SIGHUP held back meanwhile. Marionette does the same.
 - Firefox drops websocket frames masked with zeros, which Chromium takes. Frames now have a real mask.
+- With the port open, Firefox sets `navigator.webdriver` true on every page, for as long as it runs, and shows a
+  striped address bar with a robot icon; Helium with glowhand's options reports false (both checked 2026-12-24). So
+  Firefox gets the port only when asked (`hand firefox`), never from its menu icon. An always-ready version was built
+  and taken out again the same day, before release, for this reason: sites could block the owner as a bot.
 - Snap Firefox will not start from a process in another app's cgroup ("not a snap cgroup"): `hand firefox` starts it
   with `systemd-run --user --scope`. It needs the real home and session bus, so on private screens the suite runs it
   headless, with those passed in. A Snap process cannot be killed from outside (AppArmor): stop its systemd scope.
