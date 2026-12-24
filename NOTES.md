@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.16.0)
+# glowhand: summary and to-do (at 0.17.0)
 
 ## Summary
 
@@ -17,13 +17,15 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.14.0 | `record`: the user does a task once, and it becomes a script; clicks by name twice as fast |
 | 0.15.0 | `page --into --type --keys` types into a browser tab in the background, through DevTools (from conux `devtools.rs`) |
 | 0.16.0 | A ripple where each click lands; the glow is on for anything that changes the screen; it fades out with a countdown instead of blinking |
+| 0.17.0 | `type` and `key` work while the second keyboard layout is on |
 
-Last checks for 0.16.0: 40 unit tests and 221 suite checks passed (nine parts side by side, about 70 s).
+Last checks for 0.17.0: 41 unit tests and 226 suite checks passed (nine parts side by side, about 70 s).
 
 ## To do
 
 Ideas:
-- [ ] Typing while the second keyboard layout is active. It is refused today, also for someone who always uses it.
+- [ ] Layouts 3 and 4 by their own keys. The core keyboard mapping does not say where their keys are, so `type` puts
+      everything that is not the same in layouts 1 and 2 on borrowed keys there. Reading the XKB map would fix it.
 
 Verified on the real desktop since 0.14.0:
 - [x] Shutting the computer down: `launch -- xfce4-session-logout`, then `click --match "Shut Down"` (2026-12-19).
@@ -35,6 +37,7 @@ Verified on the real desktop since 0.14.0:
 Not verified:
 - [ ] `page --type` on big web editors (Google Docs, chat boxes built on canvas). Editable text that is not a plain
       field is not read back.
+- [ ] Typing in the second layout on the real desktop (only `us` is set up here; tested with `us,ru` on private screens).
 - [ ] `record` on the real desktop with a real person. So far only a pretend one, on private screens.
 - [ ] Snap-packaged browsers with the shared profile (none installed here; needs `sudo snap install chromium`).
 - [ ] Super+. and the copy notice (set up outside this project) after a reboot. Both are in the saved settings and
@@ -52,6 +55,17 @@ counts. `--keys` sends `Input.dispatchKeyEvent`. Symbols that depend on the layo
 Password, card-number and one-time-code fields are refused, judged by `type=password` and the `autocomplete` value.
 The checks that the port is this user's and the browser is on this screen are the same as for reading.
 It takes the glow all the same (since 0.16.0): the tab may be the one the person is typing in.
+
+## Keyboard layouts (0.17.0)
+
+The core keyboard mapping lists layout 1 in columns 0 and 1 and layout 2 in columns 2 and 3, and repeats there a key
+that is the same in both (Return, Shift, digits). `x.rs` reads the layout in use from the state mask and looks each
+character up in its columns. A character the layout lacks goes on a borrowed spare key, as before, and a borrowed key
+types the same in every layout. Shortcuts (`key` with Ctrl, Alt or Super) take the key in the layout in use, or else
+its place on layout 1, as a person presses ctrl+c on a Cyrillic layout. A lone key that is only on layout 1 is
+refused: pressed, it would type that layout's character instead. The layout is never switched. If it changes while
+typing, typing stops, as for a key pressed midway. Tests switch layouts with `XkbLockGroup` (tests/layout.py), as a
+layout switcher does: `xdotool key ISO_Next_Group` did not switch it on the private screen.
 
 ## The glow (0.16.0)
 

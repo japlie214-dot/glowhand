@@ -91,6 +91,8 @@ only when you need the text on a window: it can be ten times longer.
   (`set`, `press`, `--direct`) only when the ordinary way fails or cannot reach, and say that you did.
 - `tree` coordinates go straight into `click`; for screenshot pixels use the formula `shot` prints.
 - `type`, `paste` and `set` read the field back and say whether it was verified. None of them presses Enter.
+- `type` works in whatever keyboard layout the user has switched on, and never switches it. In a second layout,
+  shortcuts like ctrl+c go by the key's place, as a person presses them.
 - An app that `tree` cannot read, a canvas or a picture: `text` gives each line with its point to click. Letters can be
   misread, so check with `shot` before relying on a number or a name.
 - Start menu: click its taskbar button, then `type` into the menu window `windows` lists.

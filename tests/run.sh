@@ -71,6 +71,17 @@ clear_text; focus_view
 ok "several special characters stay distinct" '$D type --id "$W" --text "→✓★→✓★ ∑∂→" >/dev/null; sleep 0.3; [[ $(last) == *"→✓★→✓★ ∑∂→"* ]]'
 xdotool keydown shift; out=$($D type --id "$W" --text nope 2>&1); xdotool keyup shift
 ok "typing is refused while a key is held"  '[[ $out == *KEYBOARD_BUSY* && $out == *"nothing was sent"* ]]'
+
+# a second keyboard layout, switched on: Russian after English
+setxkbmap -layout us,ru -option ''; sleep 0.3; /usr/bin/python3 "$here/layout.py" 2 >/dev/null; sleep 0.2
+clear_text
+ok "typing works in the second layout"     '[[ $($D type --id "$W" --text "hello Привет 123 !?") == *verified* ]] && sleep 0.3 && [[ $(last) == *"hello Привет 123 !?"* ]]'
+ok "shortcuts work there by the key's place" '$D key --id "$W" --keys "ctrl+a" >/dev/null; $D type --id "$W" --text "x" >/dev/null; sleep 0.3; [[ $(last) == "text '"'"'x'"'"'" ]]'
+ok "a lone key off the layout is refused"  '[[ $($D key --id "$W" --keys q 2>&1) == *KEY_NOT_ON_LAYOUT*"no key was sent"* ]]'
+ok "and the layout is left as it was"      '[ "$(/usr/bin/python3 "$here/layout.py")" = 2 ]'
+out=$($D type --id "$W" --text "abcdefghijklmnopqrstuvwxyz0123456789" 2>&1 & sleep 0.15; /usr/bin/python3 "$here/layout.py" 1 >/dev/null; wait)
+ok "a layout change midway stops typing"   '[[ $out == *KEYBOARD_CHANGED_MIDSEND*"layout changed to layout 1"* ]]'
+setxkbmap -layout us -option ''; sleep 0.3
 ok "refusal says nothing was sent"        '[[ $($D click --id "$W" --x -5 --y -5 2>&1) == *"Effect: nothing was sent"* ]]'
 
 held(){ /usr/bin/python3 -c 'import gi; gi.require_version("Gdk","3.0"); from gi.repository import Gdk; d=Gdk.Display.get_default(); p=d.get_default_seat().get_pointer(); print(int(bool(d.get_default_screen().get_root_window().get_device_position(p)[3] & Gdk.ModifierType.BUTTON1_MASK)))'; }

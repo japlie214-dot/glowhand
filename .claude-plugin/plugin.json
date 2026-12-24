@@ -1,6 +1,6 @@
 {
   "name": "glowhand",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "Let an agent see and operate an Xfce/X11 desktop, with a visible glow while it is in control. Show it a task once and it drafts a script that repeats it.",
   "mcpServers": {
     "hand": {

@@ -278,7 +278,7 @@ impl X {
     pub fn taken_by_desktop(&self, syms: &[u32]) -> bool {
         let Ok(map) = self.keymap() else { return false };
         let Some((&last, held)) = syms.split_last() else { return false };
-        let Some((code, shifted)) = Self::lookup(&map, last) else { return false };
+        let Some((code, shifted)) = Self::shortcut_key(&map, last, self.group().unwrap_or(0)) else { return false };
         let mut mask = if shifted { ModMask::SHIFT } else { ModMask::from(0u16) };
         for m in held { mask |= match m { 0xffe1 => ModMask::SHIFT, 0xffe3 => ModMask::CONTROL, 0xffe9 => ModMask::M1, 0xffeb => ModMask::M4, _ => return false } }
         let grab = self.c.grab_key(false, self.root, mask, code, GrabMode::ASYNC, GrabMode::ASYNC);
@@ -309,23 +309,38 @@ impl X {
         let m = x(x(self.c.get_keyboard_mapping(min, max - min + 1), "reading the keyboard layout")?.reply(), "reading the keyboard layout")?;
         Ok((min, m.keysyms_per_keycode, m.keysyms))
     }
-    /// keycode and whether Shift is needed; None if the layout has no such key
-    fn lookup(map: &(u8, u8, Vec<u32>), sym: u32) -> Option<(u8, bool)> {
+    /// keycode and whether Shift is needed, in keyboard layout `group` (0 is the first); None if that layout has no
+    /// such key. The core mapping lists layout 1 in columns 0 and 1, layout 2 in 2 and 3, and repeats a key that is
+    /// the same in both. Layouts 3 and 4 cannot be told apart there: only keys that are the same in layouts 1 and 2
+    /// are trusted for them, and the rest is typed on borrowed keys.
+    fn lookup(map: &(u8, u8, Vec<u32>), sym: u32, group: u8) -> Option<(u8, bool)> {
         let per = map.1 as usize;
-        for col in 0..2.min(per) {
-            if let Some(i) = map.2.chunks(per).position(|k| k[col] == sym) { return Some((map.0 + i as u8, col == 1)) }
+        let (first, neutral_only) = match group { 0 => (0, false), 1 if per >= 4 => (2, false), 1 => (0, false), _ => (0, true) };
+        for col in [first, first + 1].into_iter().filter(|&c| c < per) {
+            let found = map.2.chunks(per).position(|k| k[col] == sym && (!neutral_only || per < 4 || k[0..2] == k[2..4]));
+            if let Some(i) = found { return Some((map.0 + i as u8, col == first + 1)) }
         }
         None
+    }
+    /// The keyboard layout in use, 0 for the first.
+    pub fn group(&self) -> R<u8> {
+        let p = x(x(self.c.query_pointer(self.root), "reading the keyboard layout")?.reply(), "reading the keyboard layout")?;
+        Ok(((u16::from(p.mask) >> 13) & 3) as u8)
+    }
+    /// A key for a shortcut: in the layout in use, or else where it is on the first layout, as a person would press
+    /// ctrl+c on a Cyrillic layout.
+    fn shortcut_key(map: &(u8, u8, Vec<u32>), sym: u32, group: u8) -> Option<(u8, bool)> {
+        Self::lookup(map, sym, group).or_else(|| Self::lookup(map, sym, 0))
     }
     /// Hold these keys down, or let them go (in reverse order). Anything held is released if we are stopped.
     pub fn hold(&self, syms: &[u32], down: bool) -> R<()> {
         if syms.is_empty() { return Ok(()) }
         if down { self.check_keyboard()?; }
-        let map = self.keymap()?;
+        let (map, group) = (self.keymap()?, self.group()?);
         let mut codes = vec![];
         for &s in syms {
-            let (code, shifted) = Self::lookup(&map, s).ok_or_else(|| Fail::new("KEY_NOT_ON_LAYOUT", format!("keysym {s:#x} is not on the current keyboard layout")))?;
-            if shifted && !syms.contains(&0xffe1) { if let Some((shift, _)) = Self::lookup(&map, 0xffe1) { if !codes.contains(&shift) { codes.push(shift) } } }
+            let (code, shifted) = Self::shortcut_key(&map, s, group).ok_or_else(|| Fail::new("KEY_NOT_ON_LAYOUT", format!("keysym {s:#x} is not on the current keyboard layout")))?;
+            if shifted && !syms.contains(&0xffe1) { if let Some((shift, _)) = Self::lookup(&map, 0xffe1, group) { if !codes.contains(&shift) { codes.push(shift) } } }
             if !codes.contains(&code) { codes.push(code) }
         }
         if !down { codes.reverse(); }
@@ -335,12 +350,20 @@ impl X {
     /// Press the last keysym while holding the ones before it.
     pub fn chord(&self, syms: &[u32]) -> R<()> {
         self.check_keyboard()?;
-        let map = self.keymap()?;
+        let (map, group) = (self.keymap()?, self.group()?);
         let mut codes = vec![];
+        // without Ctrl, Alt or Super a key types its character, so its place on the first layout would type another
+        let shortcut = syms.iter().any(|s| matches!(s, 0xffe3 | 0xffe4 | 0xffe9 | 0xffea | 0xffeb | 0xffec));
+        if let Some(&last) = syms.last().filter(|_| !shortcut) {
+            if Self::lookup(&map, last, group).is_none() && Self::lookup(&map, last, 0).is_some() {
+                return Err(Fail::new("KEY_NOT_ON_LAYOUT", format!("that key is not on keyboard layout {}, which is in use, so it would type something else; no key was sent", group + 1))
+                    .next("type characters with `type`, which works in any layout"));
+            }
+        }
         for (i, &s) in syms.iter().enumerate() {
-            let (code, shift) = Self::lookup(&map, s).ok_or_else(|| Fail::new("KEY_NOT_ON_LAYOUT", format!("keysym {s:#x} is not on the current keyboard layout"))
+            let (code, shift) = Self::shortcut_key(&map, s, group).ok_or_else(|| Fail::new("KEY_NOT_ON_LAYOUT", format!("keysym {s:#x} is not on the current keyboard layout"))
                 .next("use `type` or `paste` for text; `key` is for shortcuts and named keys"))?;
-            if shift && i == syms.len() - 1 && !syms[..i].contains(&0xffe1) { if let Some((sh, _)) = Self::lookup(&map, 0xffe1) { codes.push(sh) } }
+            if shift && i == syms.len() - 1 && !syms[..i].contains(&0xffe1) { if let Some((sh, _)) = Self::lookup(&map, 0xffe1, group) { codes.push(sh) } }
             codes.push(code);
         }
         for &k in &codes { self.fake(KEY_PRESS_EVENT, k, 0, 0)?; }
@@ -355,7 +378,7 @@ impl X {
         let mask = u16::from(p.mask);
         let Some(why) = keyboard_busy(mask) else { return Ok(()) };
         Err(Fail::new("KEYBOARD_BUSY", format!("{why}, so keys would mean something else; no key was sent"))
-            .next("the person may be typing: wait, or ask them to release it or switch to their first layout; `set` writes a field without keys"))
+            .next("the person may be typing: wait, or ask them to release it; `set` writes a field without keys"))
     }
     /// Caps Lock would invert the case of typed letters: switch it off and say whether it was on.
     fn caps_off(&self) -> R<bool> {
@@ -365,7 +388,7 @@ impl X {
         Ok(on)
     }
     fn tap_caps(&self) -> R<()> {
-        if let Some((code, _)) = Self::lookup(&self.keymap()?, 0xffe5) { self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?; sleep(30); }
+        if let Some((code, _)) = Self::lookup(&self.keymap()?, 0xffe5, self.group()?) { self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?; sleep(30); }
         Ok(())
     }
     pub fn type_text(&self, w: Window, text: &str) -> R<usize> {
@@ -379,11 +402,11 @@ impl X {
     /// Characters not on the layout each get their own free keycode for the whole text: a key that changes
     /// meaning while its events are still queued is how toolkits end up typing the wrong character.
     fn type_chars(&self, w: Window, text: &str) -> R<usize> {
-        let map = self.keymap()?;
+        let (map, group) = (self.keymap()?, self.group()?);
         let spares: Vec<u8> = map.2.chunks(map.1 as usize).enumerate().rev()
             .filter(|(_, k)| k.iter().all(|&s| s == 0)).map(|(i, _)| map.0 + i as u8).collect();
         let mut used = std::collections::HashMap::new();
-        let r = self.type_each(w, text, &map, &spares, &mut used);
+        let r = self.type_each(w, text, &map, group, &spares, &mut used);
         let back = self.restore_spares(&mut used);
         r.and_then(|n| back.map(|_| n))
     }
@@ -397,8 +420,8 @@ impl X {
         used.clear();
         Ok(())
     }
-    fn type_each(&self, w: Window, text: &str, map: &(u8, u8, Vec<u32>), spares: &[u8], used: &mut std::collections::HashMap<u32, u8>) -> R<usize> {
-        let shift = Self::lookup(map, 0xffe1).map(|k| k.0).unwrap_or(50);
+    fn type_each(&self, w: Window, text: &str, map: &(u8, u8, Vec<u32>), group: u8, spares: &[u8], used: &mut std::collections::HashMap<u32, u8>) -> R<usize> {
+        let shift = Self::lookup(map, 0xffe1, group).map(|k| k.0).unwrap_or(50);
         let total = text.chars().count();
         for (n, ch) in text.chars().enumerate() {
             if self.active() != w {
@@ -408,12 +431,14 @@ impl X {
                     .next(format!("take a `shot`, then send only the remaining {} characters; do not resend the whole text", total - n)));
             }
             // the person may have pressed a modifier or changed the layout since the start
-            if let Err(e) = self.check_keyboard() {
-                return Err(Fail::new("KEYBOARD_CHANGED_MIDSEND", format!("after {n} of {total} characters: {}; typing stopped", e.what))
+            let changed = self.check_keyboard().err().map(|e| e.what)
+                .or_else(|| self.group().ok().filter(|&g| g != group).map(|g| format!("the keyboard layout changed to layout {}", g + 1)));
+            if let Some(why) = changed {
+                return Err(Fail::new("KEYBOARD_CHANGED_MIDSEND", format!("after {n} of {total} characters: {why}; typing stopped"))
                     .next(format!("take a `shot`, then send only the remaining {} characters; do not resend the whole text", total - n)));
             }
             let sym = match ch as u32 { 9 => 0xff09, c @ 0x20..=0x7e | c @ 0xa0..=0xff => c, c => 0x0100_0000 | c };
-            let (code, shifted) = match Self::lookup(map, sym) {
+            let (code, shifted) = match Self::lookup(map, sym, group) {
                 Some(found) => found,
                 None => {
                     if !used.contains_key(&sym) {
@@ -542,23 +567,34 @@ impl X {
     }
 }
 
-/// Why keys would not mean what they say, from the core state mask: another layout, or a held modifier.
+/// Why keys would not mean what they say, from the core state mask: a held modifier. The layout is no reason:
+/// keys are looked up in the one in use.
 fn keyboard_busy(mask: u16) -> Option<String> {
-    let group = (mask >> 13) & 3;
     let held: Vec<&str> = [(1, "Shift"), (4, "Control"), (8, "Alt"), (64, "Super"), (128, "AltGr")].iter()
         .filter(|(bit, _)| mask & bit != 0).map(|(_, n)| *n).collect();
-    if group == 0 && held.is_empty() { return None }
-    Some(if held.is_empty() { format!("keyboard layout {} is active", group + 1) } else { format!("{} is being held down", held.join(" + ")) })
+    (!held.is_empty()).then(|| format!("{} is being held down", held.join(" + ")))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::keyboard_busy;
+    use super::{keyboard_busy, X};
     #[test]
-    fn locks_do_not_block_typing_but_modifiers_and_layouts_do() {
+    fn locks_and_layouts_do_not_block_typing_but_modifiers_do() {
         assert_eq!(keyboard_busy(0), None);
         assert_eq!(keyboard_busy(2 | 16), None); // Caps Lock, Num Lock
+        assert_eq!(keyboard_busy(1 << 13), None); // the second layout
         assert_eq!(keyboard_busy(1 | 4).unwrap(), "Shift + Control is being held down");
-        assert_eq!(keyboard_busy(1 << 13).unwrap(), "keyboard layout 2 is active");
+    }
+    #[test]
+    fn keys_are_found_in_the_layout_in_use() {
+        // us,ru as the X server lists it: q/й, a/ф, Return the same in both
+        let map = (24u8, 4u8, vec![0x71, 0x51, 0x6ca, 0x6ea,  0xff0d, 0, 0xff0d, 0,  0x61, 0x41, 0x6c6, 0x6e6]);
+        assert_eq!(X::lookup(&map, 0x71, 0), Some((24, false)));
+        assert_eq!(X::lookup(&map, 0x71, 1), None, "q is not on the Russian layout");
+        assert_eq!(X::lookup(&map, 0x6ea, 1), Some((24, true)), "Й is Shift on the q key");
+        assert_eq!(X::lookup(&map, 0xff0d, 1), Some((25, false)));
+        assert_eq!(X::lookup(&map, 0xff0d, 2), Some((25, false)), "Return is the same everywhere");
+        assert_eq!(X::lookup(&map, 0x61, 2), None, "a third layout is unknown for keys that differ");
+        assert_eq!(X::shortcut_key(&map, 0x61, 1), Some((26, false)), "ctrl+a where a is on the first layout");
     }
 }
