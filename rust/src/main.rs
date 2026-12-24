@@ -930,10 +930,11 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
         if let Some((_, p)) = here { return said(p, "without scrolling".into()) }
     }
     if !ocr::installed() { return Err(Fail::new("NO_ACCESSIBILITY", format!("{words:?} is not among the controls the app reports, and Tesseract, which reads pictures, is not installed")).next("scroll with --amount and look with `shot`")) }
-    let read = || -> R<Vec<Named>> {
-        let (at, pic) = s.picture(c, None)?;
+    let photo = || s.picture(c, None);
+    let reading = |(at, pic): (x::Rect, image::RgbImage)| -> R<Vec<Named>> {
         Ok(ocr::read(&pic, "eng")?.iter().map(|l| { let r = ocr::around(ocr::matching(l, &want).unwrap_or(l)); (ocr::joined(l), at.x + r.x + r.w / 2, at.y + r.y + r.h / 2) }).collect())
     };
+    let read = || photo().and_then(&reading);
     // a part of a word is not what was asked for, and is only told of when nothing better came
     let part = std::cell::RefCell::new(None);
     let hits = |lines: &[Named]| match meant(lines, &want) {
@@ -942,25 +943,72 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
     };
     let mut lines = read()?;
     if let Some(p) = hits(&lines) { return said(p, "without scrolling".into()) }
-    let (mut turns, mut notches) = (0, 2);
+    let (mut turns, mut notches, mut steps, mut each) = (0, 2, 0, 1);
     for down in [true, false] {
         let mut still = 0;
-        loop {
-            if start.elapsed().as_secs() > 75 { return Err(Fail::new("NOT_FOUND_YET", format!("{words:?} did not show in 75 s of scrolling")).next("run it again to go on, or use the app's own search")) }
+        if !down && turns < 0 {
+            // back to where it began in one go: what is below has been read
             on_target(s, w, px, py)?;
-            let before = look(s, w);
-            for _ in 0..notches { s.click(if down { 5 } else { 4 })?; sleep(12); }
-            turns += if down { -notches } else { notches };
-            // some apps glide on for a while: go on when it stands still
-            let mut last = look(s, w);
-            for _ in 0..12 { sleep(60); let now = look(s, w); let same = matches!((&last, &now), (Some(a), Some(b)) if difference(a, b).is_empty()); last = now; if same { break } }
-            let moved = match (&before, &last) { (Some(a), Some(b)) => difference(a, b).iter().any(|r| !is_caret(r)), _ => true };
-            if !moved { still += 1; if still >= 2 { break } continue }
-            still = 0;
-            let now = read()?;
-            if let Some(p) = hits(&now) { return said(p, format!("after scrolling {turns}")) }
-            notches = page(&lines, &now, notches, c.h);
-            lines = now;
+            for i in 0..-turns { if i % 20 == 19 { on_target(s, w, px, py)?; } s.wheel(4)?; sleep(6); }
+            turns = 0;
+            sleep(400);
+            lines = read()?;
+            if let Some(p) = hits(&lines) { return said(p, "where it began, after a look further down".into()) }
+        }
+        let turn = |up: bool, n: i32| -> R<()> {
+            for i in 0..n { if i % 20 == 0 { on_target(s, w, px, py)?; } s.wheel(if up { 4 } else { 5 })?; sleep(if n > 12 { 6 } else { 12 }); }
+            Ok(())
+        };
+        // some apps glide on for a while: go on when it stands still
+        let settled = || { let mut last = look(s, w); for _ in 0..12 { sleep(60); let now = look(s, w); let same = matches!((&last, &now), (Some(a), Some(b)) if difference(a, b).is_empty()); last = now; if same { break } } last };
+        let differs = |a: &Option<Look>, b: &Option<Look>| match (a, b) { (Some(a), Some(b)) => difference(a, b).iter().any(|r| !is_caret(r)), _ => true };
+        // reading takes longer than scrolling: up to three pictures are read side by side while it goes on
+        let found = std::thread::scope(|scope| -> R<Option<i32>> {
+            let mut reads = std::collections::VecDeque::new();
+            let mut ended = false;
+            loop {
+                if start.elapsed().as_secs() > 75 { return Err(Fail::new("NOT_FOUND_YET", format!("{words:?} did not show in 75 s of scrolling")).next("run it again to go on, or use the app's own search")) }
+                if !ended {
+                    let before = look(s, w);
+                    turn(!down, notches)?;
+                    let mut last = settled();
+                    if !differs(&before, &last) {
+                        still += 1;
+                        // at the end a list may be loading more
+                        for _ in 0..if down && still == 1 { 12 } else { 0 } { sleep(100); last = look(s, w); if differs(&before, &last) { break } }
+                        ended = still >= 2;
+                    } else {
+                        still = 0;
+                        turns += if down { -notches } else { notches };
+                        let shot = photo()?;
+                        reads.push_back((turns, notches, scope.spawn(|| reading(shot))));
+                    }
+                }
+                // the first ones tell how far a notch goes, so they are waited for
+                while let Some(true) = reads.front().map(|r: &(i32, i32, std::thread::ScopedJoinHandle<_>)| ended || steps < 2 || reads.len() >= 3 || r.2.is_finished()) {
+                    let Some((at, by, job)) = reads.pop_front() else { break };
+                    let now: Vec<Named> = job.join().unwrap_or_else(|_| Err(Fail::new("OCR_FAILED", "reading the picture failed")))?;
+                    if hits(&now).is_some() { return Ok(Some(at)) }
+                    notches = page(&lines, &now, by, c.h, &mut each);
+                    lines = now;
+                    steps += 1;
+                }
+                if ended && reads.is_empty() { return Ok(None) }
+            }
+        })?;
+        if let Some(at) = found {
+            // back to where it was seen. At the end of a list the last notches moved it only a little, so as many back go
+            // too far: from there on, step by step, until it is in sight again
+            turn(at > turns, (at - turns).abs())?;
+            turns = at;
+            for _ in 0..8 {
+                settled();
+                lines = read()?;
+                if let Some(p) = hits(&lines) { return said(p, format!("after scrolling {turns}")) }
+                turn(!down, notches)?;
+                turns += if down { -notches } else { notches };
+            }
+            return Err(Fail::new("LOST_AGAIN", format!("{words:?} was in sight while scrolling, and then not found again: the list may have changed")).next("look with `shot`, or run it again"));
         }
     }
     let f = Fail::new("WORDS_NOT_SEEN", format!("{words:?} did not show anywhere from the top to the end"));
@@ -969,8 +1017,9 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
 }
 
 /// How many notches of the wheel turn most of a page, from how far lines that stayed on the picture have moved. When
-/// none stayed it was too many: nothing may be passed over unread.
-fn page(before: &[Named], now: &[Named], notches: i32, height: i32) -> i32 {
+/// none stayed it was too many: nothing may be passed over unread. `most` keeps the farthest a notch has gone: at the end of
+/// a list the wheel turns further than the list, which says nothing about how far it goes when more has loaded.
+fn page(before: &[Named], now: &[Named], notches: i32, height: i32, most: &mut i32) -> i32 {
     let mut by: Vec<i32> = now.iter().filter(|n| n.0.chars().count() > 3).filter_map(|n| {
         let mut same = before.iter().filter(|b| b.0 == n.0);
         let one = same.next()?;
@@ -978,9 +1027,9 @@ fn page(before: &[Named], now: &[Named], notches: i32, height: i32) -> i32 {
     }).collect();
     if by.is_empty() { return (notches / 2).max(1) }
     by.sort_unstable();
-    let each = (by[by.len() / 2] / notches).max(1);
+    *most = (by[by.len() / 2] / notches).max(*most);
     // the part that scrolls is smaller than the window, by how much is not known
-    (height / 2 / each).clamp(1, 12)
+    (height / 2 / *most).clamp(1, 12)
 }
 
 fn app_of(s: &X, w: u32) -> String {
@@ -1912,7 +1961,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             s.hold(&mods, true)?;
             let done: R<()> = (0..steps).try_for_each(|i| {
                 if i > 0 && i % 5 == 0 { on_target(s, w, px, py)?; } // a popup may have opened under the pointer
-                s.click(button)?; sleep(20); Ok(())
+                s.wheel(button)?; sleep(20); Ok(())
             });
             s.hold(&mods, false)?; done?;
             println!("SCROLLED {}{}", steps * n.signum(), if steps < n.abs() { " (capped at 100 per command)" } else { "" });
@@ -2114,10 +2163,12 @@ mod tests {
         let at = |lines: &[(&str, i32)]| lines.iter().map(|l| (l.0.to_string(), 0, l.1)).collect::<Vec<Named>>();
         let before = at(&[("Amber Morning", 100), ("Basin Morning", 140), ("Cedar Morning", 180), ("Shuffle", 500)]);
         // two notches moved the list 80 points, the bar at the bottom stayed: half of 480 points is 6 notches
-        assert_eq!(page(&before, &at(&[("Cedar Morning", 100), ("Delta Morning", 140), ("Shuffle", 500)]), 2, 480), 6);
+        assert_eq!(page(&before, &at(&[("Cedar Morning", 100), ("Delta Morning", 140), ("Shuffle", 500)]), 2, 480, &mut 1), 6);
+        // the last turn of a list moves it only a little, and is no reason for a larger step
+        assert_eq!(page(&before, &at(&[("Cedar Morning", 170), ("Basin Morning", 130)]), 6, 480, &mut 40), 6);
         // nothing stayed: too far, so less
-        assert_eq!(page(&before, &at(&[("Umber Evening", 100)]), 6, 480), 3);
-        assert_eq!(page(&before, &at(&[]), 1, 480), 1);
+        assert_eq!(page(&before, &at(&[("Umber Evening", 100)]), 6, 480, &mut 1), 3);
+        assert_eq!(page(&before, &at(&[]), 1, 480, &mut 1), 1);
     }
     #[test]
     fn a_whole_name_counts_before_a_part() {

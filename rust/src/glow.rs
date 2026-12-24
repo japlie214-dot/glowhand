@@ -153,12 +153,14 @@ fn capture_lock(block: bool) -> Option<fs::File> {
 }
 
 /// Takes the glow out of the picture: keep the result until the screen has been read.
-pub fn out_of_picture(s: &X) -> Option<fs::File> {
+pub fn out_of_picture(s: &X, area: &crate::x::Rect) -> Option<fs::File> {
     let held = capture_lock(true);
     let mut hid = false;
     for w in s.c.query_tree(s.root).ok().and_then(|c| c.reply().ok()).map(|t| t.children).unwrap_or_default() {
         let shown = s.c.get_window_attributes(w).ok().and_then(|c| c.reply().ok()).is_some_and(|a| a.map_state == MapState::VIEWABLE);
-        if shown && s.title(w) == TITLE { let _ = s.c.unmap_window(w); hid = true; }
+        // only what lies over the picture: hiding costs time, and flickers
+        let over = || s.geometry(w).map_or(true, |g| g.x < area.x + area.w && area.x < g.x + g.w && g.y < area.y + area.h && area.y < g.y + g.h);
+        if shown && s.title(w) == TITLE && over() { let _ = s.c.unmap_window(w); hid = true; }
     }
     if hid {
         let _ = s.c.get_input_focus().ok().and_then(|c| c.reply().ok());
