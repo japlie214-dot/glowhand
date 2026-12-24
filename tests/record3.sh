@@ -10,7 +10,7 @@ $D record start --name "New folder" >/dev/null
 tap "$T" File; tap "$T" "Create Folder..."; Q=$($D find --app thunar --dialog --timeout 5); sleep 0.4; xdotool key ctrl+a; keys alpha; tap "$Q" Create; sleep 0.5; $D record stop > brief
 ok "a folder is made by name"               '[ -d ~/work/alpha ] && grep -q "“File › Create Folder...”" brief || { ls ~/work; cat brief; false; }'
 draft; ./draft.sh beta > ran 2>&1; sleep 0.3
-ok "and another by the draft"               '[ -d ~/work/beta ] || { cat ran; false; }'
+ok "and another by the draft"               '[ -d ~/work/beta ] || { cat ran; cat brief; grep -v "^#" draft.sh | grep -E "HAND|find" | head -20; false; }'
 
 # someone in a hurry
 $D launch -- gnome-calculator >/dev/null; K=$(win Calculator); declare -A P; for k in 1 2 3 4 5 6 7 8 9 + =; do P[$k]=$(at "$K" $k); done

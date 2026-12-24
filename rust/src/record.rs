@@ -174,9 +174,7 @@ struct Seen { id: u32, app: String, class: String, title: String, pid: u32, dial
 #[derive(Clone, Copy, Debug, Default)]
 struct Rect0 { x: i32, y: i32, w: i32, h: i32 }
 
-/// `at` is when it was reported; `then` when it happened, worked out from the X server's time; `late` when the gap
-/// is so long that the windows under the pointer may have changed in it (a menu closed, say)
-struct Press { at: Instant, then: Instant, late: bool, time: u32, button: u8, x: i32, y: i32, win: Option<Seen>, popup: Option<Seen>, frame: bool, strip: Option<(Rect, image::RgbImage)> }
+struct Press { at: Instant, time: u32, button: u8, x: i32, y: i32, win: Option<Seen>, popup: Option<Seen>, frame: bool, strip: Option<(Rect, image::RgbImage)> }
 enum Ev { Press(Box<Press>), Release { button: u8, x: i32, y: i32 }, Key { code: u8, down: bool, win: Option<Seen>, count: i32 } }
 /// How many keys went down so far: how fast someone types, to tell an empty field from a filled one.
 static PRESSED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
@@ -233,9 +231,6 @@ fn listen(to: Sender<Ev>, ready: Sender<R<()>>) {
     let _ = data.c.flush();
     let mut told = false;
     let mut menu: Option<Seen> = None;
-    // how far behind the X server's report is: its clock against ours, the least gap seen standing for no delay
-    let start = Instant::now();
-    let mut least: Option<i64> = None;
     for reply in replies {
         let Ok(reply) = reply else { break };
         if !told { told = true; let _ = ready.send(Ok(())); } // the first one only says it has begun
@@ -244,12 +239,6 @@ fn listen(to: Sender<Ev>, ready: Sender<R<()>>) {
             let at = Instant::now();
             let (kind, detail) = (e[0] & 0x7f, e[1]);
             let time = u32::from_ne_bytes([e[4], e[5], e[6], e[7]]);
-            let gap = at.duration_since(start).as_millis() as i64 - i64::from(time);
-            // the server's clock wraps after 49 days: start again from there
-            let l = least.filter(|&l| gap - l < 60_000).map_or(gap, |l| l.min(gap));
-            least = Some(l);
-            let behind = gap - l;
-            let (then, late) = (at.checked_sub(Duration::from_millis(behind as u64)).unwrap_or(at), behind > 60);
             let (px, py) = (i32::from(i16::from_ne_bytes([e[20], e[21]])), i32::from(i16::from_ne_bytes([e[22], e[23]])));
             let ev = match kind {
                 KEY_PRESS_EVENT | KEY_RELEASE_EVENT => {
@@ -275,7 +264,7 @@ fn listen(to: Sender<Ev>, ready: Sender<R<()>>) {
                     let win = w.and_then(|w| see(&s, w));
                     let wheel = (4..=7).contains(&detail);
                     let strip = if wheel || frame { None } else { around(&s, (px, py)) };
-                    Ev::Press(Box::new(Press { at, then, late, time, button: detail, x: px, y: py, win, popup, frame, strip }))
+                    Ev::Press(Box::new(Press { at, time, button: detail, x: px, y: py, win, popup, frame, strip }))
                 }
                 _ => continue,
             };
@@ -294,9 +283,6 @@ struct Watcher {
     /// what was around the pointer when it came to rest, before any press changed it
     rest: Option<((i32, i32), Rect, image::RgbImage)>,
     run: Option<Step>, last_click: Option<(u32, i32, i32, u8)>, last_input: Instant, alive: Vec<u32>, pill: u32, skipped: usize, locked: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// the popups open lately, from when to when, watched by a thread of its own so that it keeps up when the
-    /// recorder does not: a click reported late may have been on one that has closed since
-    menus: std::sync::Arc<std::sync::Mutex<Vec<(Seen, Instant, Instant)>>>,
 }
 
 fn is_any(hay: &Seen, list: &[&str]) -> bool { let t = format!("{} {} {}", hay.class, hay.app.to_lowercase(), hay.title.to_lowercase()); list.iter().any(|p| t.contains(p)) }
@@ -318,13 +304,6 @@ impl Watcher {
         self.cost = t.elapsed();
     }
     /// The control at a point, in a picture of the window from before the press if there is one.
-    /// The popup of the same program that was under the pointer just before a click reported late, if any.
-    fn menu_then(&self, p: &Press) -> Option<Seen> {
-        let pid = p.win.as_ref()?.pid;
-        let slack = Duration::from_millis(100);
-        self.menus.lock().ok()?.iter().rev().find(|(m, first, last)| m.pid == pid && *first <= p.then && p.then <= *last + slack
-            && p.x >= m.area.x && p.y >= m.area.y && p.x < m.area.x + m.area.w && p.y < m.area.y + m.area.h).map(|(m, _, _)| m.clone())
-    }
     fn hit(&mut self, seen: &Seen, p: &Press) -> Option<(usize, usize)> {
         let find = |me: &Watcher, before: bool| (0..me.snaps.len()).rev().filter(|&i| { let s = &me.snaps[i]; s.win == seen.id && (s.at < p.at) == before && s.area.w == seen.area.w && s.area.h == seen.area.h })
             .find_map(|i| me.node_at(&me.snaps[i], seen, p.x, p.y, p.popup.is_some()).map(|n| (i, n)));
@@ -392,10 +371,9 @@ impl Watcher {
         self.last_input = Instant::now();
         match ev { Ev::Press(p) => self.press(*p), Ev::Release { button, x, y } => self.release(button, x, y), Ev::Key { code, down, win, count } => self.key(code, down, win, count) }
     }
-    fn press(&mut self, mut p: Press) {
+    fn press(&mut self, p: Press) {
         // the label itself, or a button already held
         if p.popup.as_ref().is_some_and(|w| w.id == self.pill) || self.down.is_some() { return }
-        if p.late && p.popup.is_none() { p.popup = self.menu_then(&p); }
         let button = p.button;
         let Some(mut w) = self.allowed(p.win.clone().or_else(|| p.popup.clone())) else { return };
         self.flush();
@@ -417,7 +395,10 @@ impl Watcher {
                     own.or_else(|| self.hit(&pop, &p))
                 }
                 None => None,
-            }.or_else(|| { if p.popup.is_some() { w.area = p.win.as_ref().map_or(w.area, |v| v.area); } self.hit(&w, &p) });
+            }.or_else(|| { if p.popup.is_some() { w.area = p.win.as_ref().map_or(w.area, |v| v.area); } self.hit(&w, &p) })
+            // a click on a popup is never on what lies hidden under it: when the popup's own items were not seen in
+            // time (a busy computer), its words are read from the picture taken at the click instead
+            .filter(|h| p.popup.is_none() || { let r = self.snaps[h.0].nodes[h.1].role.as_str(); r.contains("menu") || r == "table cell" });
             if let Some((si, ni)) = found {
                 hit = self.aim(&self.snaps[si], ni);
                 if ["check", "switch", "toggle"].iter().any(|r| hit.role.contains(r)) { hit.value = if self.snaps[si].on[ni] { "off" } else { "on" }.into(); }
@@ -462,7 +443,7 @@ impl Watcher {
             // pressed on the menu, let go on an item
             self.add(hit.clone());
             let Some(w) = p.win.clone() else { return };
-            let again = Press { at: Instant::now(), then: Instant::now(), x: px, y: py, popup: Some(w.clone()), strip: None, win: Some(w.clone()), ..p };
+            let again = Press { at: Instant::now(), x: px, y: py, popup: Some(w.clone()), strip: None, win: Some(w.clone()), ..p };
             self.look(&w);
             if let Some((s, n)) = self.hit(&w, &again) { let mut i = self.aim(&self.snaps[s], n); if i.role.contains("item") { i.kind = "click".into(); i.win = w.id; i.button = 1; i.times = 1; self.add(i); } }
             return;
@@ -634,27 +615,10 @@ pub fn watch(a: &[String]) -> R<()> {
     x(c.create_window(x11rb::COPY_DEPTH_FROM_PARENT, pill, s.root, 0, 0, 10, 10, 0, WindowClass::INPUT_OUTPUT, 0, &CreateWindowAux::new().override_redirect(1).event_mask(EventMask::BUTTON_PRESS)), "making the label")?;
     x(c.change_property8(PropMode::REPLACE, pill, AtomEnum::WM_NAME, AtomEnum::STRING, TITLE.as_bytes()), "making the label")?;
     let alive = s.windows();
-    let menus: std::sync::Arc<std::sync::Mutex<Vec<(Seen, Instant, Instant)>>> = Default::default();
-    { let m = menus.clone(); std::thread::spawn(move || { let Ok(s) = X::open() else { return }; loop {
-        let now = Instant::now();
-        let open = s.popups();
-        if let Ok(mut list) = m.lock() {
-            list.retain(|(_, _, last)| now.duration_since(*last) < Duration::from_secs(5));
-            // a tooltip is never clicked; the same window is shown again elsewhere (GTK reuses them), so where it is now
-            // is read every time, and a window back after a gap or moved counts as a new showing
-            for p in open.into_iter().filter(|&p| !s.is_tooltip(p)) {
-                let Ok(g) = s.content(p) else { continue };
-                if let Some(e) = list.iter_mut().rev().find(|e| e.0.id == p && now.duration_since(e.2) < Duration::from_millis(150)
-                    && (e.0.area.x, e.0.area.y, e.0.area.w, e.0.area.h) == (g.x, g.y, g.w, g.h)) { e.2 = now; continue }
-                if let Some(seen) = see(&s, p) { list.push((seen, now, now)); }
-            }
-        }
-        sleep(50);
-    } }); }
     let locked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     { let l = locked.clone(); std::thread::spawn(move || loop { l.store(glow::locked_screen(), std::sync::atomic::Ordering::Relaxed); sleep(1500); }); }
     let mut w = Watcher { s, ax: A11y::load().ok(), r: Recording { id: id.clone(), name: name.clone(), goal: goal.clone(), ..Default::default() }, snaps: vec![], cost: Duration::ZERO, keymap: per, held: vec![], down: None, rest: None, run: None, last_click: None,
-        last_input: Instant::now(), alive, pill, skipped: 0, locked, menus: menus.clone() };
+        last_input: Instant::now(), alive, pill, skipped: 0, locked };
     w.said();
     x(w.s.c.map_window(pill), "showing the label")?;
     x(w.s.c.flush(), "showing the label")?;
@@ -667,11 +631,15 @@ pub fn watch(a: &[String]) -> R<()> {
     let limit = Duration::from_secs(minutes.parse::<u64>().unwrap_or(LIMIT_MIN) * 60);
     let mut pointer = None;
     let mut tick = Instant::now();
+    // windows that closed are told to the last step only when no input waits: then every step before the closing
+    // has been taken in, and a busy recorder does not pin a dialog's closing on the typing before the click on its button
+    let mut quiet;
     let end = loop {
         match rx.recv_timeout(Duration::from_millis(30)) {
-            Ok(ev) => w.handle(ev),
+            Ok(ev) => { quiet = false; w.handle(ev) }
             Err(RecvTimeoutError::Disconnected) => break "the X server stopped reporting",
             Err(RecvTimeoutError::Timeout) => {
+                quiet = true;
                 let mut clicked = false;
                 while let Ok(Some(e)) = w.s.c.poll_for_event() { if matches!(&e, x11rb::protocol::Event::ButtonPress(b) if b.event == pill) { clicked = true } }
                 if clicked { break "done" }
@@ -680,7 +648,7 @@ pub fn watch(a: &[String]) -> R<()> {
         }
         if tick.elapsed() < Duration::from_millis(100) { continue }
         tick = Instant::now();
-        w.changes();
+        if quiet { w.changes(); }
         let _ = w.s.c.configure_window(pill, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
         let _ = w.s.c.flush();
         if let Ok(t) = std::fs::read_to_string(control("record.note")) { let _ = std::fs::remove_file(control("record.note")); w.flush(); w.add(Step { kind: "note".into(), value: t.trim().into(), ..Default::default() }); }
