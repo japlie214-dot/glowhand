@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.18.3)
+# glowhand: summary and to-do (at 0.18.4)
 
 ## Summary
 
@@ -22,6 +22,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.18.1 | Letter keys reach a page as its shortcuts (`k` plays a YouTube video); `hand firefox` warns that sites see Firefox as automated |
 | 0.18.2 | A recorded click found by words read off the screen falls back to its point (icons read as made-up words) |
 | 0.18.3 | A click waits up to 8 s for a notification over its spot to close; the recorder keeps every click when the computer is busy, and a late-reported click on a menu is named by that menu |
+| 0.18.4 | Varied tests (GTK3, GTK4, Tk, xedit; random theme, scale, screen, keyboard, text); GTK4 buttons by name; small text on dark Tk read; recorder names menu clicks right and files closings after their click on a busy computer |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.

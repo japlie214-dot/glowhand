@@ -6,9 +6,13 @@
 here=$(dirname "$(readlink -f "$0")")
 if [ $# = 0 ]; then   # every part of the suite, each on its own screen, at the same time
   out=$(mktemp -d)
-  for part in run more runs real ported busy record record2 record3 firefox; do "$0" "$here/$part.sh" > "$out/$part" & done; wait
+  for part in run more runs real ported busy record record2 record3 firefox; do "$0" "$here/$part.sh" > "$out/$part" & done
+  # the varied part on a screen of a size picked at random as well
+  HAND_SCREEN=$(shuf -n1 -e 1024x768 1280x800 1366x768 1600x900 1920x1080 2560x1440 2880x1800) "$0" "$here/terrain.sh" > "$out/terrain" & wait
   grep -hE '^(PASS|FAIL|SKIP)|ERROR' "$out"/*
-  cat "$out"/* | awk '/passed, .* failed/{p+=$1; f+=$3; n++} END{printf "%d passed, %d failed\n", p, f; exit !(n==10 && f==0)}'
+  # what a failing part said besides, which tells why
+  for f in $(grep -l '^FAIL' "$out"/*); do echo "--- $(basename "$f") said:"; grep -vE '^(PASS|SKIP)' "$f" | head -40; done
+  cat "$out"/* | awk '/passed, .* failed/{p+=$1; f+=$3; n++} END{printf "%d passed, %d failed\n", p, f; exit !(n==11 && f==0)}'
   rc=$?; rm -rf "$out"; exit $rc
 fi
 if [ "$1" != --inside ]; then
@@ -18,7 +22,7 @@ if [ "$1" != --inside ]; then
   left(){ local p; for p in $(pgrep -u "$(id -u)"); do [ "$p" != $$ ] && grep -qsF "=$box/" /proc/$p/environ && echo "$p"; done; }
   trap 'kill $xvfb $(left) 2>/dev/null; rm -rf "$box" 2>/dev/null' EXIT; trap 'exit 130' INT TERM
   exec 3>"$box/display"
-  Xvfb -displayfd 3 -screen 0 2880x1800x24 -nolisten tcp >/dev/null 2>&1 & xvfb=$!
+  Xvfb -displayfd 3 -screen 0 ${HAND_SCREEN:-2880x1800}x24 -nolisten tcp >/dev/null 2>&1 & xvfb=$!
   for _ in $(seq 50); do [ -s "$box/display" ] && break; sleep 0.1; done
   [ -s "$box/display" ] || { echo "Xvfb did not start"; exit 1; }
   env -i PATH="$PATH" LANG="${LANG:-C.UTF-8}" HOME="$box/home" XDG_RUNTIME_DIR="$box/run" DISPLAY=":$(cat "$box/display")" \
