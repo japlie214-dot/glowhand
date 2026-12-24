@@ -6,13 +6,13 @@
 here=$(dirname "$(readlink -f "$0")")
 if [ $# = 0 ]; then   # every part of the suite, each on its own screen, at the same time
   out=$(mktemp -d)
-  for part in run more runs real ported busy record record2 record3 record4 firefox look forms; do "$0" "$here/$part.sh" > "$out/$part" & done
+  for part in run more runs real ported busy record record2 record3 record4 firefox look forms blind; do "$0" "$here/$part.sh" > "$out/$part" & done
   # the varied part on a screen of a size picked at random as well
   HAND_SCREEN=$(shuf -n1 -e 1024x768 1280x800 1366x768 1600x900 1920x1080 2560x1440 2880x1800) "$0" "$here/terrain.sh" > "$out/terrain" & wait
   grep -hE '^(PASS|FAIL|SKIP)|ERROR' "$out"/*
   # what a failing part said besides, which tells why
   for f in $(grep -l '^FAIL' "$out"/*); do echo "--- $(basename "$f") said:"; grep -vE '^(PASS|SKIP)' "$f" | head -40; done
-  cat "$out"/* | awk '/passed, .* failed/{p+=$1; f+=$3; n++} END{printf "%d passed, %d failed\n", p, f; exit !(n==14 && f==0)}'
+  cat "$out"/* | awk '/passed, .* failed/{p+=$1; f+=$3; n++} END{printf "%d passed, %d failed\n", p, f; exit !(n==15 && f==0)}'
   rc=$?; rm -rf "$out"; exit $rc
 fi
 if [ "$1" != --inside ]; then

@@ -371,6 +371,7 @@ impl Watcher {
         None
     }
     fn add(&mut self, mut s: Step) {
+        if let Some(last) = self.r.steps.last() { draft::item_of(last, &mut s) }
         if self.r.steps.iter().any(|o| o.closed.contains(&s.win)) && !self.s.windows().contains(&s.win) { take_closing(&mut self.r.steps, &mut s); }
         self.r.steps.push(s); self.said(); save(&self.r);
     }
@@ -409,6 +410,8 @@ impl Watcher {
             // a click on a popup is never on what lies hidden under it: when the popup's own items were not seen in
             // time (a busy computer), its words are read from the picture taken at the click instead
             .filter(|h| p.popup.is_none() || { let r = self.snaps[h.0].nodes[h.1].role.as_str(); r.contains("menu") || r == "table cell" });
+            // the frame of an opened list is not what was clicked: its item had not been reported yet
+            let found = found.filter(|h| { let n = &self.snaps[h.0].nodes[h.1]; !(n.role == "menu" && n.name.trim().is_empty()) });
             if let Some((si, ni)) = found {
                 hit = self.aim(&self.snaps[si], ni);
                 if ["check", "switch", "toggle"].iter().any(|r| hit.role.contains(r)) { hit.value = if self.snaps[si].on[ni] { "off" } else { "on" }.into(); }

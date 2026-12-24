@@ -1,7 +1,7 @@
 //! `fill`: a whole form in one call. Each field is found by its name and written the way its kind needs, through the
 //! app's own controls or, where it reports none, by the words beside a box on the picture.
 use crate::error::{Fail, R};
-use crate::{a11y, access, dispatch, silently, kind_of, look, ocr, sleep, view_of, Args};
+use crate::{a11y, access, dispatch, silently, kind_of, look, ocr, sleep, spots, view_of, Args};
 use crate::x::{Rect, X};
 
 fn command(cmd: &str, w: u32, opt: &[(&str, &str)]) -> Args {
@@ -127,6 +127,58 @@ fn refuse_secret(name: &str) -> R<()> {
     Ok(())
 }
 
+/// The small square or circle in front of the words of a check box.
+fn mark_of(label: &Rect, things: &[look::Thing]) -> Option<Rect> {
+    let middle = label.y + label.h / 2;
+    // the words may have been read with their box as a letter in front of them
+    things.iter().map(|t| t.area).filter(|a| a.w <= label.h * 2 && a.h <= label.h * 2 && a.w * 3 >= a.h * 2 && a.h * 3 >= a.w * 2 && a.h * 2 >= label.h && (a.y + a.h / 2 - middle).abs() <= label.h / 2 && a.x + a.w <= label.x + label.h && label.x - a.x - a.w <= label.h * 2)
+        .max_by_key(|a| a.x)
+}
+
+fn tick(s: &X, w: u32, name: &str, want: bool, b: &Rect, v: &crate::View) -> R<()> {
+    let word = |on: bool| if on { "on" } else { "off" };
+    if spots::ticked(&v.pic, b) != want {
+        let at = (v.at.x + b.x + b.w / 2, v.at.y + b.y + b.h / 2);
+        go(&command("click", w, &[("x", &at.0.to_string()), ("y", &at.1.to_string())]))?;
+        sleep(350);
+        let c = Rect { x: v.at.x, y: v.at.y, w: v.pic.width() as i32, h: v.pic.height() as i32 };
+        let (_, pic) = s.picture(c, None)?;
+        if spots::ticked(&pic, b) != want { return Err(Fail::new("NOT_FILLED", format!("{name:?} was clicked and does not look {}", word(want))).next("look with `shot`")) }
+    }
+    println!("check {name:?} looks {}", word(want));
+    Ok(())
+}
+
+/// A list that opens: the value is clicked where it can be read now and could not before.
+fn choose(s: &X, w: u32, name: &str, value: &str, field: &Rect, v: &crate::View) -> R<()> {
+    let bare = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    // as it is on the screen, with a list that is a window of its own over it
+    let read = |r: Rect| -> R<(Rect, image::RgbImage, Vec<Rect>)> {
+        let (at, pic) = s.picture(r, None)?;
+        let hits = ocr::read(&pic, "eng")?.iter().filter(|l| bare(&ocr::joined(l)) == bare(value)).map(|l| ocr::around(l)).collect();
+        Ok((at, pic, hits))
+    };
+    let own = Rect { x: v.at.x + field.x, y: v.at.y + field.y, w: field.w - field.h, h: field.h };
+    if !read(own)?.2.is_empty() { println!("combo {name:?} reads {value:?}, as it was"); return Ok(()) }
+    let (sw, sh) = s.screen_size();
+    let (up, down) = ((own.y - 500).max(0), (own.y + own.h + 700).min(sh));
+    let near = Rect { x: own.x.max(0), y: up, w: (field.w + 40).min(sw - own.x.max(0)), h: down - up };
+    let (_, closed, _) = read(near)?;
+    go(&command("click", w, &[("x", &(own.x + own.w / 2).to_string()), ("y", &(own.y + own.h / 2).to_string())]))?;
+    sleep(500);
+    let (at, open, hits) = read(near)?;
+    let changed = |r: &Rect| (r.y..r.y + r.h).step_by(2).any(|y| (r.x..r.x + r.w).step_by(2).any(|x| { let (p, q) = (closed.get_pixel(x as u32, y as u32).0, open.get_pixel(x as u32, y as u32).0); p.iter().zip(q).any(|(p, q)| p.abs_diff(q) > 40) }));
+    let fresh: Vec<&Rect> = hits.iter().filter(|r| changed(r)).collect();
+    let [one] = fresh[..] else {
+        let _ = go(&command("key", w, &[("keys", "escape")]));
+        return Err(Fail::new("CONTROL_NOT_FOUND", format!("the list of {name:?} was opened, and {value:?} was read {} times in it", fresh.len())).next("open it with a click and look with `shot`; a long list may have to be scrolled"));
+    };
+    go(&command("click", w, &[("x", &(at.x + one.x + one.w / 2).to_string()), ("y", &(at.y + one.y + one.h / 2).to_string())]))?;
+    sleep(400);
+    if read(own)?.2.is_empty() { println!("combo {name:?}: {value:?} was clicked in its list, but could not be read back: check with `shot`") } else { println!("combo {name:?} reads {value:?}") }
+    Ok(())
+}
+
 fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<()> {
     if !ocr::installed() { return Err(Fail::new("CONTROL_NOT_FOUND", format!("the app reports no field named {name:?}, and without tesseract its picture cannot be read"))) }
     let v = view_of(s, w, true)?;
@@ -136,7 +188,20 @@ fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<()> {
     let labels: Vec<&look::Thing> = v.things.iter().filter(|t| is(&t.name)).collect();
     let [label] = labels[..] else { return Err(Fail::new("CONTROL_NOT_FOUND", format!("{:?} is written {} times in the window", name, labels.len())).next(format!("click the field by its number from `look --id {w} --marks`, then `type`"))) };
     let field = box_of(&label.area, v.things.iter().filter(|t| t.kind == "box" || t.kind == "input").map(|t| &t.area))
-        .ok_or_else(|| Fail::new("CONTROL_NOT_FOUND", format!("no field was seen beside or below {name:?}")).next(format!("a check box in an app that reports nothing: see whether it is on with `shot`, then `click --id {w} --x {} --y {}`", v.at.x + label.area.x + label.area.w / 2, v.at.y + label.area.y + label.area.h / 2)).next(format!("click the field by its number from `look --id {w} --marks`, then `type`")))?;
+        // several lines high: nothing is listed for it, as it looks like any empty place
+        .or_else(|| {
+            let l = label.area;
+            spots::panels(&v.pic, spots::unit(&v.pic)).into_iter().filter(|p| p.x <= l.x + l.w / 2 && p.x + p.w >= l.x + l.w / 2 && p.y + 2 >= l.y + l.h && p.y - l.y - l.h <= l.h * 2).min_by_key(|p| p.y)
+        });
+    let switch = matches!(value.trim().to_lowercase().as_str(), "on" | "off" | "yes" | "no" | "true" | "false");
+    if switch { if let Some(b) = mark_of(&label.area, &v.things).or_else(|| spots::mark_before(&v.pic, &label.area)) { return tick(s, w, name, matches!(value.trim().to_lowercase().as_str(), "on" | "yes" | "true"), &b, &v) } }
+    let field = field.ok_or_else(|| Fail::new("CONTROL_NOT_FOUND", format!("no field was seen beside or below {name:?}")).next(format!("click the field by its number from `look --id {w} --marks`, then `type`")))?;
+    // a small arrow at its right end: a list to choose from
+    let end = field.x + field.w;
+    let arrow = field.h <= 4 * label.area.h && v.things.iter().filter(|t| t.name.is_empty()).map(|t| &t.area).any(|a| a.w <= field.h && a.h <= field.h + 6 && (a.y + a.h / 2 - field.y - field.h / 2).abs() <= field.h / 5
+        // in the field, or on a button of its own right beside it, where a drawing as high as wide would be a search or a calendar
+        && if a.x + a.w <= end + 2 { a.x > end - 2 * field.h && a.w * 4 >= a.h } else { let d = spots::drawing(&v.pic, a); a.x < end + field.h && d.w * 10 >= d.h * 12 });
+    if arrow { return choose(s, w, name, value, &field, &v) }
     let at = (v.at.x + field.x + field.w / 2, v.at.y + field.y + field.h / 2);
     go(&command("click", w, &[("x", &at.0.to_string()), ("y", &at.1.to_string())]))?;
     go(&command("key", w, &[("keys", "ctrl+a")]))?;
@@ -146,7 +211,7 @@ fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<()> {
     let (_, pic) = s.picture(Rect { x: v.at.x + field.x - 4, y: v.at.y + field.y - 4, w: field.w + 8, h: field.h + 8 }, None)?;
     let got: String = ocr::read(&pic, "eng")?.iter().map(|l| ocr::joined(l)).collect::<Vec<_>>().join(" ");
     let letters = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
-    println!("{name:?} {}", if letters(&got) == letters(value) { "reads as written".into() } else { format!("could not be read back surely (it looks like {got:?}): check with `shot`") });
+    println!("{name:?} {}", if letters(&got) == letters(value) || letters(&got).strip_prefix(&letters(value)).is_some_and(|more| more.len() <= 2 && value.len() > 3) { "reads as written".into() } else { format!("could not be read back surely (it looks like {got:?}): check with `shot`") });
     Ok(())
 }
 

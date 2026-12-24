@@ -106,12 +106,24 @@ fn variable(s: &Step, taken: &[(String, String)]) -> String {
     name
 }
 
+/// Words that were only read, right after a menu or a list was opened, are an item of it: a busy computer had not reported it
+/// yet when it was clicked.
+pub fn item_of(last: &Step, s: &mut Step) {
+    let list = last.role == "combo box";
+    if s.kind == "click" && last.kind == "click" && (last.role == "menu" || list) && last.win == s.win && s.name.is_empty() && s.role.is_empty() && !s.words.is_empty() {
+        s.name = std::mem::take(&mut s.words);
+        if !list { s.menu = last.menu.iter().cloned().chain([last.name.clone()]).collect() }
+        s.icon.clear(); s.beside.clear();
+    }
+}
+
 /// The options that find a step's control again.
 fn aim(s: &Step) -> String {
     let mut o = String::new();
     if !s.name.is_empty() {
         // always with its kind: the name may belong to something else as well next time, such as a list showing this choice
-        o += &format!(" --match {} --role {}", quoted(&s.name), quoted(&s.role));
+        o += &format!(" --match {}", quoted(&s.name));
+        if !s.role.is_empty() { o += &format!(" --role {}", quoted(&s.role)); }
     } else if !s.role.is_empty() { o += &format!(" --role {}", quoted(&s.role)); }
     else if !s.words.is_empty() && s.icon.is_empty() { return format!(" --ocr {} --timeout 10", quoted(&s.words)) }
     else if !s.icon.is_empty() && s.kind == "click" { return format!(" --like {}{} --timeout 10", s.icon, match (s.beside.is_empty(), s.alike) { (false, _) => format!(" --beside {}", quoted(&s.beside)), (_, 0) => String::new(), _ => format!(" --near {},{}", s.x, s.y) }) }
@@ -273,6 +285,22 @@ mod tests {
     fn grave_steps_ask_and_secrets_stay_with_the_person() {
         let t = make(vec![win(1, "Mail", false, None)], vec![Step { kind: "secret".into(), win: 1, ..Default::default() }, click(1, "push button", "Send now"), click(1, "push button", "Sender")]);
         assert!(t.contains("person 'Type the private") && t.matches("\nconfirm ").count() == 1, "{t}");
+    }
+    #[test]
+    fn words_read_in_an_open_menu_are_its_item() {
+        let view = click(1, "menu", "View");
+        let style = Step { menu: vec!["View".into()], ..click(1, "menu", "Style") };
+        let mut fancy = Step { words: "Fancy".into(), ..click(1, "", "") };
+        item_of(&style, &mut fancy);
+        let t = make(vec![win(1, "Notes", false, None)], vec![view, style, fancy]);
+        assert!(t.contains("--match 'View' --role menu") && t.contains("--match 'Style' --role menu") && t.contains("click --id \"$w1\" --match 'Fancy' --timeout 10") && !t.contains("--ocr"), "{t}");
+        let mut large = Step { words: "Large".into(), ..click(1, "", "") };
+        item_of(&click(1, "combo box", ""), &mut large);
+        assert!(large.name == "Large" && large.menu.is_empty());
+        // not after anything else
+        let mut words = Step { words: "Fancy".into(), ..click(1, "", "") };
+        item_of(&click(1, "push button", "OK"), &mut words);
+        assert_eq!(words.words, "Fancy");
     }
     #[test]
     fn submenus_open_on_the_way() {

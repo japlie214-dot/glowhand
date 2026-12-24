@@ -111,10 +111,11 @@ pub fn find(pic: &image::RgbImage, unit: f32) -> Vec<Spot> {
     let step = steps(pic);
     let widest = w as f32 * 0.75;
     let faces = Map { w, h, on: step.iter().map(|s| *s <= 3).collect() };
-    let mut all: Vec<Spot> = faces.parts(false).into_iter().filter(|(r, n)| {
+    let (some, wide): (Vec<_>, Vec<_>) = faces.parts(false).into_iter().filter(|(r, n)| {
         let (rw, rh) = (r.w as f32, r.h as f32);
-        rh >= unit * 0.7 && rh <= unit * 2.6 && rw >= unit * 0.7 && rw <= widest && *n as f32 >= 0.45 * rw * rh
-    }).map(|(area, _)| Spot { area, framed: true }).collect();
+        rh >= unit * 0.7 && rh <= unit * 2.6 && rw >= unit * 0.7 && *n as f32 >= 0.45 * rw * rh
+    }).partition(|(r, _)| r.w as f32 <= widest);
+    let mut all: Vec<Spot> = some.into_iter().map(|(area, _)| Spot { area, framed: true }).collect();
     let mut marks = Map { w, h, on: step.iter().map(|s| *s > 24).collect() };
     marks.without_lines((unit * 2.2) as usize);
     for (r, _) in marks.joined((unit * 0.45) as usize, ((unit * 0.1) as usize).max(1)).parts(true) {
@@ -134,7 +135,56 @@ pub fn find(pic: &image::RgbImage, unit: f32) -> Vec<Spot> {
     }
     let faces: Vec<Rect> = out.iter().filter(|s| s.framed).map(|s| s.area).collect();
     out.retain(|s| s.framed || faces.iter().filter(|f| inside(f, &s.area, 1)).count() < 2);
+    // a bar across the window is nothing to click, but a field may be nearly as wide: it stands clear of both edges and
+    // holds little. What is in it stays a thing of its own
+    let fields: Vec<Rect> = wide.into_iter().filter(|(r, n)| r.x > 3 && r.x + r.w < w as i32 - 3 && *n as f32 >= 0.8 * r.w as f32 * r.h as f32).map(|p| p.0)
+        .filter(|r| out.iter().filter(|s| inside(&s.area, r, 2)).count() <= 3).collect();
+    out.extend(fields.into_iter().map(|area| Spot { area, framed: true }));
     out
+}
+
+/// Empty faces too high for one line of text: where several are written, as in the notes of a form.
+pub fn panels(pic: &image::RgbImage, unit: f32) -> Vec<Rect> {
+    let (w, h) = (pic.width() as usize, pic.height() as usize);
+    if w < 8 || h < 8 { return vec![] }
+    let faces = Map { w, h, on: steps(pic).iter().map(|s| *s <= 3).collect() };
+    faces.parts(false).into_iter().filter(|(r, n)| {
+        let (rw, rh) = (r.w as f32, r.h as f32);
+        rh > unit * 2.6 && rh <= h as f32 * 0.6 && rw >= unit * 4.0 && r.x + r.w < w as i32 - 2 && *n as f32 >= 0.8 * rw * rh && r.x > 1 && r.y > 1
+    }).map(|p| p.0).collect()
+}
+
+/// The square or circle in front of the words of a check box, where it is so close that it was read as a part of them.
+pub fn mark_before(pic: &image::RgbImage, label: &Rect) -> Option<Rect> {
+    let h = label.h;
+    let (x0, y0) = ((label.x - h * 5 / 2).max(0), (label.y - h / 2).max(0));
+    let (x1, y1) = ((label.x + h * 5 / 2).min(pic.width() as i32), (label.y + h * 3 / 2).min(pic.height() as i32));
+    if x1 - x0 < 8 || y1 - y0 < 8 { return None }
+    let cut = image::imageops::crop_imm(pic, x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32).to_image();
+    let on = Map { w: cut.width() as usize, h: cut.height() as usize, on: steps(&cut).iter().map(|s| *s > 12).collect() };
+    let mut parts: Vec<Rect> = on.parts(true).into_iter().map(|p| p.0).filter(|r| r.h * 5 >= h && r.w * 5 >= h).collect();
+    parts.sort_by_key(|r| r.x);
+    // what is drawn inside a box is a part of it
+    let mut whole: Vec<Rect> = vec![];
+    for r in parts { if !whole.iter().any(|o| r.x < o.x + o.w + 1 && r.y >= o.y - 2 && r.y + r.h <= o.y + o.h + 2) { whole.push(r) } }
+    let middle = label.y - y0 + h / 2;
+    let i = whole.iter().position(|r| r.w * 3 >= r.h * 2 && r.h * 3 >= r.w * 2 && r.h * 10 >= h * 3 && r.h <= h * 2 && (r.y + r.h / 2 - middle).abs() <= h / 2)?;
+    // letters stand closer together than a box and its words
+    let next = whole.iter().skip(i + 1).map(|r| r.x).min()?;
+    let b = whole[i];
+    (i == 0 && next - b.x - b.w >= h / 4).then_some(Rect { x: b.x + x0, y: b.y + y0, w: b.w, h: b.h })
+}
+
+/// Whether a check box or a radio button is on, by its look: its middle is not the colour of what is around it.
+pub fn ticked(pic: &image::RgbImage, r: &Rect) -> bool {
+    let at = |x: i32, y: i32| pic.get_pixel(x.clamp(0, pic.width() as i32 - 1) as u32, y.clamp(0, pic.height() as i32 - 1) as u32).0;
+    let around = at(r.x - r.w / 3 - 2, r.y + r.h / 2);
+    let (mut off, mut all) = (0, 0);
+    for y in r.y + r.h * 3 / 10..r.y + r.h * 7 / 10 { for x in r.x + r.w * 3 / 10..r.x + r.w * 7 / 10 {
+        all += 1;
+        if at(x, y).iter().zip(around).any(|(p, q)| p.abs_diff(q) > 60) { off += 1 }
+    } }
+    off * 5 >= all && all > 0
 }
 
 /// The colour most of a place has, by name, where it is a real colour and not a grey.
@@ -164,7 +214,7 @@ pub fn drawing(pic: &image::RgbImage, r: &Rect) -> Rect {
     if r.w > 240 || r.h > 240 { return *r }
     let at = |x: i32, y: i32| pic.get_pixel(x as u32, y as u32).0;
     // from a little outside inwards, until what is drawn is clear of the edge: a frame or a highlight reaches it
-    for edge in (-r.w.min(r.h) / 4..=3).rev().step_by(2) {
+    for edge in (-r.w.min(r.h) / 4..=3).rev() {
         let (x0, y0, x1, y1) = ((r.x - edge).max(0), (r.y - edge).max(0), (r.x + r.w + edge).min(pic.width() as i32), (r.y + r.h + edge).min(pic.height() as i32));
         if x1 - x0 < 6 || y1 - y0 < 6 { break }
         let mut count = std::collections::HashMap::new();
