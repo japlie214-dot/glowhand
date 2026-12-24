@@ -112,6 +112,19 @@ fn box_of<'a>(label: &Rect, boxes: impl Iterator<Item = &'a Rect>) -> Option<Rec
     boxes.filter(|b| b.w > label.h * 2 && b.h >= label.h && b.h <= label.h * 5 + 20).filter_map(|b| Some((right(b).or_else(|| below(b))?, *b))).min_by_key(|p| p.0).map(|p| p.1)
 }
 
+/// The names of the fields a picture shows: words with a long box beside or below them.
+pub fn fields_seen(things: &[look::Thing]) -> Vec<String> {
+    let long: Vec<Rect> = things.iter().filter(|t| t.kind == "box" && t.area.w > t.area.h * 5).map(|t| t.area).collect();
+    let mut taken: Vec<Rect> = vec![];
+    let mut names = vec![];
+    for t in things.iter().filter(|t| matches!(t.kind.as_str(), "words" | "label") && t.name.chars().filter(|c| c.is_alphabetic()).count() >= 3 && t.name.chars().count() <= 40 && refuse_secret(&t.name).is_ok()) {
+        // words in a box are what it holds
+        if long.iter().any(|b| b.has(t.area.x + t.area.w / 2, t.area.y + t.area.h / 2)) { continue }
+        if let Some(b) = box_of(&t.area, long.iter()) { if !taken.contains(&b) { taken.push(b); names.push(t.name.trim_end_matches([':', '*', ' ']).to_string()) } }
+    }
+    names
+}
+
 /// Whatever the app says a field is, its name may tell that it is not ours to write.
 fn refuse_secret(name: &str) -> R<()> {
     // "Card-number", "card_number" and "CardNumber" are one name; the short ones only count as a word of their own

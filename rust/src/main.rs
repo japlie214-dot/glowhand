@@ -539,6 +539,14 @@ fn compact(s: &X, w: u32, a: &Args, ax: &A11y, nodes: &[a11y::Node], want: Optio
     if more > 0 { println!("+{more} more (narrow with --match or raise --max)") }
     if outside > 0 { println!("+{outside} scrolled out of view") }
     if shown == 0 && more == 0 { println!("NO_CONTROLS shown. Next: tree without --compact, or shot.") }
+    if want.is_none() {
+        let of = |kinds: &[&str]| all.iter().filter(|c| kinds.contains(&c.1) && !c.2.trim().is_empty() && !c.2.to_lowercase().contains("search")).map(|c| c.2.trim().to_string()).collect::<Vec<_>>();
+        let (written, ticked) = (of(&["input"]), of(&["check", "radio"]));
+        // the ribbon of an office app has fields too, among its many buttons
+        let buttons = all.iter().filter(|c| matches!(c.1, "btn" | "toggle")).count();
+        if buttons > 24 { return Ok(()) }
+        if written.len() >= 2 || !written.is_empty() && ticked.len() >= 2 { hint_fill(w, &[written, ticked].concat()) }
+    }
     Ok(())
 }
 
@@ -1085,6 +1093,7 @@ fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
     }
     if fit.len() > max { println!("+{} more (narrow with --match or raise --max)", fit.len() - max) }
     if fit.is_empty() { println!("NO_MATCH among {} things seen. Look with `shot`.", v.things.len()) }
+    if v.exposed == 0 && want.is_none() { hint_fill(w, &fill::fields_seen(&v.things)) }
     if v.exposed == 0 && want.is_none() { println!("NOTE this app reports no controls: this was read off the picture. See the numbers on it with --marks; keep an icon's name with --name N=NAME") }
     if a.get("marks").is_some() {
         let out = a.get("out").map(String::from).unwrap_or_else(new_shot);
@@ -1368,6 +1377,13 @@ fn is_read() -> bool {
 
 /// A text cursor blinking, rather than the effect of anything.
 fn is_caret(r: &x::Rect) -> bool { r.w <= 2 * STEP && r.h <= 100 && r.h >= 2 * r.w }
+
+/// Several fields in sight: said where it is needed, as few read a guide to its end.
+fn hint_fill(w: u32, fields: &[String]) {
+    if std::env::var_os("HAND_NO_HINT").is_some() || std::env::var_os("HAND_RUN").is_some() || fields.len() < 2 { return }
+    let two: Vec<String> = fields.iter().take(2).map(|f| format!("--field \"{f}=VALUE\"")).collect();
+    println!("NOTE a form: one command writes all its fields, lists and check boxes, and says what each holds: fill --id {w} {} …", two.join(" "));
+}
 
 /// What is on the screen, for whoever has just taken control: every window, and the front one's controls.
 fn orient(s: &X) {

@@ -76,5 +76,19 @@ import zipfile,re
 z=zipfile.ZipFile('$T/rain.xlsx'); x=z.read('xl/worksheets/sheet1.xml').decode()
 v=dict(re.findall(r'<c r=\"(\w+)\"[^>]*>(?:<f>[^<]*</f>)?<v>([^<]*)</v>',x)); f=re.findall(r'<c r=\"B6\"[^>]*><f>([^<]*)',x); print(v,f)
 exit(not([float(v.get('B%d'%i,0)) for i in (2,3,4,5)]==[310,280,190,120] and float(v.get('B6',0))==900 and f))"; }
-HARD="stock player total sign sort find sheet"
+# a form that reports nothing: every field is only a picture
+setup_blind(){ open /usr/bin/python3 $EX/../blind.py $T/log; }
+ask_blind="In the window Blind on screen, fill in the form: full name Ann Brown, remarks 'Call after six', country Norway, no news, keep a copy, size Large."
+check_blind(){ cat $T/log; [ "$(cat $T/log)" = "Ann Brown|Call after six|Norway|0|1|Large" ]; }
+# a document in an app of its own kind
+setup_doc(){ WINIT_X11_SCALE_FACTOR=1.5 open wordcraft; sleep 2; }
+ask_doc="In the word processor on screen, start a blank document with a bold title 'Rain report', below it the sentence 'It rained 900 mm in four months.' in normal weight, and below that a bulleted list with the items Umbrella and Boots. Save it as report.docx in the folder $T."
+check_doc(){ /usr/bin/python3 -c "
+import zipfile,re
+x=zipfile.ZipFile('$T/report.docx').read('word/document.xml').decode(); ps=[]
+for p in re.findall(r'<w:p[ >].*?</w:p>',x,re.S):
+    t=''.join(re.findall(r'<w:t[^>]*>([^<]*)',p))
+    if t.strip(): ps.append((t.strip(), bool(re.search(r'<w:b/>|<w:b w:val=.(1|true)',re.sub(r'<w:pPr>.*?</w:pPr>','',p,flags=re.S))), 'numPr' in p))
+print(ps); exit(ps!=[('Rain report',True,False),('It rained 900 mm in four months.',False,False),('Umbrella',False,True),('Boots',False,True)])"; }
+HARD="stock player total sign sort find sheet blind doc"
 TASKS="letter replace rename archive sum red circle theme tabs canvas form order"
