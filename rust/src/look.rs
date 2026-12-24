@@ -148,6 +148,49 @@ impl Memory {
         }
     }
 }
+
+/// What an icon looks like, short enough for a script: "16x14:" and its print.
+pub fn looks(pic: &image::RgbImage, unit: f32, (x, y): (i32, i32)) -> Option<String> {
+    let on = spots::find(pic, unit).into_iter().filter(|s| s.area.has(x, y)).min_by_key(|s| s.area.w * s.area.h)?;
+    let core = spots::drawing(pic, &on.area);
+    // a plain face looks like any other
+    let print = spots::print_of(pic, &core);
+    let (low, high) = (print.iter().min()?, print.iter().max()?);
+    (high - low >= 24 && core.w <= 120 && core.h <= 120).then(|| format!("{}x{}:{}", core.w, core.h, hex(&print)))
+}
+pub fn wide(looks: &str) -> bool { looks.split_once(':').and_then(|(s, _)| s.split_once('x')).and_then(|(w, h)| Some(w.parse::<i32>().ok()? > 2 * h.parse::<i32>().ok()?)).unwrap_or(false) }
+/// Every place that looks like that, whatever its brightness.
+pub fn like(pic: &image::RgbImage, looks: &str) -> Option<Vec<Rect>> {
+    let (size, print) = looks.split_once(':')?;
+    let (w, h) = size.split_once('x').and_then(|(w, h)| Some((w.parse::<i32>().ok()?, h.parse::<i32>().ok()?)))?;
+    let print = bytes(print);
+    if print.len() != 64 { return None }
+    let near = |a: i32, b: i32| (a - b).abs() <= 2 + a.max(b) / 12;
+    Some(spots::find(pic, spots::unit(pic)).iter().filter_map(|s| {
+        let core = spots::drawing(pic, &s.area);
+        (near(core.w, w) && near(core.h, h) && spots::likeness(&spots::print_of(pic, &core), &print) >= 0.9).then_some(s.area)
+    }).collect())
+}
+/// The words in the row of a thing, by which it is told from others that look the same: the longest run of them.
+pub fn beside(lines: &[Vec<ocr::Word>], thing: &Rect) -> String {
+    let (top, bottom) = (thing.y - 4, thing.y + thing.h + 4);
+    let mut runs: Vec<String> = vec![];
+    for l in lines {
+        let mut run: Vec<ocr::Word> = vec![];
+        for w in l {
+            let y = w.area.y + w.area.h / 2;
+            let apart = run.last().is_some_and(|p| w.area.x - p.area.x - p.area.w > w.area.h * 3 / 2);
+            if y < top || y > bottom || w.sure < 60.0 || w.area.x < thing.x + thing.w && thing.x < w.area.x + w.area.w || apart { runs.push(ocr::joined(&run)); run.clear() }
+            if y >= top && y <= bottom && w.sure >= 60.0 && !(w.area.x < thing.x + thing.w && thing.x < w.area.x + w.area.w) { run.push(w.clone()) }
+        }
+        runs.push(ocr::joined(&run));
+    }
+    // a small drawing at either end is read as a sign or two: no word
+    let real = |w: &&str| w.chars().filter(|c| c.is_alphanumeric()).count() >= 2;
+    let runs = runs.into_iter().map(|r| { let w: Vec<&str> = r.split(' ').collect(); let (a, b) = (w.iter().position(|w| real(&w)), w.iter().rposition(|w| real(&w))); a.zip(b).map(|(a, b)| w[a..=b].join(" ")).unwrap_or_default() });
+    runs.map(|r| (r.chars().filter(|c| c.is_alphabetic()).count(), r)).filter(|r| r.0 >= 3).max_by_key(|r| r.0).map(|r| r.1.chars().take(60).collect()).unwrap_or_default()
+}
+
 fn hex(b: &[u8]) -> String { b.iter().map(|b| format!("{b:02x}")).collect() }
 fn bytes(p: &str) -> Vec<u8> { (0..p.len() / 2).filter_map(|i| u8::from_str_radix(p.get(i * 2..i * 2 + 2)?, 16).ok()).collect() }
 

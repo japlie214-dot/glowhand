@@ -67,6 +67,20 @@ ok "a number from a window that another one covers" '[ "$(tail -1 under.log)" = 
 xprop -id $O -f _NET_WM_STATE 32a -set _NET_WM_STATE _NET_WM_STATE_ABOVE 2>/dev/null; wmctrl -i -r $O -b add,above 2>/dev/null; sleep 0.3; $D focus --id $U >/dev/null 2>&1; : > over.log
 $D click --id $U --x 500 --y 300 >/dev/null 2>&1; sleep 0.2; ok "a stranger's window on top gets no click meant for the one below" '[ ! -s over.log ]'
 kill $p $q; wait $p $q 2>/dev/null
+# a list that is only drawn, with Part 117 at the top and Part 11 far below
+cat > rows.py <<'P'
+import tkinter as tk
+r = tk.Tk(); r.title("Rows"); r.geometry("360x300"); c = tk.Canvas(r, bg="white"); c.pack(fill="both", expand=True)
+rows = ["Part %d" % i for i in range(113, 123)] + ["Filler %d" % i for i in range(30)] + ["Part 11"] + ["Other %d" % i for i in range(12)]
+[c.create_text(20, 16 + 26 * i, text=t, anchor="w", font=("DejaVu Sans", -15)) for i, t in enumerate(rows)]
+c.configure(scrollregion=(0, 0, 360, 26 * len(rows) + 10), yscrollincrement=26)
+c.bind("<Button-4>", lambda e: c.yview_scroll(-2, "units")); c.bind("<Button-5>", lambda e: c.yview_scroll(2, "units")); r.mainloop()
+P
+if command -v tesseract >/dev/null; then
+  /usr/bin/python3 rows.py & p=$!; W=$(win Rows); sleep 0.4
+  out=$($D scroll --id $W --to "Part 11" 2>&1); ok "--to does not stop at a longer word" 'grep -q "FOUND \"Part 11\"" <<<"$out" || { echo "$out"; false; }'
+  kill $p; wait $p 2>/dev/null
+fi
 # further down a list: one the app reports, and one it only draws
 /usr/bin/python3 "$here/exam/list.py" stock.log & p=$!; W=$(win Stock); d=$($D find --app python3 --dialog --timeout 5); $D key --id $d --keys escape >/dev/null; sleep 0.3
 out=$($D scroll --id $W --to "Part 117" 2>&1); at=$(grep -oE '[0-9]+,[0-9]+' <<<"$out" | head -1); $D click --id $W --x ${at%,*} --y ${at#*,} >/dev/null; $D click --id $W --match Delete >/dev/null

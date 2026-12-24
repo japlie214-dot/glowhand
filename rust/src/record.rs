@@ -6,7 +6,7 @@ use crate::draft::{self, Recording, Step, Win};
 use crate::error::{x, Fail, R};
 use crate::json::{self, quote, J};
 use crate::x::{sleep, Rect, X};
-use crate::glow;
+use crate::{glow, look, spots};
 use std::io::{BufRead, Read, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -42,8 +42,8 @@ fn save(r: &Recording) {
             w.by.map_or("null".into(), |b| b.to_string()), w.w, w.h);
     }
     for s in &r.steps {
-        t += &format!("{{\"step\":{},\"in\":{},\"role\":{},\"name\":{},\"nth\":{},\"menu\":{},\"words\":{},\"x\":{},\"y\":{},\"dx\":{},\"dy\":{},\"button\":{},\"times\":{},\"mods\":{},\"keys\":{},\"value\":{},\"lines\":{},\"fresh\":{},\"closed\":{}}}\n",
-            quote(&s.kind), s.win, quote(&s.role), quote(&s.name), s.nth, list(&s.menu), quote(&s.words), s.x, s.y, s.dx, s.dy, s.button, s.times, quote(&s.mods), quote(&s.keys), quote(&s.value), s.lines, s.fresh, ids(&s.closed));
+        t += &format!("{{\"step\":{},\"in\":{},\"role\":{},\"name\":{},\"nth\":{},\"menu\":{},\"words\":{},\"icon\":{},\"beside\":{},\"x\":{},\"y\":{},\"dx\":{},\"dy\":{},\"button\":{},\"times\":{},\"mods\":{},\"keys\":{},\"value\":{},\"lines\":{},\"fresh\":{},\"closed\":{}}}\n",
+            quote(&s.kind), s.win, quote(&s.role), quote(&s.name), s.nth, list(&s.menu), quote(&s.words), quote(&s.icon), quote(&s.beside), s.x, s.y, s.dx, s.dy, s.button, s.times, quote(&s.mods), quote(&s.keys), quote(&s.value), s.lines, s.fresh, ids(&s.closed));
     }
     if !r.end.is_empty() { t += &format!("{{\"end\":{},\"changed\":{}}}\n", quote(&r.end), list(&r.changed)); }
     let (to, tmp) = (file(&r.id), dir().join(format!(".{}.tmp", r.id)));
@@ -63,7 +63,7 @@ fn load(path: &Path) -> Option<Recording> {
         else if v.get("win").is_some() { r.wins.push(Win { id: n("win") as u32, app: t("app"), start: t("start"), title: t("title"), dialog: yes("dialog"), new: yes("new"), by: matches!(v.get("by"), Some(J::Num(_))).then(|| n("by") as usize), w: n("w") as i32, h: n("h") as i32 }); }
         else if v.get("step").is_some() {
             let closed = match v.get("closed") { Some(J::Arr(a)) => a.iter().filter_map(|j| if let J::Num(n) = j { Some(*n as u32) } else { None }).collect(), _ => vec![] };
-            r.steps.push(Step { kind: t("step"), win: n("in") as u32, role: t("role"), name: t("name"), nth: n("nth") as i32, menu: many("menu"), words: t("words"), x: n("x") as i32, y: n("y") as i32, dx: n("dx") as i32, dy: n("dy") as i32,
+            r.steps.push(Step { kind: t("step"), win: n("in") as u32, role: t("role"), name: t("name"), nth: n("nth") as i32, menu: many("menu"), words: t("words"), icon: t("icon"), beside: t("beside"), x: n("x") as i32, y: n("y") as i32, dx: n("dx") as i32, dy: n("dy") as i32,
                 button: n("button") as i32, times: n("times") as i32, mods: t("mods"), keys: t("keys"), value: t("value"), lines: yes("lines"), fresh: yes("fresh"), closed });
         }
         else if v.get("end").is_some() { r.end = t("end"); r.changed = many("changed"); }
@@ -396,6 +396,7 @@ impl Watcher {
         let owner = w.id;
         let mut hit = Step::default();
         let (mut node, mut snap_at) = (None, None);
+        let rested = self.rest.take().filter(|r| (r.0.0 - p.x).abs() < 4 && (r.0.1 - p.y).abs() < 4);
         if !p.frame {
             let found = match &p.popup { // an item is in the window's tree or, for a context menu, in the popup's own
                 Some(pop) => {
@@ -416,8 +417,7 @@ impl Watcher {
             } else if crate::ocr::installed() {
                 // no control there: what is written under the pointer, in a picture from before the press if it rested
                 let icons = self.snaps.iter().rev().find(|s| s.win == w.id).is_some_and(|s| s.nodes.iter().any(|n| matches!(n.role.as_str(), "directory pane" | "layered pane") && { let r = n.rect; p.x >= r.0 && p.y >= r.1 && p.x < r.0 + r.2 && p.y < r.1 + r.3 }));
-                let rested = self.rest.take().filter(|r| (r.0.0 - p.x).abs() < 4 && (r.0.1 - p.y).abs() < 4);
-                hit.words = rested.and_then(|(_, a, i)| written(a, &i, (p.x, p.y), icons))
+                hit.words = rested.as_ref().and_then(|(_, a, i)| written(*a, i, (p.x, p.y), icons))
                     .or_else(|| p.strip.as_ref().and_then(|(a, i)| written(*a, i, (p.x, p.y), icons)))
                     .or_else(|| p.strip.as_ref().and_then(|(a, i)| {
                         // light letters on a highlight are only read from close by
@@ -427,6 +427,19 @@ impl Watcher {
                     })).unwrap_or_default();
             }
         }
+        if hit.name.is_empty() && hit.role.is_empty() { if let (Some((a, i)), Some(of)) = (rested.as_ref().map(|r| (&r.1, &r.2)).or(p.strip.as_ref().map(|s| (&s.0, &s.1))), &p.win) {
+            // what it looked like before the press, as a switch or a heart changes with it; its size against the letters, and its row, from the window as it is
+            if let Ok((at, pic)) = self.s.picture(Rect { x: of.area.x, y: of.area.y, w: of.area.w, h: of.area.h }, None) {
+                hit.icon = look::looks(i, spots::unit(&pic), (p.x - a.x, p.y - a.y)).unwrap_or_default();
+                // a drawing can be read as letters; words themselves are wide
+                if !hit.words.is_empty() && look::wide(&hit.icon) { hit.icon.clear() }
+                if !hit.icon.is_empty() && crate::ocr::installed() {
+                    let top = (p.y - at.y - 40).clamp(0, at.h - 1);
+                    let row = image::imageops::crop_imm(&pic, 0, top as u32, pic.width(), 80.min(pic.height() - top as u32)).to_image();
+                    hit.beside = look::beside(&crate::ocr::read(&row, "eng").unwrap_or_default(), &Rect { x: p.x - at.x - 8, y: p.y - at.y - top - 8, w: 16, h: 16 });
+                }
+            }
+        } }
         hit.win = owner;
         let area = p.win.as_ref().map_or(w.area, |v| v.area);
         hit.x = p.x - area.x; hit.y = p.y - area.y;

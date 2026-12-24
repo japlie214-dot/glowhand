@@ -101,7 +101,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["port", "tab", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
-    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at", "seen", "pic"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
+    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at", "seen", "pic", "like", "beside", "near"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
     ("move", &["id", "title", "x", "y", "width", "height"]), ("focus", &["id", "title"]),
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
@@ -697,6 +697,7 @@ fn spot_now(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         return Ok((g.x + x, g.y + y));
     }
     if let Some(p) = a.get("pic") { return on_picture(s, w, p) }
+    if let Some(looks) = a.get("like") { return like(s, w, looks, a) }
     if a.get("seen").is_some() { return seen(s, w, a) }
     if let Some(words) = a.get("ocr") { return written(s, w, words) }
     if !named(a) { return Ok((a.num("x")?, a.num("y")?)) }
@@ -781,6 +782,32 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
 
 /// What an app is called, to remember its icons by: the class of its window, which stays the same from run to run, or
 /// its program. Tk, for one, does not say which process a window belongs to.
+/// `--like LOOKS [--beside WORDS] [--near X,Y]`: an icon by what it looks like, as recordings note it, wherever it is now.
+/// Of several alike it is the one in the row with those words, else the one nearest to where it was.
+fn like(s: &X, w: u32, looks: &str, a: &Args) -> R<(i32, i32)> {
+    let c = s.content(w)?;
+    let (at, pic) = s.picture(c, s.covered_by(w).and_then(|_| s.own_pixmap(w, c)))?;
+    let all = look::like(&pic, looks).ok_or_else(|| Fail::new("BAD_VALUE", "--like takes what a recording noted: a size, a colon and 128 hexadecimal digits"))?;
+    let middle = |r: &Rect| (at.x + r.x + r.w / 2, at.y + r.y + r.h / 2);
+    match &all[..] {
+        [] => return Err(Fail::new("CONTROL_NOT_FOUND", "nothing in the window looks like that icon now").next(format!("look with `shot --id {w}`: the app or its theme may have changed; `look --id {w}` lists what is there"))),
+        [one] => return Ok(middle(one)),
+        _ => {}
+    }
+    if let Some(words) = a.get("beside") {
+        let lines = ocr::read(&pic, "eng")?;
+        let rows: Vec<Rect> = lines.iter().filter_map(|l| ocr::matching(l, words).map(ocr::around)).collect();
+        let hits: Vec<&Rect> = all.iter().filter(|r| rows.iter().any(|l| { let y = l.y + l.h / 2; y >= r.y - 4 && y <= r.y + r.h + 4 })).collect();
+        return match hits[..] {
+            [one] => Ok(middle(one)),
+            [] => Err(Fail::new("CONTROL_NOT_FOUND", format!("{} icons look like that, and none is in a row with {words:?}", all.len())).next(format!("`scroll --id {w} --to {words:?}` may bring it up"))),
+            _ => Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} icons look like that in rows with {words:?}", hits.len())).next(format!("take the right one from `look --id {w}`"))),
+        };
+    }
+    let near = pair(a.need("near").map_err(|_| Fail::new("AMBIGUOUS_CONTROL", format!("{} icons look like that", all.len())).next("add --beside WORDS, what is written in its row"))?)?;
+    Ok(all.iter().map(middle).min_by_key(|m| (m.0 - c.x - near.0).pow(2) + (m.1 - c.y - near.1).pow(2)).unwrap_or((0, 0)))
+}
+
 /// Where the last pictures were taken, so that a point read off one needs no arithmetic: one note for each window, and
 /// one for the whole screen, 0. The corner is counted from the window's, which may have moved since.
 fn note_picture(s: &X, w: u32, at: &Rect, k: f64) {
@@ -811,9 +838,21 @@ fn on_picture(s: &X, w: u32, point: &str) -> R<(i32, i32)> {
 /// Something with a name, and the point in its middle.
 type Named = (String, i32, i32);
 
-/// The one these words mean. The whole name counts before a part of one: "Part 11" is not "Part 117".
-fn meant(found: &[Named], want: &str) -> Option<Named> {
-    found.iter().find(|f| short_name(&f.0) == short_name(want)).or(found.first()).cloned()
+/// How well a name answers to the words asked for: 0 the whole name, 1 whole words of it, 2 only a part of a word, as
+/// "Part 11" is of "Part 117".
+fn answers(name: &str, want: &str) -> Option<u8> {
+    if short_name(name) == short_name(want) { return Some(0) }
+    let name = name.to_lowercase();
+    let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    let mut best = None;
+    for (i, m) in name.match_indices(want) {
+        if edge(name[..i].chars().next_back()) && edge(name[i + m.len()..].chars().next()) { return Some(1) }
+        best = Some(2);
+    }
+    best
+}
+fn meant(found: &[Named], want: &str) -> Option<(u8, Named)> {
+    found.iter().filter_map(|f| Some((answers(&f.0, want)?, f))).min_by_key(|f| f.0).map(|(r, f)| (r, f.clone()))
 }
 
 /// `scroll --to WORDS`. An app that reports its rows knows where they are, and brings one into view itself. Otherwise the
@@ -825,16 +864,16 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
     let want = words.trim().to_lowercase();
     let c = s.content(w)?;
     let said = |p: Named, how: String| { println!("FOUND {:?} at {},{} {how}", p.0, p.1, p.2); Ok(()) };
-    let named = |nodes: &[a11y::Node]| -> Vec<Named> { nodes.iter().filter(|n| n.rect.2 > 1 && n.rect.3 > 1 && n.name.to_lowercase().contains(&want)).map(|n| (n.name.replace('\n', " "), n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).filter(|f| c.has(f.1, f.2)).collect() };
+    let named = |nodes: &[a11y::Node]| -> Vec<Named> { nodes.iter().filter(|n| n.rect.2 > 1 && n.rect.3 > 1 && answers(&n.name, &want).is_some()).map(|n| (n.name.replace('\n', " "), n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).filter(|f| c.has(f.1, f.2)).collect() };
     if let Ok((ax, nodes)) = access(s, w) {
-        let whole = |n: &str| short_name(n) == short_name(&want);
         let here = meant(&named(&nodes), &want);
-        if let Some(p) = here.clone().filter(|p| whole(&p.0)) { return said(p, "without scrolling".into()) }
+        if let Some((0, p)) = here { return said(p, "without scrolling".into()) }
         ax.include_hidden.set(true);
         let all = quietly(|| ax.root(&s.title(w), s.pid(w), (c.x, c.y, c.w, c.h)).ok().flatten().map(|r| ax.nodes(r, (c.x, c.y, c.w)))).unwrap_or_default();
         ax.include_hidden.set(false);
-        let hidden = all.iter().find(|n| whole(&n.name)).or(all.iter().find(|n| here.is_none() && n.name.to_lowercase().contains(&want)));
-        if let Some(n) = hidden {
+        // what is out of sight only when it answers better than what is in sight
+        let hidden = all.iter().filter_map(|n| Some((answers(&n.name, &want)?, n))).min_by_key(|h| h.0).filter(|h| here.as_ref().is_none_or(|p| h.0 < p.0));
+        if let Some((_, n)) = hidden {
             quietly(|| ax.reveal(n, (c.x, c.y, c.w, c.h)));
             // read again the ordinary way: apps count positions differently
             for _ in 0..3 {
@@ -843,14 +882,19 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
                 if let Some(p) = access(s, w).ok().and_then(|(_, now)| named(&now).into_iter().find(|f| f.0 == name)) { return said(p, "after the app brought it into view".into()) }
             }
         }
-        if let Some(p) = here { return said(p, "without scrolling".into()) }
+        if let Some((_, p)) = here { return said(p, "without scrolling".into()) }
     }
     if !ocr::installed() { return Err(Fail::new("NO_ACCESSIBILITY", format!("{words:?} is not among the controls the app reports, and Tesseract, which reads pictures, is not installed")).next("scroll with --amount and look with `shot`")) }
     let read = || -> R<Vec<Named>> {
         let (at, pic) = s.picture(c, None)?;
         Ok(ocr::read(&pic, "eng")?.iter().map(|l| { let r = ocr::around(ocr::matching(l, &want).unwrap_or(l)); (ocr::joined(l), at.x + r.x + r.w / 2, at.y + r.y + r.h / 2) }).collect())
     };
-    let hits = |lines: &[Named]| meant(&lines.iter().filter(|l| l.0.to_lowercase().contains(&want)).cloned().collect::<Vec<_>>(), &want);
+    // a part of a word is not what was asked for, and is only told of when nothing better came
+    let part = std::cell::RefCell::new(None);
+    let hits = |lines: &[Named]| match meant(lines, &want) {
+        Some((2, p)) => { part.borrow_mut().get_or_insert(p.0); None }
+        other => other.map(|h| h.1),
+    };
     let mut lines = read()?;
     if let Some(p) = hits(&lines) { return said(p, "without scrolling".into()) }
     let (mut turns, mut notches) = (0, 2);
@@ -874,8 +918,9 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
             lines = now;
         }
     }
-    Err(Fail::new("WORDS_NOT_SEEN", format!("{words:?} did not show anywhere from the top to the end"))
-        .next("check the spelling, or point at the part that scrolls with --x and --y: a window can have several"))
+    let f = Fail::new("WORDS_NOT_SEEN", format!("{words:?} did not show anywhere from the top to the end"));
+    let f = match part.into_inner() { Some(p) => f.found(format!("only as a part of a word: {p:?}")), None => f };
+    Err(f.next("check the spelling, or point at the part that scrolls with --x and --y: a window can have several"))
 }
 
 /// How many notches of the wheel turn most of a page, from how far lines that stayed on the picture have moved. When
@@ -1557,7 +1602,7 @@ fn dispatch(a: &Args) -> R<()> {
             // check arguments before showing the glow
             let w = if cmd == "workspace" || (cmd == "shot" || cmd == "text") && a.get("id").is_none() && a.get("title").is_none() { 0 } else { target(&s, a)? };
             match cmd {
-                "click" => { button(a)?; if !named(a) && a.get("at").is_none() && a.get("ocr").is_none() && a.get("seen").is_none() && a.get("pic").is_none() { a.num("x")?; a.num("y")?; } },
+                "click" => { button(a)?; if !named(a) && a.get("at").is_none() && a.get("ocr").is_none() && a.get("seen").is_none() && a.get("pic").is_none() && a.get("like").is_none() { a.num("x")?; a.num("y")?; } },
                 "drag" if a.get("pic").is_some() || a.get("seen").is_some() => { pair(a.need("by")?)?; button(a)?; }
                 "drag" if a.get("at").is_some() => { pair(a.need("at")?)?; pair(a.need("by")?)?; button(a)?; }
                 "drag" => for k in ["x", "y", "x2", "y2"] { a.num(k)?; button(a)?; },
@@ -1983,8 +2028,11 @@ mod tests {
     #[test]
     fn a_whole_name_counts_before_a_part() {
         let f: Vec<Named> = vec![("Part 117".into(), 1, 1), ("Part 11".into(), 2, 2)];
-        assert_eq!(meant(&f, "part 11").unwrap().1, 2);
-        assert_eq!(meant(&f, "117").unwrap().1, 1);
+        assert_eq!(meant(&f, "part 11").unwrap().1.1, 2);
+        assert_eq!(meant(&f, "117").unwrap().1.1, 1);
+        assert_eq!(answers("Part 11  40 pieces", "part 11"), Some(1));
+        assert_eq!(answers("Part 117", "part 11"), Some(2));
+        assert_eq!(answers("Part 12", "part 11"), None);
     }
     #[test]
     fn a_caption_inside_its_control_is_not_a_second_control() {

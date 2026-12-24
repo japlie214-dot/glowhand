@@ -16,6 +16,8 @@ pub struct Step {
     pub menu: Vec<String>,
     /// what is written there, for what has no name
     pub words: String,
+    /// what it looks like, for what has neither name nor words, and the words in its row
+    pub icon: String, pub beside: String,
     pub x: i32, pub y: i32, pub dx: i32, pub dy: i32,
     pub button: i32, pub times: i32, pub mods: String, pub keys: String, pub value: String,
     pub lines: bool,
@@ -38,6 +40,8 @@ fn thing(s: &Step) -> String {
     if !s.name.is_empty() { let mut p: Vec<String> = s.menu.iter().map(|m| short(m)).collect(); p.push(short(&s.name)); format!("“{}”", p.join(" › ")) }
     else if !s.role.is_empty() { format!("the {}", plain(&s.role)) }
     else if !s.words.is_empty() { format!("“{}”", short(&s.words)) }
+    else if !s.beside.is_empty() { format!("the icon beside “{}”", short(&s.beside)) }
+    else if !s.icon.is_empty() { "an icon without a name".into() }
     else { "a spot without a name".into() }
 }
 
@@ -67,6 +71,7 @@ pub fn quoted(s: &str) -> String { format!("'{}'", s.replace('\'', r"'\''")) }
 /// What a step needs its doer to think about.
 pub fn weak(s: &Step) -> Option<&'static str> {
     match s.kind.as_str() {
+        "click" if s.name.is_empty() && s.role.is_empty() && !s.icon.is_empty() => Some("an icon without a name, found again by its looks"),
         "click" | "drag" if s.name.is_empty() && s.role.is_empty() && s.words.is_empty() => Some("only a point in the window: it breaks when the layout changes"),
         "click" if s.name.is_empty() && s.role.is_empty() => Some("found by reading the screen"),
         "click" if s.nth > 1 => Some("one of several alike, told apart by order"),
@@ -106,7 +111,8 @@ fn aim(s: &Step) -> String {
         // always with its kind: the name may belong to something else as well next time, such as a list showing this choice
         o += &format!(" --match {} --role {}", quoted(&s.name), quoted(&s.role));
     } else if !s.role.is_empty() { o += &format!(" --role {}", quoted(&s.role)); }
-    else if !s.words.is_empty() { return format!(" --ocr {} --timeout 10", quoted(&s.words)) }
+    else if !s.words.is_empty() && s.icon.is_empty() { return format!(" --ocr {} --timeout 10", quoted(&s.words)) }
+    else if !s.icon.is_empty() && s.kind == "click" { return format!(" --like {}{} --near {},{} --timeout 10", s.icon, if s.beside.is_empty() { String::new() } else { format!(" --beside {}", quoted(&s.beside)) }, s.x, s.y) }
     else { return format!(" --at {},{}", s.x, s.y) }
     if s.nth > 0 { o += &format!(" --nth {}", s.nth); }
     o + " --timeout 10"
@@ -175,6 +181,10 @@ pub fn script(r: &Recording, hand: &str) -> String {
                     // reading an icon can give different words each time: the point where it was clicked is the fallback
                     let at = o.replacen(&aim(s), &format!(" --at {},{}", s.x, s.y), 1);
                     body += &format!("\"$HAND\" click --id \"${v}\"{} >/dev/null 2>&1 || \"$HAND\" click --id \"${v}\"{at} >/dev/null\n", o.replacen("--timeout 10", "--timeout 3", 1));
+                } else if !s.icon.is_empty() && !s.words.is_empty() {
+                    // an icon that was also read as words: its looks first, then the words
+                    let words = o.replacen(&aim(s), &format!(" --ocr {} --timeout 3", quoted(&s.words)), 1);
+                    body += &format!("\"$HAND\" click --id \"${v}\"{} >/dev/null 2>&1 || \"$HAND\" click --id \"${v}\"{words} >/dev/null\n", o.replacen("--timeout 10", "--timeout 3", 1));
                 } else { hand(format!("click --id \"${v}\"{o}")); }
             }
             "drag" => hand(format!("drag --id \"${v}\" --at {},{} --by {},{}", s.x, s.y, s.dx, s.dy)),

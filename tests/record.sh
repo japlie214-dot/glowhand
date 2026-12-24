@@ -14,7 +14,7 @@ read -r x y < <(written "$W" Water); to "$x" "$y"; press
 xdotool mousemove 1000 $((y+60)) mousedown 1; sleep 0.2; for i in 1 2 3 4 5; do xdotool mousemove $((1000+i*20)) $((y+60)); sleep 0.05; done; xdotool mouseup 1; sleep 0.3
 tap "$W" "Delete all"; $D record note "all gone now" >/dev/null; sleep 0.4
 zenity --entry --title="Enter password" --text="Vault code" & z=$!; Z=$(win "Enter password"); $D focus --id "$Z" >/dev/null; sleep 0.5; keys "topsecret"; xdotool key Return; wait $z 2>/dev/null; sleep 0.4
-finish > brief; f=$(ls "$store"/*.jsonl); level=$(sed -n 's/^level //p' one.log | tail -1)
+finish > brief; f=$(ls "$store"/*.jsonl); level=$(sed -n 's/^level //p' one.log | tail -1); size=$(sed -n 's/^size //p' one.log | tail -1)
 ok "a click on the label ends it"           'grep -q "(done)" brief && ! $D windows | grep -q glowhand-recording'
 ok "menus are known by their path"          'grep -q "“View › Style › Fancy”" brief'
 ok "a check box by how it was left"         'grep -q "“Keep a copy” (now on)" brief'
@@ -30,7 +30,7 @@ ok "and overwrites nothing"                 '[[ $($D record draft --out draft.sh
 mkdir fake; printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/asked"\n' "$tmp" > fake/zenity; chmod +x fake/zenity
 PATH=$tmp/fake:$PATH ./draft.sh Jakarta > ran 2>&1; rc=$?; sleep 0.3
 ok "the draft runs to its end"              '[ $rc = 0 ] || { cat ran; false; }'
-ok "and does the same with other text"      '[[ $(tr "\n" " " < two.log) == *"style Fancy"*"copy True"*"level $level"*"size Large"*"city Jakarta"*"canvas right"*"dragged 100 0"*deleted* ]] && ! grep -q "^pw" two.log || { tr "\n" " " < two.log; echo; false; }'
+ok "and does the same with other text"      '[[ $(tr "\n" " " < two.log) == *"style Fancy"*"copy True"*"level $level"*"size $size"*"city Jakarta"*"canvas right"*"dragged 100 0"*deleted* ]] && ! grep -q "^pw" two.log || { echo "the person:"; tr "\n" " " < one.log | sed "s/city [^ ]*//g"; echo; echo "the draft:"; tr "\n" " " < two.log; echo; grep -n HAND draft.sh; false; }'
 ok "secrets are left to the person"         'grep -q -- "--info.*private text" asked'
 ok "deleting is asked about"                'grep -q -- "--question.*Delete all" asked'
 PATH=$tmp/fake:$PATH ./draft.sh Solo > ran 2>&1

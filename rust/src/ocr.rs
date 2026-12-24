@@ -126,7 +126,9 @@ fn tesseract(data: &[u8], threshold: &str, languages: &str) -> R<String> {
         .next("for another language the user installs tesseract-ocr-LANG, then pass --lang LANG; `tesseract --list-langs` shows what is there");
     let data = data.to_vec();
     // 11: text wherever it is found, as on a screen, and not the columns of a page
-    let mut child = Command::new("tesseract").args(["stdin", "stdout", "--psm", "11", "-c", threshold, "-l", languages, "tsv"])
+    // One thread: its helpers spin while they wait. Twelve at once took 30 s with them and 0.7 s without, one alone
+    // 0.23 and 0.25 s, with the same words
+    let mut child = Command::new("tesseract").env("OMP_THREAD_LIMIT", "1").args(["stdin", "stdout", "--psm", "11", "-c", threshold, "-l", languages, "tsv"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| fail(e.to_string()))?;
     let (mut to, mut from, mut errors) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let sent = std::thread::spawn(move || {
