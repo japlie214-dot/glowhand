@@ -30,7 +30,7 @@ ok "and overwrites nothing"                 '[[ $($D record draft --out draft.sh
 mkdir fake; printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/asked"\n' "$tmp" > fake/zenity; chmod +x fake/zenity
 PATH=$tmp/fake:$PATH ./draft.sh Jakarta > ran 2>&1; rc=$?; sleep 0.3
 ok "the draft runs to its end"              '[ $rc = 0 ] || { cat ran; false; }'
-ok "and does the same with other text"      '[[ $(tr "\n" " " < two.log) == *"style Fancy"*"copy True"*"level $level"*"size Large"*"city Jakarta"*"canvas right"*"dragged 100 0"*deleted* ]] && ! grep -q "^pw" two.log'
+ok "and does the same with other text"      '[[ $(tr "\n" " " < two.log) == *"style Fancy"*"copy True"*"level $level"*"size Large"*"city Jakarta"*"canvas right"*"dragged 100 0"*deleted* ]] && ! grep -q "^pw" two.log || { tr "\n" " " < two.log; echo; false; }'
 ok "secrets are left to the person"         'grep -q -- "--info.*private text" asked'
 ok "deleting is asked about"                'grep -q -- "--question.*Delete all" asked'
 PATH=$tmp/fake:$PATH ./draft.sh Solo > ran 2>&1
