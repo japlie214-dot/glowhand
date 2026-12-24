@@ -4,7 +4,7 @@ use std::ffi::CStr;
 use std::os::raw::{c_char, c_int, c_void};
 
 type O = *mut c_void;
-static CUT_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static CUT_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 type E = *mut c_void;
 #[repr(C)]
 struct CRect { x: c_int, y: c_int, w: c_int, h: c_int }

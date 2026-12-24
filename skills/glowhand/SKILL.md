@@ -69,6 +69,8 @@ themselves. Use it, not `launch`, for that browser.
 | Type / paste | `hand type --id ID --text "..."` / `hand paste --id ID --file f` |
 | Keys | `hand key --id ID --keys "ctrl+s enter"` |
 | Click a point / drag / scroll | `hand click --id ID --x 1 --y 2`, `drag ... --x2 3 --y2 4`, `scroll --id ID --amount -3` (`--sideways`) |
+| Find something in a long list or page | `hand scroll --id ID --to "Part 117"` |
+| Click a point of the last picture | `hand click --id ID --pic 508,35` |
 | Tile / place | `hand tile --id ID --to left`, `hand move --id ID --x 0 --y 0 --width 900 --height 700` |
 | Focus, maximize, minimize, close | `hand focus` / `maximize` / `unmaximize` / `fullscreen` (`--off`) / `minimize` / `close` `--id ID` |
 | Workspace | `hand workspace --to 2` |
@@ -95,7 +97,10 @@ only when you need the text on a window: it can be ten times longer.
   line with `#n` for `--index`.
 - Act as a person would: `click`, `type`, `key`, `paste`, `scroll`, `drag`. Use the shortcuts that skip the screen
   (`set`, `press`, `--direct`) only when the ordinary way fails or cannot reach, and say that you did.
-- `tree` coordinates go straight into `click`; for screenshot pixels use the formula `shot` prints.
+- `tree` coordinates go straight into `click`. A point you read off a `shot` goes in as it is on the picture:
+  `click --id ID --pic 508,35`.
+- Something further down a list or a page: `scroll --id ID --to "Part 117"` goes there and says where it is. Do not hunt
+  for it with pictures.
 - `type`, `paste` and `set` read the field back and say whether it was verified. None of them presses Enter.
 - `type` works in whatever keyboard layout the user has switched on, and never switches it. In a second layout,
   shortcuts like ctrl+c go by the key's place, as a person presses them.

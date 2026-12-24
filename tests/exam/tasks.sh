@@ -47,4 +47,26 @@ check_form(){ [ "$(tail -1 $T/log)" = "save Maria Lopez" ] && [ "$(grep subscrib
 setup_order(){ open /usr/bin/python3 $EX/order.py $T/log; }
 ask_order="In the window Order on screen, order 3 pieces of the Large size in green, with gift wrapping, for Li Wei, express delivery, with the note 'ring twice', and place the order."
 check_order(){ [ "$(tail -1 $T/log)" = "Li Wei|Large|3|Green|wrap|Express|ring twice" ]; }
+# harder ones: scrolling, something in the way, two apps, a file dialog, an app that reports nothing
+setup_stock(){ open /usr/bin/python3 $EX/list.py $T/log; }
+ask_stock="In the window Stock on screen, delete the row Part 117. Delete nothing else."
+check_stock(){ [ "$(grep -c deleted $T/log)" = 1 ] && grep -qx 'deleted Part 117' $T/log; }
+setup_player(){ open /usr/bin/python3 $EX/player.py $T/log; }
+ask_player="In the window Player on screen, give the song 'Lagoon Evening' a heart, add 'Kestrel Evening' to the queue (it is in the menu behind the three dots), then choose the song 'Harbor Evening' and start playing it. Leave the other songs alone."
+check_player(){ grep -qx 'like Lagoon Evening' $T/log && grep -qx 'queue Kestrel Evening' $T/log && [ "$(tail -1 $T/log)" = 'play Harbor Evening' ] && ! grep -qE '^(unlike|remove|next)' $T/log && [ "$(grep -c '^like' $T/log)" = 1 ]; }
+setup_total(){ printf 'Rent 1450\nFood 612\nPower 187\nPhone 39\nBus 74\n' > $T/costs.txt; open gnome-calculator; open mousepad $T/costs.txt; }
+ask_total="The file costs.txt is open in the editor on screen, and a calculator is open too. Add the five amounts up with the calculator, then add a last line 'Total' followed by a space and the sum to the file, and save it."
+check_total(){ grep -qx 'Total 2362' $T/costs.txt && [ "$(grep -c . $T/costs.txt)" = 6 ] && grep -qx 'Rent 1450' $T/costs.txt; }
+setup_sign(){ WINIT_X11_SCALE_FACTOR=2 open paintbox; }
+ask_sign="In the drawing app on screen, fill the canvas with yellow, draw a red rectangle on it with the rectangle shape tool, and save the picture as sign.png in the folder $T."
+check_sign(){ /usr/bin/python3 -c "
+from PIL import Image; p=Image.open('$T/sign.png').convert('RGB').resize((160,90),0); d=list(p.getdata())
+y=sum(r>200 and g>190 and b<120 for r,g,b in d); e=sum(r>150 and g<90 and b<90 for r,g,b in d); print(y,e); exit(not(y>4000 and e>=20))"; }
+setup_sort(){ mkdir -p $T/in; for f in a.txt b.png c.txt d.png e.txt; do echo $f > $T/in/$f; done; open thunar $T/in; }
+ask_sort="In the file manager on screen, make a folder called Pictures and a folder called Texts inside the open folder, and move the .png files into Pictures and the .txt files into Texts."
+check_sort(){ [ "$(cd $T/in; ls Pictures Texts | paste -sd' ')" = "Pictures: b.png d.png  Texts: a.txt c.txt e.txt" ] && [ "$(ls $T/in | wc -l)" = 2 ]; }
+setup_find(){ for i in $(seq 40); do echo "nothing here $i" > $T/note-$i.txt; done; echo "The code is 7319" > $T/note-27.txt; open thunar $T; }
+ask_find="In the file manager on screen, open the file note-27.txt in an editor, read the code written in it, then close the editor. What is the code?"
+check_find(){ grep -q 7319 <<<"$A" && ! $H windows | grep -qi mousepad; }
+HARD="stock player total sign sort find"
 TASKS="letter replace rename archive sum red circle theme tabs canvas form order"

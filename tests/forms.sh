@@ -67,6 +67,21 @@ ok "a number from a window that another one covers" '[ "$(tail -1 under.log)" = 
 xprop -id $O -f _NET_WM_STATE 32a -set _NET_WM_STATE _NET_WM_STATE_ABOVE 2>/dev/null; wmctrl -i -r $O -b add,above 2>/dev/null; sleep 0.3; $D focus --id $U >/dev/null 2>&1; : > over.log
 $D click --id $U --x 500 --y 300 >/dev/null 2>&1; sleep 0.2; ok "a stranger's window on top gets no click meant for the one below" '[ ! -s over.log ]'
 kill $p $q; wait $p $q 2>/dev/null
+# further down a list: one the app reports, and one it only draws
+/usr/bin/python3 "$here/exam/list.py" stock.log & p=$!; W=$(win Stock); d=$($D find --app python3 --dialog --timeout 5); $D key --id $d --keys escape >/dev/null; sleep 0.3
+out=$($D scroll --id $W --to "Part 117" 2>&1); at=$(grep -oE '[0-9]+,[0-9]+' <<<"$out" | head -1); $D click --id $W --x ${at%,*} --y ${at#*,} >/dev/null; $D click --id $W --match Delete >/dev/null
+d=$($D find --app python3 --dialog --timeout 5); ok "scroll --to finds a row far down, where it says" '$D tree --id $d | grep -q "Delete Part 117?"'
+kill $p; wait $p 2>/dev/null
+/usr/bin/python3 "$here/exam/player.py" player.log & p=$!; W=$(win Player); sleep 0.4
+if command -v tesseract >/dev/null; then
+  out=$($D scroll --id $W --to "Lagoon Evening" 2>&1); at=$(grep -oE '[0-9]+,[0-9]+' <<<"$out" | head -1); $D click --id $W --x ${at%,*} --y ${at#*,} >/dev/null; sleep 0.2
+  ok "and in a list that is only drawn"   '[ "$(tail -1 player.log)" = "choose Lagoon Evening" ]'
+fi
+$D scroll --id $W --amount 100 >/dev/null; $D shot --id $W --max-width 310 >/dev/null; $D move --id $W --x 90 --y 120 >/dev/null; sleep 0.3; $D click --id $W --pic 254,17 >/dev/null; sleep 0.2
+ok "a point as it is on a smaller picture, the window moved since" '[ "$(tail -1 player.log)" = "like Amber Morning" ]'
+before=$($D windows | awk -F'\t' '$3=="Player"{print $2}'); ok "move without a size keeps the size" '[[ $before == 90,*620x520 || $before == 9[0-9],*620x520 ]] || { echo "$before"; false; }'
+ok "a point beside the picture is refused" '[[ $($D click --id $W --pic 900,17 2>&1) == *NOT_ON_PICTURE* ]]'
+kill $p; wait $p 2>/dev/null
 $D notes --app xfce4-appfinder --add "typing narrows  the list" >/dev/null; $D notes --app xfce4-appfinder --add second >/dev/null; $D notes --app xfce4-appfinder --forget 2 >/dev/null
 out=$($D launch -- xfce4-appfinder); ok "a note on an app is shown when it is opened again" 'grep -q "NOTE 1 on xfce4-appfinder: typing narrows the list" <<<"$out" && ! grep -q second <<<"$out"'
 kill $(mine xfce4-appfinder) 2>/dev/null

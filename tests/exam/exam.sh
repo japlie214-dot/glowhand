@@ -1,7 +1,7 @@
 #!/bin/bash
 # An exam for glowhand, taken by a small model that has nothing else: real tasks in real apps on private screens, each
 # checked by a script. It costs usage, so it is not part of the suite.
-#   tests/exam/exam.sh OUT NAME=FOLDER... [-- task...]     FOLDER holds bin/hand and SKILL.md of one version
+#   tests/exam/exam.sh OUT NAME=FOLDER... [-- task... | -- hard]     FOLDER holds bin/hand and SKILL.md of one version
 # Prints a line for each run, and a table. JOBS=5 at once, MODEL=haiku, TRIES=1
 export EX=$(dirname "$(readlink -f "$0")"); export MODEL=${MODEL:-haiku}
 # everything runs with /home read-only, so that nothing a model does can reach the user's own files
@@ -48,6 +48,6 @@ PY
   exit
 fi
 out=$(readlink -m "$1"); [[ $out == /tmp/* ]] || { echo "OUT must be under /tmp"; exit 1; }; shift; mkdir -p "$out"; . "$EX/tasks.sh"; versions=()
-while [ $# -gt 0 ] && [ "$1" != -- ]; do versions+=("$1"); shift; done; [ "$1" = -- ] && { shift; TASKS="$*"; }
+while [ $# -gt 0 ] && [ "$1" != -- ]; do versions+=("$1"); shift; done; [ "$1" = -- ] && { shift; TASKS="$*"; [ "$1" = hard ] && TASKS=$HARD; }
 for n in $(seq "${TRIES:-1}"); do for t in $TASKS; do for v in "${versions[@]}"; do printf '%s\0%s\0%s\0%s\0' "$out/${v%%=*}-$t-$n" "${v%%=*}" "${v#*=}" "$t"; done; done; done | xargs -0 -n4 -P "${JOBS:-5}" "$EX/exam.sh" --run
 echo; cat "$out"/*.line | awk '{n[$1]++; p[$1]+=$3=="pass"; c[$1]+=$4; k[$1]+=$6; s[$1]+=$8} END {for (v in n) printf "%s: %d of %d done, %.1f calls, %.0fk tokens, %.0f s a task\n", v, p[v], n[v], c[v]/n[v], k[v]/n[v], s[v]/n[v]}'

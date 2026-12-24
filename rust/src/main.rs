@@ -82,26 +82,27 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   click   --id ID (--x N --y N | --match NAME [--role R]) [--button 3] [--double]
           --timeout S waits for the control; --nth N takes the Nth of several alike; --role R alone also works;
           --want on|off leaves a check box alone that is already so; --ocr \"Words\" clicks what is written there;
-          --at X,Y counts from the window's corner
+          --at X,Y counts from the window's corner; --pic X,Y is a point as you see it on the last `shot` of it
           --button 1-9: 2 middle, 3 right, 8 back, 9 forward
-  drag    --id ID (--x N --y N --x2 N --y2 N | --at X,Y --by DX,DY) [--button N]
+  drag    --id ID (--x N --y N --x2 N --y2 N | --at X,Y --by DX,DY | --pic X,Y --by DX,DY) [--button N]
   scroll  --id ID --amount N [--x N --y N]     positive = up
+  scroll  --id ID --to \"WORDS\" [--x N --y N]  until they show, down and then up; says where they are
   tile    --id ID --to left|right|top|bottom|full
-  move    --id ID --x N --y N --width N --height N
+  move    --id ID [--x N --y N] [--width N --height N]
   focus | maximize | unmaximize | minimize | close  --id ID
   fullscreen --id ID [--off]
   workspace --to N
 After click, press, key and type a line says what it did: OPENED, CLOSED, CHANGED x,y,w,h, or NO_CHANGE.
 A window may be given as --title TEXT instead of --id: part of its title, or its app where no title fits.";
 
-const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen"]),
+const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes"]), ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["port", "tab", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
-    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at", "seen"]), ("drag", &["id", "title", "seen", "x", "y", "x2", "y2", "button", "at", "by"]),
-    ("scroll", &["id", "title", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
+    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at", "seen", "pic"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
+    ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
     ("move", &["id", "title", "x", "y", "width", "height"]), ("focus", &["id", "title"]),
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
 
@@ -207,8 +208,9 @@ fn on_target(s: &X, w: u32, px: i32, py: i32) -> R<()> {
     let at = s.window_at(px, py).map(|o| format!("that point belongs to {o} ({:?})", s.title(o))).unwrap_or_else(|| "nothing of yours is at that point".into());
     let mut f = Fail::new("NOT_ON_TARGET", format!("{px},{py} is outside the target window; nothing was sent"))
         .found(format!("target covers {}; screen is {sw}x{sh}", rects[0].text())).found(at);
-    if px <= rects[0].w && py <= rects[0].h { f = f.found("the point fits inside the window's size: you may have used window-relative or screenshot coordinates"); }
-    Err(f.next("convert screenshot pixels with the formula `shot` prints, or take coordinates from `tree`"))
+    // the usual slip: a point read off a picture
+    if px <= rects[0].w && py <= rects[0].h { f = f.found("the point fits inside the window's size: you may have used window-relative or screenshot coordinates").next(format!("a point read off the last picture goes in as it is: `click --id {w} --pic {px},{py}`")); }
+    Err(f.next("take screen coordinates from `tree` or `look`"))
 }
 
 /// `--mod ctrl+shift` as key symbols: modifiers only.
@@ -694,6 +696,7 @@ fn spot_now(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         let g = s.content(w)?;
         return Ok((g.x + x, g.y + y));
     }
+    if let Some(p) = a.get("pic") { return on_picture(s, w, p) }
     if a.get("seen").is_some() { return seen(s, w, a) }
     if let Some(words) = a.get("ocr") { return written(s, w, words) }
     if !named(a) { return Ok((a.num("x")?, a.num("y")?)) }
@@ -778,6 +781,118 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
 
 /// What an app is called, to remember its icons by: the class of its window, which stays the same from run to run, or
 /// its program. Tk, for one, does not say which process a window belongs to.
+/// Where the last pictures were taken, so that a point read off one needs no arithmetic: one note for each window, and
+/// one for the whole screen, 0. The corner is counted from the window's, which may have moved since.
+fn note_picture(s: &X, w: u32, at: &Rect, k: f64) {
+    let c = if w == 0 { Rect { x: 0, y: 0, w: 0, h: 0 } } else { match s.content(w) { Ok(c) => c, Err(_) => return } };
+    let _ = std::fs::create_dir_all(glow::dir());
+    let _ = std::fs::write(glow::dir().join(format!("pic-{w}")), format!("{} {} {k} {} {}", at.x - c.x, at.y - c.y, at.w, at.h));
+}
+/// The note on the newer of the window's own picture and the screen's: (window it counts from, corner, scale, size).
+fn noted_picture(w: u32) -> Option<(u32, i32, i32, f64, i32, i32)> {
+    let when = |w: u32| std::fs::metadata(glow::dir().join(format!("pic-{w}"))).and_then(|m| m.modified()).ok();
+    let which = if when(w) >= when(0) { w } else { 0 };
+    let t = std::fs::read_to_string(glow::dir().join(format!("pic-{which}"))).ok()?;
+    let v: Vec<f64> = t.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+    let [x, y, k, pw, ph] = v[..] else { return None };
+    Some((which, x as i32, y as i32, k, pw as i32, ph as i32))
+}
+fn picture_scale(w: u32) -> f64 { noted_picture(w).map_or(1.0, |p| p.3) }
+/// `--pic X,Y`: a point as it is on the last picture of the window, or of the screen.
+fn on_picture(s: &X, w: u32, point: &str) -> R<(i32, i32)> {
+    let (x, y) = pair(point)?;
+    let (which, cx, cy, k, pw, ph) = noted_picture(w).ok_or_else(|| Fail::new("NO_PICTURE", "no picture of this window has been taken").next(format!("`shot --id {w}` first; --pic counts on it")))?;
+    let (dx, dy) = ((x as f64 / k) as i32, (y as f64 / k) as i32);
+    if dx < 0 || dy < 0 || dx >= pw || dy >= ph { return Err(Fail::new("NOT_ON_PICTURE", format!("{x},{y} is not on the last picture, which is {}x{}", (pw as f64 * k) as i32, (ph as f64 * k) as i32)).next(format!("take a new one with `shot --id {w}`"))) }
+    let c = if which == 0 { Rect { x: 0, y: 0, w: 0, h: 0 } } else { s.content(which)? };
+    Ok((c.x + cx + dx, c.y + cy + dy))
+}
+
+/// Something with a name, and the point in its middle.
+type Named = (String, i32, i32);
+
+/// The one these words mean. The whole name counts before a part of one: "Part 11" is not "Part 117".
+fn meant(found: &[Named], want: &str) -> Option<Named> {
+    found.iter().find(|f| short_name(&f.0) == short_name(want)).or(found.first()).cloned()
+}
+
+/// `scroll --to WORDS`. An app that reports its rows knows where they are, and brings one into view itself. Otherwise the
+/// window is read, turned a little less than a page, and read again: down to the end, then up to the top.
+fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
+    let start = std::time::Instant::now();
+    // a window too big to read whole is what this is for: no need to say so
+    a11y::CUT_SAID.store(true, std::sync::atomic::Ordering::Relaxed);
+    let want = words.trim().to_lowercase();
+    let c = s.content(w)?;
+    let said = |p: Named, how: String| { println!("FOUND {:?} at {},{} {how}", p.0, p.1, p.2); Ok(()) };
+    let named = |nodes: &[a11y::Node]| -> Vec<Named> { nodes.iter().filter(|n| n.rect.2 > 1 && n.rect.3 > 1 && n.name.to_lowercase().contains(&want)).map(|n| (n.name.replace('\n', " "), n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).filter(|f| c.has(f.1, f.2)).collect() };
+    if let Ok((ax, nodes)) = access(s, w) {
+        let whole = |n: &str| short_name(n) == short_name(&want);
+        let here = meant(&named(&nodes), &want);
+        if let Some(p) = here.clone().filter(|p| whole(&p.0)) { return said(p, "without scrolling".into()) }
+        ax.include_hidden.set(true);
+        let all = quietly(|| ax.root(&s.title(w), s.pid(w), (c.x, c.y, c.w, c.h)).ok().flatten().map(|r| ax.nodes(r, (c.x, c.y, c.w)))).unwrap_or_default();
+        ax.include_hidden.set(false);
+        let hidden = all.iter().find(|n| whole(&n.name)).or(all.iter().find(|n| here.is_none() && n.name.to_lowercase().contains(&want)));
+        if let Some(n) = hidden {
+            quietly(|| ax.reveal(n, (c.x, c.y, c.w, c.h)));
+            // read again the ordinary way: apps count positions differently
+            for _ in 0..3 {
+                sleep(150);
+                let name = n.name.replace('\n', " ");
+                if let Some(p) = access(s, w).ok().and_then(|(_, now)| named(&now).into_iter().find(|f| f.0 == name)) { return said(p, "after the app brought it into view".into()) }
+            }
+        }
+        if let Some(p) = here { return said(p, "without scrolling".into()) }
+    }
+    if !ocr::installed() { return Err(Fail::new("NO_ACCESSIBILITY", format!("{words:?} is not among the controls the app reports, and Tesseract, which reads pictures, is not installed")).next("scroll with --amount and look with `shot`")) }
+    let read = || -> R<Vec<Named>> {
+        let (at, pic) = s.picture(c, None)?;
+        Ok(ocr::read(&pic, "eng")?.iter().map(|l| { let r = ocr::around(ocr::matching(l, &want).unwrap_or(l)); (ocr::joined(l), at.x + r.x + r.w / 2, at.y + r.y + r.h / 2) }).collect())
+    };
+    let hits = |lines: &[Named]| meant(&lines.iter().filter(|l| l.0.to_lowercase().contains(&want)).cloned().collect::<Vec<_>>(), &want);
+    let mut lines = read()?;
+    if let Some(p) = hits(&lines) { return said(p, "without scrolling".into()) }
+    let (mut turns, mut notches) = (0, 2);
+    for down in [true, false] {
+        let mut still = 0;
+        loop {
+            if start.elapsed().as_secs() > 75 { return Err(Fail::new("NOT_FOUND_YET", format!("{words:?} did not show in 75 s of scrolling")).next("run it again to go on, or use the app's own search")) }
+            on_target(s, w, px, py)?;
+            let before = look(s, w);
+            for _ in 0..notches { s.click(if down { 5 } else { 4 })?; sleep(12); }
+            turns += if down { -notches } else { notches };
+            // some apps glide on for a while: go on when it stands still
+            let mut last = look(s, w);
+            for _ in 0..12 { sleep(60); let now = look(s, w); let same = matches!((&last, &now), (Some(a), Some(b)) if difference(a, b).is_empty()); last = now; if same { break } }
+            let moved = match (&before, &last) { (Some(a), Some(b)) => difference(a, b).iter().any(|r| !is_caret(r)), _ => true };
+            if !moved { still += 1; if still >= 2 { break } continue }
+            still = 0;
+            let now = read()?;
+            if let Some(p) = hits(&now) { return said(p, format!("after scrolling {turns}")) }
+            notches = page(&lines, &now, notches, c.h);
+            lines = now;
+        }
+    }
+    Err(Fail::new("WORDS_NOT_SEEN", format!("{words:?} did not show anywhere from the top to the end"))
+        .next("check the spelling, or point at the part that scrolls with --x and --y: a window can have several"))
+}
+
+/// How many notches of the wheel turn most of a page, from how far lines that stayed on the picture have moved. When
+/// none stayed it was too many: nothing may be passed over unread.
+fn page(before: &[Named], now: &[Named], notches: i32, height: i32) -> i32 {
+    let mut by: Vec<i32> = now.iter().filter(|n| n.0.chars().count() > 3).filter_map(|n| {
+        let mut same = before.iter().filter(|b| b.0 == n.0);
+        let one = same.next()?;
+        (same.next().is_none() && one.2 != n.2).then_some((one.2 - n.2).abs())
+    }).collect();
+    if by.is_empty() { return (notches / 2).max(1) }
+    by.sort_unstable();
+    let each = (by[by.len() / 2] / notches).max(1);
+    // the part that scrolls is smaller than the window, by how much is not known
+    (height / 2 / each).clamp(1, 12)
+}
+
 fn app_of(s: &X, w: u32) -> String {
     // "instance class": the instance is counted up when an app runs twice
     let class = s.class(w);
@@ -886,7 +1001,8 @@ fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
     if a.get("marks").is_some() {
         let out = a.get("out").map(String::from).unwrap_or_else(new_shot);
         let marks: Vec<_> = fit.iter().filter(|&&i| v.things[i].kind != "label").map(|&i| { let r = v.things[i].area; mark::Mark { area: Rect { x: r.x + v.at.x, y: r.y + v.at.y, ..r }, label: (i + 1).to_string() } }).collect();
-        s.save_picture(v.at, v.pic, &out, 1600, &marks, false)?;
+        let (r, k) = s.save_picture(v.at, v.pic, &out, 1600, &marks, false)?;
+        note_picture(s, w, &r, k);
         if let Some(list) = std::env::var_os("HAND_SHOTS_FILE") {
             let _ = std::fs::OpenOptions::new().create(true).append(true).open(list).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{out}\n").as_bytes()));
         }
@@ -1441,11 +1557,12 @@ fn dispatch(a: &Args) -> R<()> {
             // check arguments before showing the glow
             let w = if cmd == "workspace" || (cmd == "shot" || cmd == "text") && a.get("id").is_none() && a.get("title").is_none() { 0 } else { target(&s, a)? };
             match cmd {
-                "click" => { button(a)?; if !named(a) && a.get("at").is_none() && a.get("ocr").is_none() && a.get("seen").is_none() { a.num("x")?; a.num("y")?; } },
+                "click" => { button(a)?; if !named(a) && a.get("at").is_none() && a.get("ocr").is_none() && a.get("seen").is_none() && a.get("pic").is_none() { a.num("x")?; a.num("y")?; } },
+                "drag" if a.get("pic").is_some() || a.get("seen").is_some() => { pair(a.need("by")?)?; button(a)?; }
                 "drag" if a.get("at").is_some() => { pair(a.need("at")?)?; pair(a.need("by")?)?; button(a)?; }
                 "drag" => for k in ["x", "y", "x2", "y2"] { a.num(k)?; button(a)?; },
-                "scroll" => { a.num("amount")?; }
-                "move" => for k in ["x", "y", "width", "height"] { a.num(k)?; },
+                "scroll" => if a.get("to").is_none() { a.num("amount")?; }
+                "move" => for (one, two) in [("x", "y"), ("width", "height")] { if a.get(one).is_some() || a.get(two).is_some() || one == "x" && a.get("width").is_none() { a.num(one)?; a.num(two)?; } },
                 "type" => { if a.need("text")?.contains('\n') { return Err(Fail::new("NEWLINE_IN_TYPE", "type never presses Enter").next("use `paste` for multi-line text, then `key --keys enter` when ready")) } }
                 "key" => for k in a.need("keys")?.split_whitespace() { for p in parts(k) { keysym(p)?; } },
                 _ => {}
@@ -1552,6 +1669,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             } }
             if a.cmd == "text" { return text(s, area, own, a) }
             let (r, k) = s.shot(area, own, &out, max, &marks, a.get("pointer").is_some())?;
+            note_picture(s, w, &r, k);
             if let Some(list) = std::env::var_os("HAND_SHOTS_FILE") {
                 let _ = std::fs::OpenOptions::new().create(true).append(true).open(list).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{out}\n").as_bytes()));
             }
@@ -1559,7 +1677,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
                 let _ = Command::new("xdg-open").arg(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
                 println!("OPENED for the user");
             }
-            println!("SHOT {out}\nscreen_x = {} + image_x / {k:.4}\nscreen_y = {} + image_y / {k:.4}", r.x, r.y);
+            println!("SHOT {out}\nto click a point of this picture: click{} --pic X,Y\nscreen_x = {} + image_x / {k:.4}\nscreen_y = {} + image_y / {k:.4}", if w == 0 { " --id ID".into() } else { format!(" --id {w}") }, r.x, r.y);
         }
         "focus" => { s.focus(w)?; println!("FOCUS_OK {}", s.title(w)) }
         "type" => {
@@ -1647,6 +1765,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             let px = if a.get("x").is_some() { a.num("x")? } else { g.x + g.w / 2 };
             let py = if a.get("y").is_some() { a.num("y")? } else { g.y + g.h / 2 };
             on_target(s, w, px, py)?; s.pointer(px, py)?;
+            if let Some(words) = a.get("to") { return scroll_to(s, w, px, py, words) }
             let n = a.num("amount")?;
             let mods = modifiers(a)?;
             let steps = n.abs().min(100);
@@ -1660,7 +1779,8 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             println!("SCROLLED {}{}", steps * n.signum(), if steps < n.abs() { " (capped at 100 per command)" } else { "" });
         }
         "drag" => {
-            let (x1, y1, x2, y2) = if a.get("at").is_some() { let ((x, y), (dx, dy)) = (spot(s, w, a)?, pair(a.need("by")?)?); (x, y, x + dx, y + dy) }
+            let (x1, y1, x2, y2) = if let Some(from) = a.get("pic") { let ((x, y), (dx, dy), k) = (on_picture(s, w, from)?, pair(a.need("by")?)?, picture_scale(w)); (x, y, x + (dx as f64 / k) as i32, y + (dy as f64 / k) as i32) }
+                else if a.get("at").is_some() || a.get("seen").is_some() { let ((x, y), (dx, dy)) = (spot(s, w, a)?, pair(a.need("by")?)?); (x, y, x + dx, y + dy) }
                 else { (a.num("x")?, a.num("y")?, a.num("x2")?, a.num("y2")?) };
             s.focus(w)?; on_target(s, w, x1, y1)?; // the drop point may be elsewhere
             let b = button(a)?;
@@ -1681,7 +1801,12 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             };
             println!("GEOMETRY {}", s.place(w, r)?.text());
         }
-        "move" => println!("GEOMETRY {}", s.place(w, Rect { x: a.num("x")?, y: a.num("y")?, w: a.num("width")?, h: a.num("height")? })?.text()),
+        "move" => {
+            // only the place, or only the size: the other stays
+            let now = s.outer(w)?;
+            let or = |k: &str, was: i32| if a.get(k).is_some() { a.num(k) } else { Ok(was) };
+            println!("GEOMETRY {}", s.place(w, Rect { x: or("x", now.x)?, y: or("y", now.y)?, w: or("width", now.w)?, h: or("height", now.h)? })?.text())
+        }
         "maximize" => { s.focus(w)?; s.set_maximized(w, true)?; println!("MAXIMIZED") }
         "unmaximize" => { s.focus(w)?; s.set_maximized(w, false)?; println!("UNMAXIMIZED {}", s.geometry(w)?.text()) }
         "fullscreen" => {
@@ -1846,6 +1971,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_page_is_learned_from_the_lines_that_stayed() {
+        let at = |lines: &[(&str, i32)]| lines.iter().map(|l| (l.0.to_string(), 0, l.1)).collect::<Vec<Named>>();
+        let before = at(&[("Amber Morning", 100), ("Basin Morning", 140), ("Cedar Morning", 180), ("Shuffle", 500)]);
+        // two notches moved the list 80 points, the bar at the bottom stayed: half of 480 points is 6 notches
+        assert_eq!(page(&before, &at(&[("Cedar Morning", 100), ("Delta Morning", 140), ("Shuffle", 500)]), 2, 480), 6);
+        // nothing stayed: too far, so less
+        assert_eq!(page(&before, &at(&[("Umber Evening", 100)]), 6, 480), 3);
+        assert_eq!(page(&before, &at(&[]), 1, 480), 1);
+    }
+    #[test]
+    fn a_whole_name_counts_before_a_part() {
+        let f: Vec<Named> = vec![("Part 117".into(), 1, 1), ("Part 11".into(), 2, 2)];
+        assert_eq!(meant(&f, "part 11").unwrap().1, 2);
+        assert_eq!(meant(&f, "117").unwrap().1, 1);
+    }
+    #[test]
     fn a_caption_inside_its_control_is_not_a_second_control() {
         let n = |role: &str, name: &str, rect: (i32, i32, i32, i32)| crate::a11y::Node { obj: std::ptr::null_mut(), depth: 0, role: role.into(), name: name.into(), rect };
         let all = [n("push button", "Save draft", (10, 10, 100, 30)), n("label", "Save draft", (20, 15, 80, 20)), // GTK4: a button and its caption
@@ -1853,7 +1994,7 @@ mod tests {
         assert_eq!(all.iter().map(|c| super::is_caption(c, &all)).collect::<Vec<_>>(), [false, true, false, false, false]);
     }
 
-    use super::{keysym, parts};
+    use super::*;
     #[test]
     fn lone_keys_are_not_shown() {
         assert_eq!(super::masked("a"), "\u{2022}");

@@ -36,7 +36,11 @@ xfce4-panel >/dev/null 2>&1 &
 gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null
 # file windows would start wsdd, which AppArmor lets nobody but root stop: it would outlive the test and hold its output open
 gsettings set org.gnome.system.wsdd display-mode disabled 2>/dev/null
-for _ in $(seq 40); do xdotool search --class xfce4-panel >/dev/null 2>&1 && break; sleep 0.1; done
+# a loaded computer can take a while: without a window manager every test would fail and none would say why
+managed(){ xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q '#'; }
+for i in $(seq 150); do managed && break; [ $i = 75 ] && { xfwm4 --compositor=on >/dev/null 2>&1 & }; sleep 0.1; done
+managed || echo "ERROR the private screen has no window manager after 15 s: what fails below says nothing about glowhand"
+for _ in $(seq 60); do xdotool search --class xfce4-panel >/dev/null 2>&1 && break; sleep 0.1; done
 sleep 1
 "$@" 2>&1
 rc=$?
