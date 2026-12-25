@@ -1282,7 +1282,7 @@ fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
         let name = if t.name.is_empty() { "?".into() } else { format!("{:?}", t.name.chars().take(80).collect::<String>()) };
         if t.kind == "grid" {
             let first = look::cell(t, 1, 1).unwrap_or((0, 0));
-            println!("grid {name} of empty cells, the first at {},{}: `click --id {w} --seen {} --cell COLUMN,ROW` #{}", v.at.x + first.0, v.at.y + first.1, i + 1, i + 1);
+            println!("grid {name} of empty cells, the first at {},{}: `click --id {w} --seen {} --cell 1,1` (column,row) #{}", v.at.x + first.0, v.at.y + first.1, i + 1, i + 1);
             continue;
         }
         println!("{} {name} {},{}{} #{}", t.kind, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2, t.note, i + 1);
@@ -1726,7 +1726,7 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
             }
             if same >= 4 { println!("SETTLED after {} ms ({})", start.elapsed().as_millis(), if changed { "it changed, then stopped" } else { "nothing moved" });
                 // toolkits such as Tk take no questions, and a frozen window looks the same as one at rest
-                if !asks { println!("NOTE this app cannot be asked whether it is still at work: if you expect more, `hand wait --id {w} --text WORD`") }
+                if !asks { println!("NOTE this app cannot be asked whether it is still at work: if you expect more, wait again with --text and words that will show") }
                 say_changed(s, w, before); return Ok(()) }
         }
     }

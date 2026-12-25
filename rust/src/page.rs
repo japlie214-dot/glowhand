@@ -132,8 +132,8 @@ fn check_owner(port: u16) -> R<Option<u32>> {
     }).collect();
     if listening.is_empty() {
         return Err(Fail::new("NO_DEVTOOLS", format!("nothing is listening on port {port}"))
-            .next("open the shared browser: `hand browser URL` (a browser already open without the port must be closed first)")
-            .next("or Firefox, with port 9223: `hand firefox URL` (Firefox must be closed first)"));
+            .next("open the shared browser: `hand browser`, with an address behind it if you like (a browser already open without the port must be closed first)")
+            .next("or Firefox, with port 9223: `hand firefox` (Firefox must be closed first)"));
     }
     if listening.iter().any(|(user, _)| *user != mine) { return Err(Fail::new("NOT_YOUR_BROWSER", format!("port {port} belongs to another user, so it was not contacted"))) }
     let pid = listening.iter().find_map(|(_, socket)| holder(socket));
@@ -416,8 +416,8 @@ pub fn run(port: u16, tab: Option<usize>, max: usize, main: bool) -> R<()> {
         let (start, mut last, mut same) = (std::time::Instant::now(), String::new(), 0);
         while same < 2 && start.elapsed().as_secs() < 5 {
             let now = t.script(STATE).ok().and_then(|j| j.str().map(String::from)).unwrap_or_default();
-            // with no text yet it may still be on its way, unless this is a tab with nothing in it
-            let there = now.starts_with("complete ") && (!now.starts_with("complete 0 ") || now.ends_with(" about:blank") && start.elapsed().as_secs() >= 2);
+            // with no text yet it may still be on its way, also when the tab has no address so far
+            let there = now.starts_with("complete ") && !now.starts_with("complete 0 ");
             same = if there && now == last { same + 1 } else { 0 };
             last = now;
             if same < 2 { std::thread::sleep(Duration::from_millis(200)) }

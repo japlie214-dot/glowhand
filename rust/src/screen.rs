@@ -276,7 +276,7 @@ pub fn firefox_command(args: &[String]) -> R<Option<Vec<String>>> {
         })).collect();
     if !open.is_empty() && !listening {
         return Err(Fail::new("FIREFOX_OPEN_WITHOUT_PORT", "Firefox is open without its remote control port, so it cannot be read or typed in")
-            .next("ask the user to close Firefox (its tabs come back if it restores the session), then run `hand firefox URL` again"));
+            .next("ask the user to close Firefox (its tabs come back if it restores the session), then run `hand firefox` again"));
     }
     let program = which("firefox").ok_or_else(|| Fail::new("NO_FIREFOX", "Firefox is not installed"))?;
     let mut out = vec!["--".to_string()];

@@ -24,7 +24,7 @@ kill $p; wait $p 2>/dev/null
 start tk 2; t=$(ms); out=$($D key --id "$W" --keys a 2>&1); t=$(($(ms) - t))
 ok "one that takes no questions is not called busy"       '[[ $out == *"NO_CHANGE seen so far"* && $out != *BUSY* && $t -lt 2500 ]] || { echo "$t ms: $out"; false; }'
 out=$($D wait --id "$W" 2>&1)
-ok "waiting for it does not claim that it is done"        '[[ $out == *SETTLED*"cannot be asked"* ]] || { echo "$out"; false; }'
+ok "waiting for it does not claim that it is done"        '[[ $out == *SETTLED*"cannot be asked"*"--text"* && $out != *"--text WORD"* ]] || { echo "$out"; false; }'
 kill $p; wait $p 2>/dev/null
 if command -v xedit >/dev/null; then
   xedit >/dev/null 2>&1 & p=$!; W=$($D find --title xedit --timeout 10); out=$($D wait --id "$W" 2>&1)

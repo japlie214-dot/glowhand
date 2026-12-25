@@ -39,6 +39,9 @@ Ideas:
 - [ ] `page --lines`: numbered lines, so that an answer can quote the page exactly.
 - [ ] `text` of a PDF that is open in a window: `pdftotext` on its file is exact, reading the picture is not.
 
+- [ ] After a restart Firefox loads a restored tab only when it is clicked, and until then `page` does not list it: say how many
+      there are (seen on 25 Dec 2026: 8 listed, 19 open).
+
 Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
@@ -77,8 +80,7 @@ Verified on the real desktop since 0.14.0:
       found by words now fall back to the recorded point, with the window sized as it was.
 
 Not verified:
-- [ ] `hand firefox` on the owner's own Firefox (a Snap): tested with a headless Firefox and a throwaway profile only,
-      as the owner's Firefox was open. It refuses while Firefox is open without the port.
+- [x] `hand firefox` on the owner's own Firefox (a Snap): opened, pages read, closed again, its tabs kept (2026-12-25).
 - [ ] Snap Chromium with the shared profile (not installed; the owner chose not to: Helium and Firefox are enough).
 - [ ] Super+. and the copy notice (set up outside this project) after a reboot. Both are in the saved settings and
       autostart, but the computer has not been restarted since.
