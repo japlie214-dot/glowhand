@@ -3,7 +3,7 @@
 //! already is never done again unless somebody says so.
 use crate::error::{Fail, R};
 use crate::json::{self, quote, J};
-use crate::run;
+use crate::{run, sheets};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -85,6 +85,7 @@ fn wrong(a: &Ask, v: &str) -> Option<String> {
     let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
     let month = |v: &str| v.split_once('-').is_some_and(|(y, m)| digits(y, 4) && digits(m, 2) && (1..=12).contains(&m.parse().unwrap_or(0)));
     if v.is_empty() { return (!a.optional).then(|| "is missing".into()) }
+    if v == sheets::NO_VALUE { return Some("is a formula, and its result is not in the file: open it in the spreadsheet program and save it there".into()) }
     if v.contains('\0') { return Some("has a character that cannot be passed on".into()) }
     match &a.kind {
         Kind::Text => None,
@@ -143,14 +144,18 @@ fn cells(text: &str) -> Vec<Vec<String>> {
     rows
 }
 
+/// What a cell shows when its formula went wrong. Nobody means that as an answer.
+fn went_wrong(v: &str) -> bool { matches!(v, "#N/A" | "#REF!" | "#VALUE!" | "#DIV/0!" | "#NAME?" | "#NUM!" | "#NULL!" | "#SPILL!" | "#CALC!") || v.strip_prefix("Err:").is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit())) }
+
 /// A cell of a table that opens rightly everywhere. A spreadsheet would run a text that begins like a formula; a number is left alone.
 fn cell(v: &str) -> String {
+    let v = if v == sheets::NO_VALUE { "" } else { v };
     let v = if v.starts_with(['=', '+', '-', '@', '\t', '\r']) && v.parse::<f64>().is_err() { format!("'{v}") } else { v.to_string() };
     if v.contains([',', '"', '\n', '\r', ';', '\t']) { format!("\"{}\"", v.replace('"', "\"\"")) } else { v }
 }
 
 /// FNV-1a: the same words give the same number tomorrow. Two rows that differ are told apart, nothing is kept secret by it.
-fn mark(parts: &[&str]) -> String {
+pub fn mark(parts: &[&str]) -> String {
     let mut h = 0xcbf2_9ce4_8422_2325_u64;
     for b in parts.join("\u{1f}").bytes() { h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3); }
     format!("{h:016x}")
@@ -316,7 +321,8 @@ fn once(t: &Task, answers: &[String], runs: Option<&Path>, loud: bool) -> R<Past
     Ok(Past { status: status.into(), said: crate::brief::text(&said, 300, None), found, picture: if status == "failed" && picture.is_file() { picture.display().to_string() } else { String::new() }, ms: start.elapsed().as_millis() as u64 })
 }
 
-struct Plan { rows: Vec<Vec<String>>, answers: Vec<Vec<String>>, head: Vec<String>, from: Vec<String>, asked: Vec<String> }
+/// SHEET is told when there was a choice, HIDDEN is how many of the rows the person does not see in their table.
+struct Plan { sheet: Option<String>, hidden: usize, rows: Vec<Vec<String>>, answers: Vec<Vec<String>>, head: Vec<String>, from: Vec<String>, asked: Vec<String> }
 
 /// Which question each column answers, and all answers of all rows, checked before the first one starts.
 fn plan(t: &Task, given: &[(String, String)], table: Option<&Path>) -> R<Plan> {
@@ -325,25 +331,37 @@ fn plan(t: &Task, given: &[(String, String)], table: Option<&Path>) -> R<Plan> {
         return Err(Fail::new("NO_SUCH_QUESTION", format!("the task does not ask for {n:?}")).found(format!("it asks for: {}", t.asks.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "))))
     }
     let fixed: Vec<String> = t.asks.iter().map(|a| tidy(a, given.iter().rev().find(|(n, _)| is(a, n)).map(|g| g.1.as_str()).unwrap_or(&a.default))).collect();
-    let (head, rows) = match table {
-        None => (vec![], vec![vec![]]),
+    let (head, rows, sheet, hidden) = match table {
+        None => (vec![], vec![vec![]], None, 0),
         Some(p) => {
             let raw = std::fs::read(p).map_err(|e| Fail::new("NO_SUCH_FILE", format!("cannot read {}", p.display())).found(e.to_string()))?;
-            if raw.starts_with(b"PK\x03\x04") || raw.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) { return Err(Fail::new("BAD_TABLE", "this is a spreadsheet file, not a plain table").next("save it as CSV in the spreadsheet program, and use that")) }
-            let mut all = cells(&decode(&raw));
-            if all.len() < 2 { return Err(Fail::new("BAD_TABLE", "the table needs a first line with names, and rows under it")) }
-            (all.remove(0).iter().map(|h| h.trim().to_string()).collect(), all)
+            let mut all = if sheets::is_one(&raw) { sheets::read(&raw)? } else {
+                vec![sheets::Sheet { name: String::new(), rows: cells(&decode(&raw)).into_iter().map(|cells| sheets::Row { cells, hidden: false }).collect() }]
+            };
+            // the line with the names may stand under a title, and the sheet behind others: where most columns are named like questions
+            let fits = |r: &sheets::Row| t.asks.iter().filter(|a| r.cells.iter().any(|c| is(a, c))).count();
+            let (mut best, mut at, mut line) = (0, 0, 0);
+            for (i, s) in all.iter().enumerate() { for (j, r) in s.rows.iter().take(10).enumerate() { if fits(r) > best { (best, at, line) = (fits(r), i, j) } } }
+            if best == 0 { at = all.iter().position(|s| !s.rows.is_empty()).unwrap_or(0) }
+            let several = all.len() > 1;
+            if all.is_empty() { return Err(Fail::new("BAD_TABLE", "this file has no sheet that shows")) }
+            let mut one = all.swap_remove(at);
+            one.rows.drain(..line);
+            if one.rows.len() < 2 { return Err(Fail::new("BAD_TABLE", "the table needs a first line with names, and rows under it")) }
+            let head = one.rows.remove(0).cells.iter().map(|h| h.trim().to_string()).collect();
+            (head, one.rows.iter().map(|r| r.cells.clone()).collect(), several.then_some(one.name), one.rows.iter().filter(|r| r.hidden).count())
         }
     };
     let column: Vec<Option<usize>> = t.asks.iter().map(|a| head.iter().position(|h| is(a, h))).collect();
     if table.is_some() && column.iter().all(Option::is_none) {
         return Err(Fail::new("BAD_TABLE", "no column has the name of a question").found(format!("columns: {}", head.join(", "))).found(format!("questions: {}", t.asks.iter().map(|a| a.label.as_str()).collect::<Vec<_>>().join(", "))).next("name the columns like the questions"))
     }
-    let answers: Vec<Vec<String>> = rows.iter().map(|r| t.asks.iter().enumerate().map(|(i, a)| match column[i].and_then(|c| r.get(c)).map(|v| tidy(a, v)) { Some(v) if !v.is_empty() => v, _ => fixed[i].clone() }).collect()).collect();
+    let answers: Vec<Vec<String>> = rows.iter().map(|r: &Vec<String>| t.asks.iter().enumerate().map(|(i, a)| match column[i].and_then(|c| r.get(c)).map(|v| tidy(a, v)) { Some(v) if !v.is_empty() => v, _ => fixed[i].clone() }).collect()).collect();
     let mut problems: Vec<String> = vec![];
     for (n, row) in answers.iter().enumerate() {
         for (i, a) in t.asks.iter().enumerate() {
-            let Some(why) = wrong(a, &row[i]) else { continue };
+            let why = wrong(a, &row[i]).or_else(|| (table.is_some() && column[i].is_some() && went_wrong(&row[i])).then(|| format!("is {}: its formula went wrong", row[i])));
+            let Some(why) = why else { continue };
             // the same for every row: said once
             let line = if table.is_some() && column[i].is_some() { format!("row {}: {} {why}", n + 1, a.label) } else { format!("{} {why}", a.label) };
             if !problems.contains(&line) { problems.push(line) }
@@ -356,7 +374,7 @@ fn plan(t: &Task, given: &[(String, String)], table: Option<&Path>) -> R<Plan> {
         return Err(if more > 0 { f.found(format!("and {more} more")) } else { f });
     }
     let split = |with: bool| t.asks.iter().zip(&column).filter(|(_, c)| c.is_some() == with).map(|(a, _)| a.name.clone()).collect();
-    Ok(Plan { rows, answers, from: split(true), asked: split(false), head })
+    Ok(Plan { sheet, hidden, rows, answers, from: split(true), asked: split(false), head })
 }
 
 /// A file for the results beside the table, or in the home folder where that cannot be written. Never one that is there already.
@@ -384,7 +402,7 @@ fn write_results(to: &Path, p: &Plan, marks: &[String], known: &HashMap<String, 
 }
 
 fn work(name: &str, opts: &[String]) -> R<i32> {
-    let usage = || Fail::new("TASK_USAGE", "usage: hand task run NAME [QUESTION=ANSWER ...] [--table FILE.csv] [--again failed|all] [--plan] [--json]");
+    let usage = || Fail::new("TASK_USAGE", "usage: hand task run NAME [QUESTION=ANSWER ...] [--table FILE] [--again failed|all] [--plan] [--json]");
     let (mut given, mut table, mut again, mut only_plan, mut js) = (vec![], None, None, false, false);
     let mut it = opts.iter();
     while let Some(o) = it.next() {
@@ -424,9 +442,10 @@ fn work(name: &str, opts: &[String]) -> R<i32> {
     let (done, failed) = (count(&known, &|s| s.starts_with("done")), count(&known, &|s| s == "failed"));
     let unsure = count(&known, &|s| matches!(s, "stopped" | "cut off"));
     let open = marks.len() - done - failed - unsure;
+    let about = format!("{}{}", p.sheet.as_ref().map(|s| format!(" of the sheet {s:?}")).unwrap_or_default(), if p.hidden > 0 { format!(", {} of them hidden in the table", p.hidden) } else { String::new() });
     if only_plan {
-        say(format!(r#"{{"event":"plan","rows":{},"open":{open},"done":{done},"failed":{failed},"unsure":{unsure},"from":[{}],"asked":[{}]}}"#, marks.len(), p.from.iter().map(|n| quote(n)).collect::<Vec<_>>().join(","), p.asked.iter().map(|n| quote(n)).collect::<Vec<_>>().join(",")),
-            format!("READY {} rows: {open} to do, {done} done, {failed} failed, {unsure} cut off in the middle", marks.len()));
+        say(format!(r#"{{"event":"plan","sheet":{},"hidden":{},"rows":{},"open":{open},"done":{done},"failed":{failed},"unsure":{unsure},"from":[{}],"asked":[{}]}}"#, quote(p.sheet.as_deref().unwrap_or_default()), p.hidden, marks.len(), p.from.iter().map(|n| quote(n)).collect::<Vec<_>>().join(","), p.asked.iter().map(|n| quote(n)).collect::<Vec<_>>().join(",")),
+            format!("READY {} rows{about}: {open} to do, {done} done, {failed} failed, {unsure} cut off in the middle", marks.len()));
         return Ok(0)
     }
     std::fs::create_dir_all(batch.join("runs")).map_err(unwritten(&batch))?;
@@ -449,6 +468,7 @@ fn work(name: &str, opts: &[String]) -> R<i32> {
     let result = std::fs::read_to_string(&kept).ok().map(PathBuf::from).filter(|p| p.is_file()).unwrap_or_else(|| result_file(&table));
     write_results(&result, &p, &marks, &known)?;
     std::fs::write(&kept, result.display().to_string()).map_err(unwritten(&kept))?;
+    if !about.is_empty() && !js { println!("NOTE {} rows{about}", marks.len()) }
     let (mut bad, mut why) = (0, "finished");
     for &i in &todo {
         if STOPS.load(SeqCst) > 0 { why = "stopped"; break }
@@ -505,7 +525,7 @@ fn prune() {
 }
 
 pub fn command(args: &[String]) -> R<i32> {
-    let usage = || Fail::new("TASK_USAGE", "usage: hand task add FILE.sh | list | open NAME | run NAME [QUESTION=ANSWER ...] [--table FILE.csv] | remove NAME");
+    let usage = || Fail::new("TASK_USAGE", "usage: hand task add FILE.sh | list | open NAME | run NAME [QUESTION=ANSWER ...] [--table FILE] | remove NAME");
     let one = || args.get(1).map(String::as_str).ok_or_else(usage);
     match args.first().map(String::as_str) {
         Some("add") => add(one()?)?, Some("remove") => remove(one()?)?, Some("show") => show(one()?)?, Some("open") => open(one()?)?,

@@ -106,10 +106,11 @@ It is in the menu then, with a window that asks, checks the answers while they a
   `= VALUE` at the end is the answer it starts with. Never ask for a password: it is refused.
 - The script gets each answer as a variable of that name and as `$1`, `$2`... in this order. Always quote them.
 - `# check:` is the `--check` of above, with the same variables. `# limit: 120` stops one run after 120 s (else 600).
-- **A whole table**: the window takes a CSV file whose columns are
+- **A whole table**: the window takes a spreadsheet (.xlsx, .ods) or a CSV file whose columns are
   named like the questions, by name (`client`) or by label (`Client`), and runs the script once a row.
-  Without the window: `hand task run monthly-invoices folder=~/out --table clients.csv`. The results go beside the table;
+  Without the window: `hand task run monthly-invoices folder=~/out --table clients.xlsx`. The results go beside the table, as CSV;
   a line `RESULT Number=123` that the script prints becomes a column in them.
+  The sheet with the most fitting columns is taken, and rows that are hidden count as well: it says both. Days come as 2026-12-31.
 - Rows that are done are left out next time. One that failed or was cut off may have done a part of its work, so it runs
   again only when the user says so (`--again failed`). Write the script so that this is safe: look first what is there.
 - It stops after three failures in a row. Only one task runs at a time; another waits.

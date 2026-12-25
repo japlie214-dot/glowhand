@@ -22,6 +22,7 @@ mod places;
 mod run;
 mod screen;
 mod session;
+mod sheets;
 mod shortcuts;
 mod spots;
 mod tasks;
@@ -89,7 +90,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   hover   --id ID (--x N --y N | --match NAME)   point without clicking (tooltips, hover menus)
   run     [--name N] [--check CMD] [--check-timeout S] [--limit S] [--quiet] -- script    record steps, check the result, notify
   task    add FILE.sh | list | open NAME | remove NAME   a saved script as a small app: in the menu, with a window that asks
-  task    run NAME [QUESTION=ANSWER ...] [--table F.csv] [--again failed|all] [--plan]   without the window; a table goes row
+  task    run NAME [QUESTION=ANSWER ...] [--table FILE] [--again failed|all] [--plan]   without the window; a table goes row
                                        by row, and the same command goes on where it stopped
   record  start [--name N] | wait | stop | list | show [ID] | draft [ID] [--out F] | forget ID|all
                                        watch the user do a task once, then draft a script that does it

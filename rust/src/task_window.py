@@ -167,13 +167,15 @@ class Window(Gtk.ApplicationWindow):
             if failed + unsure: text += " Look at the ones that failed first: a part of them may have happened."
             self.again = "failed" if failed + unsure else "all"
             self.redo.set_label("Try the _failed ones again" if failed + unsure else "Do _all again"); self.redo.show()
+        if e["sheet"]: text += f" They are in the sheet “{e['sheet']}”."
+        if e["hidden"]: text += f" {e['hidden']} of them " + ("is" if e["hidden"] == 1 else "are") + " hidden in the table, and will be done as well."
         self.tell(text)
 
     def pick(self, *_):
         d = Gtk.FileChooserDialog(title="A table, a row for each time", transient_for=self, action=Gtk.FileChooserAction.OPEN)
         d.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Use it", Gtk.ResponseType.OK)
-        f = Gtk.FileFilter(); f.set_name("Tables (CSV)")
-        for p in ("*.csv", "*.CSV", "*.tsv", "*.txt"): f.add_pattern(p)
+        f = Gtk.FileFilter(); f.set_name("Tables")
+        for p in ("csv", "tsv", "txt", "xlsx", "xlsm", "ods"): f.add_pattern("*." + p); f.add_pattern("*." + p.upper())
         d.add_filter(f)
         path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
         d.destroy()
@@ -194,7 +196,7 @@ class Window(Gtk.ApplicationWindow):
         try:
             with open(path, "w", newline="", encoding="utf-8-sig") as f: csv.writer(f).writerow([q.ask["label"] for q in self.questions])
         except OSError as e: return self.tell(str(e), True)
-        self.tell("Fill in a row for each time and save it as CSV. Then choose it here."); Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(path), None)
+        self.tell("Fill in a row for each time and save it. Then choose it here."); Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(path), None)
 
     def repeat(self, *_):
         d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION, text="Do all rows once more?" if self.again == "all" else "Try the failed rows again?",

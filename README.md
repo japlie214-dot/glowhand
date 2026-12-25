@@ -16,7 +16,7 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   typed where you can read it, and when you take the mouse it stops. The way, the spot on a button and the length of a press
   differ a little each time, as with a hand. The same on every screen; `hand pace quick` turns it off.
 - `hand task add script.sh`: a saved task becomes a small app in the menu. Its window asks for this time's values, or takes a
-  whole table and does it row by row, with progress and a stop button. It goes on where it stopped, never does a row twice
+  whole table (.xlsx, .ods or CSV) and does it row by row, with progress and a stop button. It goes on where it stopped, never does a row twice
   by itself, and writes what came of each row into a results table.
 - `hand run --check ... -- script`: records each step, says whether the task worked, notifies (with a small chart only
   when a step failed or was unusually slow), and `hand report` builds an HTML page of the journey.
