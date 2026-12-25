@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.23.1)
+# glowhand: summary and to-do (at 0.24.0)
 
 ## Summary
 
@@ -32,6 +32,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.22.2 | Password boxes and card number fields are known by what they are and refused everywhere; a list in a form is only clicked inside, tells what it offers and is closed again; `hand run --limit` says that it was the limit |
 | 0.23.0 | The pointer goes in a slight bow, presses a button near its middle and holds it as a hand does, a little different each time; `hand browser ADDRESS` clicks the link on the page in front or types the address, in a tab of its own; `page --check` tells whether sites can see that a program drives the browser |
 | 0.23.1 | Long names and texts are never cut without a word: a … marks it, `--full` shows them whole, searches and `wait` go through all of them, and a name can be given back as it is shown |
+| 0.24.0 | `hand page ADDRESS` reads an address out of sight, `--changes` tells what is new on it, `--numbered` counts its lines; saved tasks take .xlsx and .ods tables; `wait` no longer waits for a text cursor that fades; the guide begins with what is needed most |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -39,25 +40,16 @@ Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts sid
 ## To do
 
 Ideas:
-- [ ] `hand task`: read .xlsx and .ods tables as well, not only CSV; a schedule from the window; two rows at a time for work that
-      needs no screen.
-- [ ] The guide is long for a first read, and a tool that cuts its output hides the end: the ten most used commands first, the rest on
-      demand (said by the newcomer of 25 Dec 2026).
-- [ ] Collect from many pages: a list of addresses, or a site map, into one table, with what was read kept so that a second run only
-      asks for what is new. `hand page` reads one page; the table part of `hand task` could carry it.
-- [ ] `watch` a page: keep its text, read it again by a timer, and tell the user when it changed in a way that matters (a price, "in
-      stock", a new date). `hand page` gives the text; what is missing is the store, the comparison and leaving out noise.
-- [ ] `page --lines`: numbered lines, so that an answer can quote the page exactly.
-- [ ] `text` of a PDF that is open in a window: `pdftotext` on its file is exact, reading the picture is not.
-
-- [ ] After a restart Firefox loads a restored tab only when it is clicked, and until then `page` does not list it: say how many
-      there are (seen on 25 Dec 2026: 8 listed, 19 open).
-
-- [ ] `wait` can take its whole time in a GTK 4 window whose text cursor fades in and out (seen in tests/lists.sh): it does not take
-      that for a cursor.
+- [ ] `hand task`: a schedule from the window; two rows at a time for work that needs no screen.
+- [ ] A timer for `page --changes`: until now the agent, or a schedule outside glowhand, has to ask again. What is noise on a page (a
+      clock, "3 minutes ago") is told as a change.
+- [ ] `page ADDRESS` in Firefox: it has no tabs out of sight, so it is refused there (`NO_HIDDEN_TAB`).
+- [ ] The new order of the guide has not been tried with a newcomer yet (an agent that has never seen glowhand).
 
 - [ ] Once in a full run a paste went into a box named "Card number": at that moment no field had told that it has the focus. Not seen
       again in 1,300 tries on a busy computer (25 Dec 2026). `type` and `paste` look up to three times now; why it happened is open.
+- [ ] `click --match "Preferences…"` in Mousepad, where nothing has that name, presses nothing but says that input had already been sent
+      (found by the audit of 0.23.1; it was so in 0.23.0 too). With a name without … it says rightly that nothing was sent.
 - [ ] A GTK 4 window that opened right after Mousepad was asked to close reported no controls for more than 10 s, and an app without
       a name stood among those that do (seen once on the real screen on 25 Dec 2026; not again in one more try there and four on the
       test screen, and 0.23.0 reads controls the same way). Find out what the app without a name was.
@@ -66,6 +58,19 @@ Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.24.0:
+- [x] Tables from .xlsx, .xlsm and .ods (`sheets.rs`, no new library: the unpacking was in the program for pictures). Checked with files
+      made up the way an office program, a small library and LibreOffice write them, and with a real one saved by GridCraft. The sheet and the line with the names are found by the questions;
+      hidden rows count and are told; a formula without its result, or one that went wrong, is asked for and never made up.
+- [x] `page ADDRESS`: read in a tab out of sight (DevTools `hidden`), which the browser closes when the connection ends, also after a
+      kill. It has the size of a window, as without one a page shows its form for a phone or nothing. Downloads are stopped inside that
+      tab: the browser's own switch for it stopped the person's downloads too, for as long as it was set.
+- [x] `page --changes`, `page --numbered`; collecting from many pages is a saved task with a table of addresses.
+- [x] Firefox names only the restored tabs that were clicked since, and gives no number of the others: the list says so.
+- [x] A text cursor that fades is a window at rest: compared with the last picture that was really another one, dot by dot.
+- [x] The guide begins with the commands needed most and the rules. A PDF in a window: `pdftotext` on its file, said in the guide.
+- [x] The older remarks of the audits were gone through (25 Dec 2026): all but small ones had been put right already.
 
 Done in 0.23.1:
 - [x] Text that is too long is never cut without a word (`brief.rs`). `tree`, `look` and `fill` cut names after 50 or 80 characters and gave
