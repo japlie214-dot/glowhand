@@ -56,6 +56,8 @@ Ideas:
 - [ ] `wait` can take its whole time in a GTK 4 window whose text cursor fades in and out (seen in tests/lists.sh): it does not take
       that for a cursor.
 
+- [ ] Once in a full run a paste went into a box named "Card number": at that moment no field had told that it has the focus. Not seen
+      again in 1,300 tries on a busy computer (25 Dec 2026). `type` and `paste` look up to three times now; why it happened is open.
 - [ ] A GTK 4 window that opened right after Mousepad was asked to close reported no controls for more than 10 s, and an app without
       a name stood among those that do (seen once on the real screen on 25 Dec 2026; not again in one more try there and four on the
       test screen, and 0.23.0 reads controls the same way). Find out what the app without a name was.

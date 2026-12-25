@@ -1559,7 +1559,18 @@ fn type_patiently(s: &X, w: u32, text: &str) -> R<usize> {
 }
 
 fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
-    let Ok((ax, nodes)) = access_drawn(s, w) else {
+    // An app may not say for a moment what has the focus, or not answer at all. A box for passwords would then not be
+    // noticed: one look is not enough to go ahead on.
+    let mut seen = access_drawn(s, w);
+    for _ in 0..2 {
+        if seen.as_ref().is_ok_and(|(ax, nodes)| nodes.iter().any(|n| ax.has_state(n.obj, a11y::FOCUSED) && !matches!(n.role.as_str(), "frame" | "window" | "dialog" | "application"))) { break }
+        let answered = seen.is_ok();
+        sleep(150);
+        seen = access_drawn(s, w);
+        // an app that reports nothing is asked once more only: most of them never will
+        if !answered && seen.is_err() { break }
+    }
+    let Ok((ax, nodes)) = seen else {
         // only an agent on MCP is warned: it can look first, a saved script cannot
         if std::env::var_os("HAND_MCP").is_some() {
             println!("WARNING this app's controls cannot be read, so a password box would not be noticed. Look with `shot`; if the text is going into one, stop and ask the user to type it.");
