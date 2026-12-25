@@ -64,7 +64,8 @@ Done in 0.22.2:
       `page --into` refuse a password box, a field named after a card number or the like, and one that shows dots for what is written
       (found out by writing; it is emptied again).
 - [x] A list is only clicked inside the list, read off the picture where it reports nothing, and closed again when it does not have
-      what is asked for (`NO_SUCH_CHOICE`, with what it offers). It keeps its name after a choice, and is read back.
+      what is asked for (`NO_SUCH_CHOICE`, with what it offers). It keeps its name after a choice, and is read back; one that does not report
+      what it holds is seen on the picture, and stays `NOT_VERIFIED`.
 - [x] `hand run --limit` says that it was the limit (`TIME_LIMIT`), and 0 is refused. `hand help operate` prints the guide.
 
 Done in 0.22.1:

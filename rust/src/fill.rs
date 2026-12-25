@@ -57,8 +57,6 @@ fn tell<'a>(s: &X, w: u32, all: &[(&'a str, &str)], unsure: &mut Vec<&'a str>) -
             k @ ("slider" | "spin") => (k, format!("{}", (ax.number(n) * 100.0).round() / 100.0)),
             k => (k, ax.field_text(n.obj).filter(|_| k != "combo" && n.role != "password text").unwrap_or_else(|| ax.text(n)).trim_matches(|c: char| c.is_whitespace() || c == '\u{fffc}').to_string()),
         };
-        // some lists do not report what they show, but it can be read
-        let holds = if holds.is_empty() && kind == "combo" { read_off(s, &Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }, value).unwrap_or_default() } else { holds };
         let want = match *value { "yes" | "true" | "1" if holds == "on" || holds == "off" => "on", "no" | "false" | "0" if holds == "on" || holds == "off" => "off", v => v };
         // a list may show more than the words it was chosen by, and some lists do not say what they show
         let fits = holds.is_empty() && kind == "combo" || bare(&holds).contains(&bare(want)) && (!want.is_empty() || holds.is_empty());
@@ -67,7 +65,14 @@ fn tell<'a>(s: &X, w: u32, all: &[(&'a str, &str)], unsure: &mut Vec<&'a str>) -
         let more = fits && kind != "combo" && bare(&holds) != bare(want) && (number(&holds).is_none() || number(&holds) != number(want));
         if more { unsure.push(name) }
         let shown: String = holds.chars().take(60).collect();
-        if holds.is_empty() && kind == "combo" { unsure.push(name); println!("{kind} {name:?} was set, but does not say to what") } else { println!("{kind} {name:?} = {shown:?}{}", if more { "   holds more than was asked for" } else if fits { "" } else { "   NOT what was asked for" }) }
+        if holds.is_empty() && kind == "combo" {
+            // seen is not verified: the app itself does not say it
+            unsure.push(name);
+            match read_off(s, &Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }, value) {
+                Some(v) => println!("{kind} {name:?} shows {v:?} on the picture; the app does not report it"),
+                None => println!("{kind} {name:?} was set, but does not say to what"),
+            }
+        } else { println!("{kind} {name:?} = {shown:?}{}", if more { "   holds more than was asked for" } else if fits { "" } else { "   NOT what was asked for" }) }
         right &= fits;
     }
     right

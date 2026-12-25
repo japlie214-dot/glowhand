@@ -21,11 +21,14 @@ for kit in gtk3 gtk4; do
   ok "$kit: nothing arrived in them"                               '! grep -qE "^(pass|card)" $log'
   ok "$kit: the hint for a form does not name them"                '[[ $($D tree --id "$W" --compact | grep "NOTE a form" | tee hint) != *Card* && ! $(<hint) =~ Pass ]]'
   for l in Plan Colour; do
-    first=$([ $l = Plan ] && echo Basic || echo Red)
+    first=$([ $l = Plan ] && echo Basic || echo Red); told="FILLED 1 field"; held="read back"
+    # GTK 4 does not report what its older kind of list holds: seen on the picture, which is not verified
+    if [ $kit$l = gtk4Plan ]; then told='NOT_VERIFIED "Plan"'; held="only called seen, as the app does not report it"; fi
     out=$($D fill --id "$W" "$l=Enterprise" 2>&1);                 ok "$kit: $l: a choice it does not have is named, with those it has" 'says NO_SUCH_CHOICE && says "it offers" && says "\"$first\", \"" && says "closed again" && ! grep -qE "^(button|escape|closed)" $log'
-    v=$([ $l = Plan ] && echo Pro || echo Blue); out=$($D fill --id "$W" "$l=$v" 2>&1); ok "$kit: $l: the next one works at once, and is read back" 'says "FILLED 1 field" && grep -qx "${l,,} $v" $log'
-    v=$([ $l = Plan ] && echo Team || echo Red); out=$($D fill --id "$W" "$l=$v" 2>&1); ok "$kit: $l: it keeps its name after a choice"             'says "FILLED 1 field" && grep -qx "${l,,} $v" $log'
+    v=$([ $l = Plan ] && echo Pro || echo Blue); out=$($D fill --id "$W" "$l=$v" 2>&1); ok "$kit: $l: the next one works at once, and is $held" 'says "$told" && grep -qx "${l,,} $v" $log'
+    v=$([ $l = Plan ] && echo Team || echo Red); out=$($D fill --id "$W" "$l=$v" 2>&1); ok "$kit: $l: it keeps its name after a choice"             'says "$told" && grep -qx "${l,,} $v" $log'
   done
+  [ $kit = gtk4 ] && { out=$($D fill --id "$W" Plan=Pro Colour=Red 2>&1); ok "$kit: what was only seen is not counted as filled" 'says "FILLED 1 field" && says "\"Pro\" on the picture; the app does not report it" && says "NOT_VERIFIED \"Plan\""'; }
   out=$($D click --id "$W" --match Plan 2>&1);                     ok "$kit: a list with its label and button is one control" 'says CLICKED'
   $D key --id "$W" --keys escape >/dev/null; $D fill --id "$W" Colour=Blue >/dev/null 2>&1
   out=$($D hover --id "$W" --match Blue 2>&1);                      ok "$kit: a list is still found by what is chosen in it" 'says HOVERING'
