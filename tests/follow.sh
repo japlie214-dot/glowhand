@@ -12,6 +12,12 @@ for kit in gtk3 gtk4; do
   ok "$kit: what was scrolled away again is still read back" 'grep -q "FILLED 2" out || { cat out; false; }'
   $D fill --id "$W" "Field 22=$(printf 'long %.0s' $(seq 80))" > out 2>&1; r=$?
   ok "$kit: a long text comes at once"                      '[ $r = 0 ] && [ "$(grep -c " text 22 " $kit.log)" -lt 30 ] || { cat out; false; }'
+  # without `begin`: the window is not even scrolled before the glow has warned
+  $D end >/dev/null; for _ in $(seq 80); do [ -z "$(mine 'hand-.* __glow')" ] && break; sleep 0.1; done; dark=$(mine 'hand-.* __glow')
+  $D click --id "$W" --match "Field 1" >/dev/null 2>&1; $D end >/dev/null; for _ in $(seq 80); do [ -z "$(mine 'hand-.* __glow')" ] && break; sleep 0.1; done
+  : > $kit.log; t0=$(/usr/bin/python3 -c 'import time; print(time.monotonic())'); $D fill --id "$W" "Field 22=x" > out 2>&1; r=$?
+  ok "$kit: the glow warns before the window is scrolled"   '[ $r = 0 ] && [ -z "$dark" ] && awk -v t="$t0" "/ moved /{exit !(\$1-t>=1.9)}" <(tr -d "\000" < $kit.log) && grep -aq " moved " $kit.log || { cat out; tr -d "\000" < $kit.log | head -3; echo "began $t0"; false; }'
+  $D begin >/dev/null
   $D click --id "$W" --match "Hold me" --hold 6 --until "Unlocked" > out 2>&1; r=$?
   ok "$kit: a button is held until something comes"         '[ $r = 0 ] && grep -qE "HELD (0\.[89]|[1-3]\.)" out || { cat out; false; }'
   kill $p; wait $p 2>/dev/null

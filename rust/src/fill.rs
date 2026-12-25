@@ -1,7 +1,7 @@
 //! `fill`: a whole form in one call. Each field is found by its name and written the way its kind needs, through the
 //! app's own controls or, where it reports none, by the words beside a box on the picture.
 use crate::error::{Fail, R};
-use crate::{a11y, access, access_drawn, hidden_too, follow, dispatch, silently, kind_of, look, ocr, sleep, spots, view_of, Args};
+use crate::{a11y, glow, access, access_drawn, hidden_too, follow, dispatch, silently, kind_of, look, ocr, sleep, spots, view_of, Args};
 use crate::x::{Rect, X};
 
 fn command(cmd: &str, w: u32, opt: &[(&str, &str)]) -> Args {
@@ -78,15 +78,25 @@ fn field<'a>(nodes: &'a [a11y::Node], name: &str) -> Vec<&'a a11y::Node> {
     all.iter().enumerate().filter(|(i, n)| !all[..*i].iter().any(|o| inside(n, o))).map(|(_, n)| *n).collect()
 }
 
+/// Puts the glow on before anything is moved or written. True when that took a while: the window may look different by now.
+fn warned() -> R<bool> {
+    let start = std::time::Instant::now();
+    glow::acquire()?;
+    Ok(start.elapsed().as_millis() > 200)
+}
+
 /// Writes one field. False when what came of it could not be seen; a field the app reports is read back at the end.
 fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
     refuse_secret(name)?;
     if let Ok((ax, mut nodes)) = access_drawn(s, w) {
         // out of view: looked for among what is scrolled away, and brought in, so that it is written where it can be seen
         if !by_sight(&nodes) && !field(&nodes, name).first().is_some_and(|n| s.content(w).is_ok_and(|c| c.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2))) {
-            let all = hidden_too(s, w, &ax);
-            if let [n] = field(&all, name)[..] { if follow::bring(s, w, &ax, n).is_some() { nodes = access_drawn(s, w)?.1 } }
-        }
+            let mut all = hidden_too(s, w, &ax);
+            if field(&all, name).len() == 1 {
+                if warned()? { all = hidden_too(s, w, &ax) }
+                if let [n] = field(&all, name)[..] { if follow::bring(s, w, &ax, n)?.is_some() { nodes = access_drawn(s, w)?.1 } }
+            }
+        } else if !by_sight(&nodes) && warned()? { nodes = access_drawn(s, w)?.1 }
         let fields = field(&nodes, name);
         if fields.len() > 1 { return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} fields are named {name:?}", fields.len())).next("write that one with `set --match --nth`")) }
         if let Some(n) = fields.first() {
@@ -112,12 +122,12 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
                 // a field in a web page takes no value from outside: click it, select what is there and type, as a person does
                 _ if ax.settable(n).is_none() => {
                     if !ax.has_state(n.obj, a11y::SENSITIVE) || !ax.has_state(n.obj, a11y::EDITABLE) { return Err(Fail::new("CONTROL_DISABLED", format!("{exact:?} cannot be written in")).next("fill in or select whatever it depends on first")) }
-                    follow::show(s, w, &ax, n);
+                    follow::show(s, w, &ax, n)?;
                     typed(s, w, to, value)?
                 }
                 // in the open, as a person does it, where the field takes that; else, and for what it makes of it, its value is set
                 _ if follow::calm() && ax.settable(n) == Some(true) && !matches!(role.as_str(), "spin button" | "slider") && ax.has_state(n.obj, a11y::EDITABLE) && ax.has_state(n.obj, a11y::SENSITIVE) => {
-                    follow::show(s, w, &ax, n);
+                    follow::show(s, w, &ax, n)?;
                     match typed(s, w, to, value) {
                         Ok(()) if ax.field_text(n.obj).is_some_and(|t| t == value) => {}
                         // the person has the mouse, the keyboard or another window: it is not ours to go on

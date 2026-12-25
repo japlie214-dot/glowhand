@@ -301,7 +301,7 @@ fn once(t: &Task, answers: &[String], runs: Option<&Path>, loud: bool) -> R<Past
     let text = |k: &str| result.as_ref().and_then(|r| r.get(k)).and_then(J::str).unwrap_or_default().to_string();
     let found = out.iter().filter_map(|l| l.strip_prefix("RESULT ")?.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
     let status = if told { "stopped" } else if code == 0 && text("status") == "done" { "done" } else if code == 0 { "done, not checked" } else { "failed" };
-    let last = |l: &[String]| l.iter().rev().find(|l| !l.starts_with("RESULT ")).cloned().unwrap_or_default();
+    let last = |l: &[String]| l.iter().rev().find(|l| !l.starts_with("RESULT ") && !l.starts_with("RELEASED (glow")).cloned().unwrap_or_default();
     let said = match status {
         "failed" if code == 124 => format!("took longer than {} s", t.limit),
         "failed" if text("why") == "check" => { let e = last(&err); format!("the check at its end did not succeed{}", if e.is_empty() { e } else { format!(": {e}") }) }
@@ -412,10 +412,12 @@ fn work(name: &str, opts: &[String]) -> R<i32> {
     // the same table with the same other answers is the same piece of work, also tomorrow, and also when some of its rows were put right
     let fixed: Vec<&str> = t.asks.iter().zip(&p.answers[0]).filter(|(a, _)| p.asked.contains(&a.name)).map(|(_, v)| v.as_str()).collect();
     let shown = table.display().to_string();
-    let batch = batches().join(format!("{}-{}", t.slug, mark(&[&[t.slug.as_str(), &shown], &fixed[..]].concat())));
+    let alone = batches().join(format!("{}-{}", t.slug, mark(&[&[t.slug.as_str(), &shown], &fixed[..]].concat())));
     let mut seen: HashMap<String, usize> = HashMap::new();
     // two rows with the same words are two rows
     let marks: Vec<String> = p.answers.iter().map(|a| { let m = mark(&a.iter().map(String::as_str).collect::<Vec<_>>()); let n = seen.entry(m.clone()).or_default(); *n += 1; format!("{m}-{n}") }).collect();
+    let work = { let mut sorted = marks.clone(); sorted.sort(); format!("{}\n{}", mark(&[&[t.slug.as_str()], &fixed[..]].concat()), sorted.join("\n")) };
+    let batch = same_work(&alone, &work);
     let log = batch.join("rows.jsonl");
     let mut known = past(&log);
     let count = |known: &HashMap<String, Past>, f: &dyn Fn(&str) -> bool| marks.iter().filter(|m| known.get(*m).is_some_and(|r| f(&r.status))).count();
@@ -431,7 +433,7 @@ fn work(name: &str, opts: &[String]) -> R<i32> {
     { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&batch, std::fs::Permissions::from_mode(0o700)); }
     let lock = std::fs::File::create(batch.join("lock")).map_err(unwritten(&batch))?;
     if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX | libc::LOCK_NB) } != 0 { return Err(Fail::new("TASK_RUNS_ALREADY", "this table is being worked through just now").next("wait for it, or stop it in its window")) }
-    if again == Some("all") { let _ = std::fs::remove_file(&log); let _ = std::fs::remove_file(batch.join("result")); known.clear() }
+    if again == Some("all") { let _ = std::fs::remove_file(&log); for f in std::fs::read_dir(&batch).into_iter().flatten().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("result-")) { let _ = std::fs::remove_file(f.path()); } known.clear() }
     let todo: Vec<usize> = (0..marks.len()).filter(|&i| match known.get(&marks[i]) { None => true, Some(r) => again == Some("failed") && !r.status.starts_with("done") }).collect();
     if todo.is_empty() {
         let rerun = |what: &str| format!("`hand task run {} --table '{}' --again {what}`{}", t.slug, shown.replace('\'', "'\\''"), if given.is_empty() { "" } else { ", with the same answers" });
@@ -439,7 +441,11 @@ fn work(name: &str, opts: &[String]) -> R<i32> {
         if failed + unsure > 0 { f = f.next(format!("look at those first, as a part of them may have happened; then {}", rerun("failed"))) }
         return Err(f.next(format!("to do every row once more: {}", rerun("all"))));
     }
-    let kept = batch.join("result");
+    // the copy stays with the work it shares, also when its rows are put right later
+    std::fs::write(batch.join("work"), &work).map_err(unwritten(&batch))?;
+    if batch != alone { std::fs::create_dir_all(&alone).and_then(|_| std::fs::write(alone.join("same"), batch.file_name().unwrap_or_default().as_encoded_bytes())).map_err(unwritten(&alone))? }
+    // each copy has its results beside it
+    let kept = batch.join(format!("result-{}", mark(&[&shown])));
     let result = std::fs::read_to_string(&kept).ok().map(PathBuf::from).filter(|p| p.is_file()).unwrap_or_else(|| result_file(&table));
     write_results(&result, &p, &marks, &known)?;
     std::fs::write(&kept, result.display().to_string()).map_err(unwritten(&kept))?;
@@ -475,12 +481,27 @@ fn notify(t: &Task, how: &str, more: &str, good: bool) {
     let _ = Command::new("notify-send").args(["-a", "glowhand", "-i", if good { "emblem-default" } else { "dialog-warning" }, &format!("{}: {how}", t.title), &escaped]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
+/// Where the progress of a table is kept. A table that was moved or copied is the same work: what was done is not done again.
+/// Known by its path first, as its rows may have been put right since; else by having the same rows and the same other answers.
+fn same_work(alone: &Path, work: &str) -> PathBuf {
+    if let Ok(name) = std::fs::read_to_string(alone.join("same")) { let to = batches().join(name.trim()); if to.join("rows.jsonl").is_file() { return to } }
+    if alone.join("rows.jsonl").is_file() { return alone.into() }
+    let mut same: Vec<_> = std::fs::read_dir(batches()).into_iter().flatten().flatten().map(|d| d.path())
+        .filter(|d| std::fs::read_to_string(d.join("work")).is_ok_and(|w| w == work))
+        .filter_map(|d| Some((std::fs::metadata(d.join("rows.jsonl")).ok()?.modified().ok()?, d))).collect();
+    same.sort();
+    same.pop().map_or_else(|| alone.into(), |s| s.1)
+}
+
 /// The newest 50 tables are remembered; the tables with the results are the user's and stay.
 fn prune() {
     let mut all: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(batches()).into_iter().flatten().flatten().filter_map(|d| Some((std::fs::metadata(d.path().join("rows.jsonl")).ok()?.modified().ok()?, d.path()))).collect();
     all.sort();
     let old = all.len().saturating_sub(50);
     for (_, d) in all.into_iter().take(old) { let _ = std::fs::remove_dir_all(d); }
+    for d in std::fs::read_dir(batches()).into_iter().flatten().flatten().map(|d| d.path()) {
+        if std::fs::read_to_string(d.join("same")).is_ok_and(|to| !batches().join(to.trim()).join("rows.jsonl").is_file()) { let _ = std::fs::remove_file(d.join("same")); let _ = std::fs::remove_dir(d); }
+    }
 }
 
 pub fn command(args: &[String]) -> R<i32> {

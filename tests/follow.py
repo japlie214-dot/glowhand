@@ -18,7 +18,7 @@ def build(w):
     sc = Gtk.ScrolledWindow(); box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=30)
     (w.set_child if four else w.add)(sc); (sc.set_child if four else sc.add)(box)
     add = box.append if four else (lambda x: box.pack_start(x, False, False, 0))
-    adj = sc.get_vadjustment()
+    adj = sc.get_vadjustment(); adj.connect("value-changed", lambda a: say("moved", int(a.get_value())))
     for i in range(1, 25):
         l = Gtk.Label(label=f"Field {i}", xalign=0); e = Gtk.Entry(); l.set_mnemonic_widget(e); add(l); add(e)
         e.connect("changed", lambda e, i=i: say("text", i, len(e.get_text()), "scrolled", int(adj.get_value()), repr(e.get_text())))

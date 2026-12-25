@@ -487,7 +487,7 @@ fn tree(s: &X, w: u32, a: &Args) -> R<()> {
     }
     if shown == 0 {
         match want {
-            Some(m) => println!("NO_MATCH for {m:?} among {} elements. Next: run tree without --match, or scroll and retry.", nodes.len()),
+            Some(m) => println!("NO_MATCH for {m:?} among the {} controls this window tells about. It may show more than it tells, such as the files in a folder. Next: `hand look --id {w} --match '{}'` finds it on the picture; or scroll, and try again.", nodes.len(), m.replace('\'', "'\\''")),
             None => println!("NOTHING_EXPOSED: the window has no readable controls. Next: use `shot`."),
         }
     }
@@ -720,7 +720,7 @@ fn press(s: &X, w: u32, a: &Args) -> R<()> {
             .found(format!("its actions: {}", actions.join(", "))).next("use one of those, or leave out --action"))?,
     };
     glow::acquire()?;
-    follow::show(s, w, &ax, &n);
+    follow::show(s, w, &ax, &n)?;
     glow::unframe();
     if !ax.do_action(&n, index) {
         let (x, y, wd, h) = n.rect;
@@ -771,7 +771,7 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
                 let all = hidden_too(s, w, &ax);
                 match find(s, w, &ax, all, a, &|_| true) {
                     Ok(n) if !revealed => {
-                        follow::bring(s, w, &ax, &n);
+                        follow::bring(s, w, &ax, &n)?;
                         revealed = true;
                         continue;
                     }
@@ -1437,7 +1437,7 @@ fn set(s: &X, w: u32, a: &Args) -> R<()> {
         return Err(Fail::new("READ_ONLY", format!("the {} {:?} is read-only; nothing was written", n.role, n.name)).next("check with `tree` which field takes input"));
     }
     glow::acquire()?;
-    follow::show(s, w, &ax, &n);
+    follow::show(s, w, &ax, &n)?;
     let done = if text_field { ax.set_text(&n, value) } else {
         let v: f64 = value.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or(()).map_err(|_| Fail::new("NOT_A_NUMBER", format!("{:?} takes a number, got {value:?}", n.name)))?;
         ax.set_number(&n, v)
@@ -1790,6 +1790,7 @@ fn doctor(json: bool) -> R<()> {
     let mut say = |status: &'static str, what: String| { if !json { println!("{status:<9}{what}") } report.push((status, what)) };
     let s = X::open()?;
     let (w, h) = s.screen_size();
+    say("ok", format!("glowhand {}", env!("CARGO_PKG_VERSION")));
     say("ok", format!("X11 display {w}x{h}"));
     say("ok", format!("on {}{}{}", std::env::var("DISPLAY").unwrap_or_default(), if screen::private() { ", the second screen" } else { "" },
         if std::env::var_os("HAND_SESSION_FOUND").is_some() { ", taken from the running Xfce session as none was given" } else { "" }));
@@ -1991,7 +1992,7 @@ fn dispatch(a: &Args) -> R<()> {
                 "drag" => for k in ["x", "y", "x2", "y2"] { a.num(k)?; button(a)?; },
                 "scroll" => if a.get("to").is_none() { a.num("amount")?; }
                 "move" => for (one, two) in [("x", "y"), ("width", "height")] { if a.get(one).is_some() || a.get(two).is_some() || one == "x" && a.get("width").is_none() { a.num(one)?; a.num(two)?; } },
-                "type" => { if a.need("text")?.contains('\n') { return Err(Fail::new("NEWLINE_IN_TYPE", "type never presses Enter").next("use `paste` for multi-line text, then `key --keys enter` when ready")) } }
+                "type" => { if a.need("text")?.contains('\n') { return Err(Fail::new("NEWLINE_IN_TYPE", "`type` takes one line, as it never presses Enter; nothing was sent").next("text with line breaks: the same command with `paste` instead of `type`").next("to press Enter: `key --keys enter`")) } }
                 "key" => for k in a.need("keys")?.split_whitespace() { for p in parts(k) { keysym(p)?; } },
                 _ => {}
             }

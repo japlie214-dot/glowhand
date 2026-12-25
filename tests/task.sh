@@ -45,6 +45,32 @@ printf 'Name;Phone;style\nAnn;1;plain\n"Bo; Li";2;Fancy\nGus;3;\nAnn;1;plain\nEv
 $D task run greeting-cards --table people.csv to="$work/out" >/dev/null 2>&1; r=$?
 ok "a row put right and a new one: only those run"        '[ $r = 0 ] && [ "$(tail -2 out/calls | tr "\n" " ")" = "Gus Eve " ] && [ "$(wc -l < out/calls)" = 6 ] || { cat out/calls; false; }'
 
+
+# the same table somewhere else is the same work
+mkdir -p moved; cp people.csv moved/clients.csv; rm -f out/calls
+out=$($D task run greeting-cards --table moved/clients.csv to="$work/out" 2>&1); r=$?
+ok "a copy of a table knows what was done"                '[ $r != 0 ] && [[ $out == *NOTHING_LEFT* ]] && [ ! -e out/calls ] || { echo "$out"; false; }'
+printf 'Name\nAda\nBad\n' > first.csv; $D task run greeting-cards --table first.csv to="$work/out" >/dev/null 2>&1; mv first.csv moved/second.csv; rm -f out/calls
+out=$($D task run greeting-cards --table moved/second.csv to="$work/out" --plan 2>&1); $D task run greeting-cards --table moved/second.csv to="$work/out" >/dev/null 2>&1
+ok "a moved one does not repeat a row that failed"        '[[ $out == *"0 to do, 1 done, 1 failed"* ]] && [ ! -e out/calls ] || { echo "$out"; false; }'
+$D task run greeting-cards --table moved/second.csv to="$work/out" --again failed >/dev/null 2>&1; printf 'Name\nAda\nBea\n' > moved/second.csv
+$D task run greeting-cards --table moved/second.csv to="$work/out" >/dev/null 2>&1
+ok "and goes on with it, its results beside it"           '[ "$(tr "\n" " " < out/calls)" = "Bad Bea " ] && grep -q "^Bea,.*,done" "moved/second - results.csv" || { cat out/calls; ls moved; false; }'
+printf 'Name\nAda\nCy\n' > other.csv; rm -f out/calls; $D task run greeting-cards --table other.csv to="$work/out" >/dev/null 2>&1
+ok "another table that shares a row is work of its own"   '[ "$(tr "\n" " " < out/calls)" = "Ada Cy " ] || { cat out/calls; false; }'
+cat > quiet.sh <<'S'
+#!/bin/bash
+# task: Quiet end
+# ask who "Name" text
+set -eu
+trap '"$HAND" end' EXIT
+"$HAND" begin >/dev/null
+echo "wrote $who"
+S
+$D task add quiet.sh >/dev/null 2>&1
+printf 'Name\nAda\n' > quiet.csv; $D task run quiet-end --table quiet.csv >/dev/null 2>&1; $D task remove quiet-end >/dev/null
+ok "what a script said, not that the glow went off"       'grep -q "^Ada,.*done.*,wrote Ada," "quiet - results.csv" && ! grep -q RELEASED "quiet - results.csv" || { cat quiet.sh "quiet - results.csv"; false; }'
+
 # stopped, cut off, and going on
 rm -f out/calls; printf 'Name\nOne\nSlow\nTwo\n' > slow.csv
 $D task run greeting-cards --table slow.csv to="$work/out" > log 2>&1 & p=$!

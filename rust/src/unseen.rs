@@ -4,7 +4,19 @@ use crate::*;
 use std::time::Instant;
 
 /// What there was before an action, if it is one with an effect out of sight.
-pub struct Before { copy: Option<Option<u32>>, save: Option<Watch>, windows: Vec<u32> }
+pub struct Before { copy: Option<Option<u32>>, save: Option<Watch>, windows: Vec<u32>, named: Vec<String>, began: std::time::SystemTime }
+
+/// Whether this leaves a dialog without saving anything.
+fn leaves(keys: &[String], name: &str) -> bool {
+    keys.last().is_some_and(|k| matches!(k.as_str(), "escape" | "esc" | "alt+f4")) || matches!(name.trim().trim_start_matches('_').to_lowercase().as_str(), "cancel" | "close" | "batal" | "abbrechen")
+}
+
+/// The files with their whole path in the fields of a dialog: these may lie outside the home folder.
+fn named(s: &X, w: u32) -> Vec<String> {
+    let Ok((ax, nodes)) = access(s, w) else { return vec![] };
+    nodes.iter().filter(|n| matches!(n.role.as_str(), "text" | "entry")).filter_map(|n| ax.field_text(n.obj))
+        .map(|t| t.trim().to_string()).filter(|t| t.starts_with('/') && !t.ends_with('/') && !t.contains('\n')).collect()
+}
 
 fn keys(a: &Args) -> Vec<String> {
     if a.cmd != "key" { return vec![] }
@@ -19,8 +31,9 @@ pub fn before(s: &X, w: u32, a: &Args) -> Before {
     let (k, name) = (keys(a), a.get("match").unwrap_or_default());
     // in a terminal ctrl+c stops a program
     let copy = copies(&k) && !(k.last().is_some_and(|k| k == "ctrl+c") && paste_keys(s, w) != "ctrl+v");
-    let save = saves(&k, &name) || w != 0 && s.is_dialog(w) && saves(&[], &s.title(w));
-    Before { copy: copy.then(|| s.clipboard_time()), windows: s.windows(), save: if save { Watch::new() } else { None } }
+    let dialog = w != 0 && s.is_dialog(w);
+    let save = !leaves(&k, &name) && (saves(&k, &name) || dialog && saves(&[], &s.title(w)));
+    Before { copy: copy.then(|| s.clipboard_time()), windows: s.windows(), named: if save && dialog { named(s, w) } else { vec![] }, save: if save { Watch::new() } else { None }, began: std::time::SystemTime::now() }
 }
 
 /// Says it, once the action has been done.
@@ -50,6 +63,9 @@ pub fn say(s: &X, w: u32, b: &Before) {
         for f in watch.written() { if !files.contains(&f) { files.push(f) } }
         let titles = titles();
         own = files.iter().filter(|f| shows(&titles, f)).cloned().collect();
+        // the clock of a disk ticks more slowly than ours
+        let since = b.began - std::time::Duration::from_millis(20);
+        for f in &b.named { if !own.contains(f) && std::fs::metadata(f).and_then(|m| m.modified()).is_ok_and(|t| t >= since) { own.push(f.clone()) } }
     }
     for f in own.iter().take(3) { println!("WRITTEN {f} ({} bytes)", std::fs::metadata(f).map_or(0, |m| m.len())) }
     // a question that opened says itself that nothing is saved yet

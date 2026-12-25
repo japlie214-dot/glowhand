@@ -94,25 +94,27 @@ pub fn rest(ms: u64) { if calm() { sleep(ms) } }
 pub fn point_out(area: &Rect) { if calm() && glow::frame(area) { sleep(FIND_MS / 2) } }
 
 /// Before a control is changed without the pointer: into view with it, and framed. What cannot be shown is still done.
-pub fn show(s: &X, w: u32, ax: &a11y::A11y, n: &a11y::Node) {
-    if !calm() { return }
-    if let Some(at) = bring(s, w, ax, n) { point_out(&at) }
+pub fn show(s: &X, w: u32, ax: &a11y::A11y, n: &a11y::Node) -> R<()> {
+    if calm() { if let Some(at) = bring(s, w, ax, n)? { point_out(&at) } }
+    Ok(())
 }
 
 /// Where a control is on the screen, brought into view when it is not there. None when nothing brings it.
-pub fn bring(s: &X, w: u32, ax: &a11y::A11y, n: &a11y::Node) -> Option<Rect> {
-    let view = s.content(w).ok()?;
+/// To scroll is to change what the person sees, so the glow comes first.
+pub fn bring(s: &X, w: u32, ax: &a11y::A11y, n: &a11y::Node) -> R<Option<Rect>> {
+    let view = s.content(w)?;
     let area = |r: (i32, i32, i32, i32)| Rect { x: r.0, y: r.1, w: r.2, h: r.3 };
     let seen = |r: &Rect| r.w > 1 && r.h > 1 && view.has(r.x + r.w / 2, r.y + r.h / 2);
     // where it is now, as the window tells it afresh; what is scrolled away is not told, or lies outside
     let now = || crate::access_drawn(s, w).ok().and_then(|(_, all)| all.into_iter().find(|m| m.obj == n.obj)).map(|m| area(m.rect)).filter(&seen);
-    if let Some(at) = Some(area(n.rect)).filter(&seen).or_else(now) { return Some(at) }
+    if let Some(at) = Some(area(n.rect)).filter(&seen).or_else(now) { return Ok(Some(at)) }
+    glow::acquire()?;
     for way in 0..2 {
         if way == 0 { crate::quietly(|| ax.reveal(n, (view.x, view.y, view.w, view.h))) } else if !ax.focus(n) { break }
         sleep(if calm() { FIND_MS } else { 250 });
-        if let Some(at) = now() { return Some(at) }
+        if let Some(at) = now() { return Ok(Some(at)) }
     }
-    None
+    Ok(None)
 }
 
 /// Milliseconds between letters: a pace to read along with, but a long text does not take forever.

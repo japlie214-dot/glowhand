@@ -106,7 +106,8 @@ It is in the menu then, with a window that asks, checks the answers while they a
   `= VALUE` at the end is the answer it starts with. Never ask for a password: it is refused.
 - The script gets each answer as a variable of that name and as `$1`, `$2`... in this order. Always quote them.
 - `# check:` is the `--check` of above, with the same variables. `# limit: 120` stops one run after 120 s (else 600).
-- **A whole table**: the window takes a CSV file whose columns are named like the questions, and runs the script once a row.
+- **A whole table**: the window takes a CSV file whose columns are
+  named like the questions, by name (`client`) or by label (`Client`), and runs the script once a row.
   Without the window: `hand task run monthly-invoices folder=~/out --table clients.csv`. The results go beside the table;
   a line `RESULT Number=123` that the script prints becomes a column in them.
 - Rows that are done are left out next time. One that failed or was cut off may have done a part of its work, so it runs
@@ -114,6 +115,7 @@ It is in the menu then, with a window that asks, checks the answers while they a
 - It stops after three failures in a row. Only one task runs at a time; another waits.
 
 Try it with one row and then three before you hand it over, and open its window once: `hand task open monthly-invoices`.
+To try it out of the user's way: `hand screen -- hand task run monthly-invoices client=Acme`, the same with `open`.
 
 ## What every script needs
 - `set -euo pipefail`: any failed command stops it. `hand` errors say whether input was sent.
