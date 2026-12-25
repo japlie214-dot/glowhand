@@ -87,7 +87,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
           --button 1-9: 2 middle, 3 right, 8 back, 9 forward
   drag    --id ID (--x N --y N --x2 N --y2 N | --at X,Y --by DX,DY | --pic X,Y --by DX,DY) [--button N]
   scroll  --id ID --amount N [--x N --y N]     positive = up
-  scroll  --id ID --to \"WORDS\" [--x N --y N]  until they show, down and then up; says where they are
+  scroll  --id ID --to \"WORDS\" [--x N --y N]  until they show; jumps through sorted lists, says where they are
   tile    --id ID --to left|right|top|bottom|full
   move    --id ID [--x N --y N] [--width N --height N]
   focus | maximize | unmaximize | minimize | close  --id ID
@@ -928,7 +928,7 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
                 if let Some(p) = access(s, w).ok().and_then(|(_, now)| named(&now).into_iter().find(|f| f.0 == name)) { return said(p, "after the app brought it into view".into()) }
             }
         }
-        if let Some((_, p)) = here { return said(p, "without scrolling".into()) }
+        if let Some((_, p)) = here.filter(|h| h.0 < 2) { return said(p, "without scrolling".into()) }
     }
     if !ocr::installed() { return Err(Fail::new("NO_ACCESSIBILITY", format!("{words:?} is not among the controls the app reports, and Tesseract, which reads pictures, is not installed")).next("scroll with --amount and look with `shot`")) }
     let photo = || s.picture(c, None);
@@ -945,6 +945,64 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
     let mut lines = read()?;
     if let Some(p) = hits(&lines) { return said(p, "without scrolling".into()) }
     let (mut turns, mut notches, mut steps, mut each) = (0, 2, 0, 1);
+    let turn = |up: bool, n: i32| -> R<()> {
+        for i in 0..n { if i % 20 == 0 { on_target(s, w, px, py)?; } s.wheel(if up { 4 } else { 5 })?; sleep(if n > 12 { 6 } else { 12 }); }
+        Ok(())
+    };
+    // some apps glide on for a while: go on when it stands still
+    let settled = || { let mut last = look(s, w); for _ in 0..12 { sleep(60); let now = look(s, w); let same = matches!((&last, &now), (Some(a), Some(b)) if difference(a, b).is_empty()); last = now; if same { break } } last };
+    let differs = |a: &Option<Look>, b: &Option<Look>| match (a, b) { (Some(a), Some(b)) => difference(a, b).iter().any(|r| !is_caret(r)), _ => true };
+    // a sorted list need not be read page by page: far ahead, back again when that was too far, and nearer each time
+    {
+        turn(false, notches)?;
+        settled();
+        let now = read()?;
+        turns -= notches;
+        if let Some(p) = hits(&now) { return said(p, format!("after scrolling {turns}")) }
+        let fixed: Vec<Named> = lines.iter().filter(|l| now.iter().any(|n| n.0 == l.0 && (n.1 - l.1).abs() < 4 && (n.2 - l.2).abs() < 4)).cloned().collect();
+        notches = page(&lines, &now, notches, c.h, &mut each);
+        lines = now;
+        let mut way = side(&lines, &fixed, &want);
+        if fixed.len() < lines.len() && way.is_some() {
+            use std::cmp::Ordering::*;
+            let (mut stride, mut back) = (notches * 4, false);
+            let mut down = way != Some(Less);
+            let mut unread = 0;
+            // far from its place only the name itself counts, not one that has it somewhere inside
+            let itself = |lines: &[Named]| meant(lines, &want).filter(|h| h.0 == 0 || h.0 == 1 && h.1.0.to_lowercase().starts_with(&want)).map(|h| h.1)
+                // among its neighbours a name that only looks the same is it
+                .or_else(|| lines.iter().find(|l| look_alike(l.0.trim()) == look_alike(words.trim())).cloned());
+            for _ in 0..24 {
+                if way == Some(Equal) || stride < notches { break }
+                turn(!down, stride)?;
+                settled();
+                lines = read()?;
+                if let Some(p) = itself(&lines) { return said(p, "after jumping through the sorted list".into()) }
+                way = side(&lines, &fixed, &want);
+                // one page that cannot be made out is passed by
+                if way.is_none() && unread < 3 { unread += 1; turn(!down, notches)?; settled(); lines = read()?; if let Some(p) = itself(&lines) { return said(p, "after jumping through the sorted list".into()) } way = side(&lines, &fixed, &want); }
+                let on = match way { Some(Greater) => true, Some(Less) => false, None if unread < 3 => down, _ => break };
+                if on != down { back = true; down = on; }
+                stride = if back { stride / 2 } else { (stride * 2).min(400) };
+            }
+            // it must be near: a little up, and from there down in half steps, so that a name that could not be made out in one
+            // picture gets another chance in the next
+            if way.is_some() {
+                turn(true, notches * 4)?;
+                for _ in 0..16 {
+                    settled();
+                    lines = read()?;
+                    if let Some(p) = itself(&lines) { return said(p, "after jumping through the sorted list".into()) }
+                    turn(false, (notches / 2).max(1))?;
+                }
+            }
+            // not sorted after all, or misread: from here on every page, down to the end and up to the top
+            settled();
+            lines = read()?;
+            if let Some(p) = hits(&lines) { return said(p, "after jumping through the list".into()) }
+            turns = 0;
+        }
+    }
     for down in [true, false] {
         let mut still = 0;
         if !down && turns < 0 {
@@ -956,13 +1014,6 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
             lines = read()?;
             if let Some(p) = hits(&lines) { return said(p, "where it began, after a look further down".into()) }
         }
-        let turn = |up: bool, n: i32| -> R<()> {
-            for i in 0..n { if i % 20 == 0 { on_target(s, w, px, py)?; } s.wheel(if up { 4 } else { 5 })?; sleep(if n > 12 { 6 } else { 12 }); }
-            Ok(())
-        };
-        // some apps glide on for a while: go on when it stands still
-        let settled = || { let mut last = look(s, w); for _ in 0..12 { sleep(60); let now = look(s, w); let same = matches!((&last, &now), (Some(a), Some(b)) if difference(a, b).is_empty()); last = now; if same { break } } last };
-        let differs = |a: &Option<Look>, b: &Option<Look>| match (a, b) { (Some(a), Some(b)) => difference(a, b).iter().any(|r| !is_caret(r)), _ => true };
         // reading takes longer than scrolling: up to three pictures are read side by side while it goes on
         let found = std::thread::scope(|scope| -> R<Option<i32>> {
             let mut reads = std::collections::VecDeque::new();
@@ -1015,6 +1066,60 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
     let f = Fail::new("WORDS_NOT_SEEN", format!("{words:?} did not show anywhere from the top to the end"));
     let f = match part.into_inner() { Some(p) => f.found(format!("only as a part of a word: {p:?}")), None => f };
     Err(f.next("check the spelling, or point at the part that scrolls with --x and --y: a window can have several"))
+}
+
+/// Names as a list sorts them: letter case and marks aside, numbers by their size or (`plain`) letter by letter.
+fn sort_key(name: &str, plain: bool) -> Vec<(u64, String)> {
+    let mut out: Vec<(u64, String)> = vec![];
+    let mut digits = false;
+    for c in name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase) {
+        let d = c.is_ascii_digit() && !plain;
+        if out.is_empty() || d != digits || !d && out.last().is_some_and(|l| l.0 > 0) { out.push((0, String::new())) }
+        digits = d;
+        if let Some(l) = out.last_mut() { l.1.push(c); if d { l.0 = l.1.parse().unwrap_or(u64::MAX) } }
+    }
+    // a number comes before a letter; its size decides, not how it is written
+    out.into_iter().map(|(n, t)| if t.starts_with(|c: char| c.is_ascii_digit()) && !plain { (n, String::new()) } else { (u64::MAX, t) }).collect()
+}
+
+/// Letters that look the same in most typefaces, made the same: a small L is read as a capital i, a zero as an O.
+fn look_alike(t: &str) -> String { t.chars().map(|c| match c { 'I' | '1' | '|' => 'l', 'O' | '0' => 'o', c => c }).collect::<String>().to_lowercase() }
+
+/// Whether the names in sight are sorted, and if so on which side of them the wanted one lies: Greater further down.
+/// `fixed` is what stays where it is while the list scrolls, such as a side bar.
+fn side(lines: &[Named], fixed: &[Named], want: &str) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering::*;
+    let mut list: Vec<&Named> = lines.iter().filter(|l| l.0.chars().filter(|c| c.is_alphanumeric()).count() > 1 && !fixed.iter().any(|f| f.0 == l.0 && (f.1 - l.1).abs() < 4 && (f.2 - l.2).abs() < 4)).collect();
+    list.sort_by_key(|l| (l.2, l.1));
+    // rows from left to right, as icons are sorted; what is written in one row may lie a little higher or lower
+    let mut rows: Vec<Vec<&Named>> = vec![];
+    for l in &list { match rows.last_mut().filter(|r| l.2 - r[0].2 < 12) { Some(r) => r.push(l), None => rows.push(vec![l]) } }
+    for r in &mut rows { r.sort_by_key(|l| l.1) }
+    // or only what stands first in each row
+    let ways: [Vec<&Named>; 2] = [rows.concat(), rows.iter().map(|r| r[0]).collect()];
+    let mut best: Option<(usize, std::cmp::Ordering)> = None;
+    for names in ways.iter().filter(|w| w.len() >= 5) {
+        // as read, or with every capital i in front taken for the small L it often is
+        for (plain, small_l) in [(false, false), (true, false), (false, true), (true, true)] {
+            let keys: Vec<_> = names.iter().map(|n| match n.0.strip_prefix('I') { Some(r) if small_l => sort_key(&format!("l{r}"), plain), _ => sort_key(&n.0, plain) }).collect();
+            // what is read off icons and buttons stands in between: the longest chain that is in order tells, not each pair
+            let mut chain: Vec<(usize, Option<usize>)> = vec![];
+            for k in 0..keys.len() {
+                let before = (0..k).filter(|&o| keys[o] < keys[k]).max_by_key(|&o| chain[o].0);
+                chain.push((before.map_or(1, |o| chain[o].0 + 1), before));
+            }
+            let Some(end) = (0..chain.len()).max_by_key(|&k| chain[k].0) else { continue };
+            let long = chain[end].0;
+            // words in no order make a chain of about twice the root of their number
+            if long < 5 || (long as f32) < 2.0 * (keys.len() as f32).sqrt() + 1.0 && long * 100 < 80 * keys.len() || best.is_some_and(|b| b.0 >= long) { continue }
+            let (mut at, mut kept) = (Some(end), vec![]);
+            while let Some(k) = at { kept.push(&keys[k]); at = chain[k].1; }
+            let w = sort_key(want, plain);
+            let (less, more) = (kept.iter().filter(|k| ***k < w).count(), kept.iter().filter(|k| ***k > w).count());
+            best = Some((long, if less * 100 >= 85 * kept.len() { Greater } else if more * 100 >= 85 * kept.len() { Less } else { Equal }));
+        }
+    }
+    best.map(|b| b.1)
 }
 
 /// How many notches of the wheel turn most of a page, from how far lines that stayed on the picture have moved. When
@@ -2172,6 +2277,26 @@ mod tests {
         // nothing stayed: too far, so less
         assert_eq!(page(&before, &at(&[("Umber Evening", 100)]), 6, 480, &mut 1), 3);
         assert_eq!(page(&before, &at(&[]), 1, 480, &mut 1), 1);
+    }
+    #[test]
+    fn a_sorted_list_tells_on_which_side_a_name_lies() {
+        use std::cmp::Ordering::*;
+        let at = |names: &[&str], cols: usize| names.iter().enumerate().map(|(i, n)| (n.to_string(), 100 + (i % cols) as i32 * 200 + (i % 3) as i32, 100 + (i / cols) as i32 * 60 + (i % 2) as i32 * 5)).collect::<Vec<Named>>();
+        let icons = at(&["gcc-nm", "gcc-nm-15", "gcore", "gcov", "gcov-15", "gcov-dump", "gdb", "gdm3", "gedit"], 3);
+        assert_eq!(side(&icons, &[], "xfce4-terminal"), Some(Greater));
+        assert_eq!(side(&icons, &[], "aa-enabled"), Some(Less));
+        assert_eq!(side(&icons, &[], "gcov-tool"), Some(Equal));
+        // a side bar that stays is not a part of it
+        let bar: Vec<Named> = ["Videos", "Home", "Music", "Trash", "Desktop", "Recent"].iter().enumerate().map(|(i, n)| (n.to_string(), 20, 90 + i as i32 * 25)).collect();
+        assert_eq!(side(&[bar.clone(), icons].concat(), &bar, "zip"), Some(Greater));
+        assert_eq!(side(&bar, &[], "zip"), None);
+        // a small L read as a capital i
+        assert_eq!(side(&at(&["Iprm", "Ipstat", "Isattr", "Ishw", "Isinitrd", "Isns", "ltrace", "luit"], 3), &[], "lsblk"), Some(Equal));
+        assert_eq!(look_alike("Isblk"), look_alike("lsblk"));
+        assert_ne!(look_alike("lsblk"), look_alike("lsusb"));
+        // numbers by their size, or letter by letter
+        assert_eq!(side(&at(&["Part 8", "Part 9", "Part 10", "Part 11", "Part 12", "Part 13"], 1), &[], "Part 117"), Some(Greater));
+        assert_eq!(side(&at(&["Part 1", "Part 10", "Part 100", "Part 101", "Part 11", "Part 12"], 1), &[], "Part 9"), Some(Greater));
     }
     #[test]
     fn a_whole_name_counts_before_a_part() {

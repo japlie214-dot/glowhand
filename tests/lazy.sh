@@ -10,5 +10,10 @@ ok "an entry that is not loaded yet is found"       'seek "Honey Moor" 32'
 ok "the last one, after seven times loading more"   'seek "Lemon Reef" 96'
 ok "one far above is found again"                   'seek "Cloud Hill" 3'
 ok "one that is not there is said not to be"        '[[ $($D scroll --id "$W" --to "Zebra Moor" 2>&1) == *WORDS_NOT_SEEN* ]]'
+kill $p; wait $p 2>/dev/null
+# 1200 names in order: it jumps there instead of reading every page, which would take minutes
+/usr/bin/python3 "$here/lazy.py" feed sorted & p=$!; sleep 0.5; W=$($D find --title Feed --timeout 10)
+ok "a name near the end of a sorted list"            'seek vosata vosata'
+ok "by jumping there, not page by page"             '[[ $out == *"jumping through the sorted list"* ]] || { echo "$out"; false; }'
 kill $p
 echo "$pass passed, $fail failed"; [ $fail = 0 ]
