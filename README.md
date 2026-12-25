@@ -26,6 +26,8 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   Only reading the screen and working on the second screen leave it off.
 - `hand page`: a tab as Markdown, also one in the background. Crossed-out prices are marked, and so are words in the page that
   you cannot see, so a page cannot whisper to the agent.
+- `hand page https://example.org`: reads an address in the shared browser, but in no tab: nothing on your screen changes, no
+  sound, and a file is told of, not saved. `--changes` tells only what is new on it since the last time.
 - `hand page --into Search --type "words" --keys enter`: types into a tab of the shared browser through DevTools,
   or of Firefox through WebDriver BiDi, without the pointer or keyboard. It types first, then presses the keys. It
   reads each field back, rich editors too (ProseMirror, CodeMirror, Quill, Lexical, Monaco); Google Docs takes the text

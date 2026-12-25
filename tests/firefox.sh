@@ -20,6 +20,7 @@ HOME=$real_home DBUS_SESSION_BUS_ADDRESS=unix:path=$run/bus XDG_RUNTIME_DIR=$run
 for _ in $(seq 60); do ss -ltn | grep -q "127.0.0.1:$port " && break; sleep 0.5; done; sleep 2
 
 ok "Firefox's page is read"               '[[ $($D page --port $port) == *"PAGE \"Fox form\""*"input:text \"Search\""* ]]'
+ok "a page is not read out of sight, and it says how" '[[ $($D page --port $port "file://$prof/form.html" 2>&1) == *NO_HIDDEN_TAB*"hand browser"* ]]'
 $D launch -- /usr/bin/python3 "$A" hand-test bg.log >/dev/null; W=$(win hand-test); $D focus --id "$W" >/dev/null
 ok "a field is typed into, in the background" '[[ $($D page --port $port --into search --type "héllo wörld ✓") == *"FOCUSED input:text \"Search\""*"TYPED 13 characters"*verified* ]]'
 ok "enter submits its form"               '$D page --port $port --keys enter >/dev/null; sleep 0.3; [[ $($D page --port $port) == *"submitted: héllo wörld ✓"* ]]'

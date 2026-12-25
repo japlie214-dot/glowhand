@@ -35,14 +35,18 @@ pub fn browser(args: &[String]) -> R<()> {
 fn typed(given: &str) -> Option<String> {
     let t = given.trim();
     if t.is_empty() || t.starts_with('-') || t.chars().any(char::is_control) { return None }
-    if let Ok(file) = std::fs::canonicalize(t) {
-        let plain = |b: u8| b.is_ascii_alphanumeric() || b"/._-~".contains(&b);
-        return Some(format!("file://{}", std::os::unix::ffi::OsStrExt::as_bytes(file.as_os_str()).iter().map(|&b| if plain(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()));
-    }
+    if let Some(address) = file(t) { return Some(address) }
     let known = ["http://", "https://", "file://", "about:", "chrome://"].iter().any(|k| t.to_lowercase().starts_with(k));
     // "host:8000" is an address; "javascript:..." would run in the page
     let scheme = !known && !t.contains(' ') && t.split_once(':').is_some_and(|(_, rest)| !rest.starts_with(|c: char| c.is_ascii_digit()));
     (!scheme).then(|| t.to_string())
+}
+
+/// The address of a file that is there.
+pub fn file(name: &str) -> Option<String> {
+    let file = std::fs::canonicalize(name).ok()?;
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"/._-~".contains(&b);
+    Some(format!("file://{}", std::os::unix::ffi::OsStrExt::as_bytes(file.as_os_str()).iter().map(|&b| if plain(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()))
 }
 
 /// An address to look for among the links; words to search for are none.

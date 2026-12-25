@@ -111,6 +111,8 @@ It is in the menu then, with a window that asks, checks the answers while they a
   Without the window: `hand task run monthly-invoices folder=~/out --table clients.xlsx`. The results go beside the table, as CSV;
   a line `RESULT Number=123` that the script prints becomes a column in them.
   The sheet with the most fitting columns is taken, and rows that are hidden count as well: it says both. Days come as 2026-12-31.
+- **Many web pages**: ask for the address (`# ask page "Page" text`), read it in the script with `"$HAND" page "$page"`, print what
+  is wanted as `RESULT` lines, and give it a table of addresses. No tab opens, and pages that were read are not asked again.
 - Rows that are done are left out next time. One that failed or was cut off may have done a part of its work, so it runs
   again only when the user says so (`--again failed`). Write the script so that this is safe: look first what is there.
 - It stops after three failures in a row. Only one task runs at a time; another waits.

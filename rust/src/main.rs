@@ -81,6 +81,9 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   panes   [--pane %N] [--lines N]      tmux panes, or what one shows
   send    --pane %N (--text T | --keys K)     type into a tmux pane without taking the focus
   page    [--tab N] [--full] [--max N]   read a Chromium page as Markdown through its DevTools port (--port 9222)
+  page    ADDRESS [...]                the same of an address, out of sight: no tab opens, the person's screen stays as it is
+  page ... --numbered                  with numbers before the lines, to point at one; or
+  page ... --changes                   only what came and went since this address was last read with --changes
   page    [--tab N] --check            whether sites can see that a program drives this browser; no site is asked
   page    [--tab N] [--into FIELD [--nth N]] [--type T] [--keys K]   type into it in the background: the real keyboard and pointer stay free
   type    --id ID --text T             never presses Enter
@@ -120,7 +123,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
-    ("page", &["port", "tab", "check", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
+    ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
@@ -128,7 +131,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
 
 /// Options that stand alone, without a value.
-const FLAGS: &[&str] = &["double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check"];
+const FLAGS: &[&str] = &["double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check", "numbered"];
 
 /// The line that was probably meant when words stand without an option: all of them as one text, under the option such words
 /// are for. Only a line that is accepted is given, so it is tried here first.
@@ -167,6 +170,8 @@ impl Args {
         while i < v.len() {
             // a form's fields need no --field before each
             if cmd == "fill" && !v[i].starts_with("--") && v[i].contains('=') { v.insert(i, "--field".into()) }
+            // nor does an address to read
+            if cmd == "page" && !v[i].starts_with("--") && (v[i].contains(['.', '/']) || v[i].starts_with("localhost")) { v.insert(i, "--open".into()) }
             let Some(k) = v[i].strip_prefix("--").filter(|k| allowed.contains(k)) else {
                 let mut f = Fail::new("UNKNOWN_OPTION", format!("{cmd} does not take {:?}", v[i]));
                 if let Some(line) = suggested(&v, allowed) { f = f.next(format!("say what it is: hand {}", line.iter().map(|w| shell_word(w)).collect::<Vec<_>>().join(" "))) }
@@ -2045,6 +2050,9 @@ fn dispatch(a: &Args) -> R<()> {
         "page" => {
             let port = if a.get("port").is_some() { u16::try_from(a.num("port")?).unwrap_or(0) } else { page::default_port() };
             let tab = if a.get("tab").is_some() { Some(a.num("tab")?.max(0) as usize) } else { None };
+            if let (Some(_), Some(o)) = (a.get("open"), ["tab", "check", "into", "nth", "type", "keys"].iter().find(|o| a.get(o).is_some())) {
+                return Err(Fail::new("OPTIONS_CLASH", format!("an address is only read, out of sight, so --{o} does not go with it; nothing was opened")).next("to use the page, open it: `hand browser ADDRESS`"));
+            }
             if a.get("check").is_some() { return page::check(port, tab) }
             if a.get("into").is_some() || a.get("type").is_some() || a.get("keys").is_some() {
                 // the tab may be the one the person is typing in: the glow tells them to wait
@@ -2054,7 +2062,8 @@ fn dispatch(a: &Args) -> R<()> {
                 let _ = glow::stamp("until", glow::LINGER);
                 return r;
             }
-            return page::run(port, tab, if a.get("max").is_some() { a.num("max")?.max(0) as usize } else if std::env::var_os("HAND_MCP").is_some() { usize::MAX /* it comes in pages there */ } else { 8000 }, a.get("full").is_none());
+            return page::run(port, tab, a.get("open"), &page::Reading { max: if a.get("max").is_some() { a.num("max")?.max(0) as usize } else if std::env::var_os("HAND_MCP").is_some() { usize::MAX /* it comes in pages there */ } else { 8000 },
+                main: a.get("full").is_none(), numbered: a.get("numbered").is_some(), changes: a.get("changes").is_some() });
         }
         // the person's keyboard is not used, but what they see changes, and typing of theirs could mix with it
         "send" => {
