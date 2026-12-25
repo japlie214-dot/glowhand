@@ -113,7 +113,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes"]), ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
-    ("page", &["port", "tab", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
+    ("page", &["port", "tab", "check", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
@@ -121,7 +121,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
 
 /// Options that stand alone, without a value.
-const FLAGS: &[&str] = &["double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog"];
+const FLAGS: &[&str] = &["double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check"];
 
 /// The line that was probably meant when words stand without an option: all of them as one text, under the option such words
 /// are for. Only a line that is accepted is given, so it is tried here first.
@@ -1993,6 +1993,7 @@ fn dispatch(a: &Args) -> R<()> {
         "page" => {
             let port = if a.get("port").is_some() { u16::try_from(a.num("port")?).unwrap_or(0) } else { page::default_port() };
             let tab = if a.get("tab").is_some() { Some(a.num("tab")?.max(0) as usize) } else { None };
+            if a.get("check").is_some() { return page::check(port, tab) }
             if a.get("into").is_some() || a.get("type").is_some() || a.get("keys").is_some() {
                 // the tab may be the one the person is typing in: the glow tells them to wait
                 X::open()?; glow::acquire()?;

@@ -596,6 +596,35 @@ impl Link {
     }
 }
 
+/// What the browser tells every site about itself that a check for robots looks at first.
+const TOLD: &str = r#"(() => {
+  let card = ''; try { const g = document.createElement('canvas').getContext('webgl'), i = g && g.getExtension('WEBGL_debug_renderer_info'); card = g ? String(g.getParameter(i ? i.UNMASKED_RENDERER_WEBGL : g.RENDERER)) : '' } catch (_) {}
+  const brands = ((navigator.userAgentData || {}).brands || []).map(b => b.brand).join(' ');
+  return JSON.stringify({ automated: navigator.webdriver === true, headless: /headless/i.test(navigator.userAgent + ' ' + brands), nolanguage: !(navigator.languages || []).length,
+    nowindow: outerWidth === 0 || outerHeight === 0, card: card.slice(0, 120) });
+})()"#;
+
+/// `page --check`: whether sites can see that this browser is driven by a program. Read in the browser itself; no site is asked.
+pub fn check(port: u16, tab: Option<usize>) -> R<()> {
+    let Some(mut t) = pick(port, Some(tab.unwrap_or(1)))? else { return Err(Fail::new("NO_SUCH_TAB", "there is no tab with that number").next("the open ones are listed above")) };
+    let p = t.script(TOLD)?;
+    let yes = |k: &str| p.get(k) == Some(&J::Bool(true));
+    let card = p.get("card").and_then(J::str).unwrap_or_default();
+    let soft = ["swiftshader", "llvmpipe", "softpipe"].iter().any(|k| card.to_lowercase().contains(k));
+    let signs = [
+        (yes("automated"), "it says that it is automated (navigator.webdriver)", "restart the browser without what makes it say so; for Firefox that is its remote control port"),
+        (yes("headless"), "it calls itself headless", "use a browser with a window"),
+        (yes("nolanguage"), "it names no language", "set one in the browser's settings"),
+        (yes("nowindow"), "its window has no size", "use a browser with a window"),
+        (soft, "it draws without a graphics card, as on a server or on the second screen", "open it on the person's own screen"),
+    ];
+    for (seen, what, next) in &signs { println!("{}\t{what}{}", if *seen { "SEEN" } else { "not so" }, if *seen { format!(". Next: {next}") } else { String::new() }) }
+    let n = signs.iter().filter(|s| s.0).count();
+    println!("{}", if n == 0 { "NO_SIGN of the five looked for: this browser tells sites nothing that marks it as driven by a program".to_string() } else { format!("SIGNS {n} of 5: sites can take this browser for a robot") });
+    println!("Read in the browser itself, no site was asked. A site may also go by the address, the account and the pace of a visit, so this is no promise. A check for robots is the user's to answer.");
+    Ok(())
+}
+
 /// The focused element, through shadow roots and frames of the same site.
 const FOCUSED: &str = r#"(() => {
   NAME

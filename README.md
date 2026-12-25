@@ -76,7 +76,8 @@ Needs `xvfb dbus-x11`. `hand screen view` opens a window on your screen that sho
 profile of that browser and adds a menu entry of your own, so that its icon opens the shared profile too.
 
 `hand browser ADDRESS` opens an address as you would: it clicks the link to it when the page in front has one, else it types it
-into the address bar, always in a tab of its own.
+into the address bar, always in a tab of its own. `hand page --check` tells whether sites can see that a program drives the
+browser; it reads that in the browser itself and asks no site.
 
 **It listens on DevTools port 9222**, so any program of your user can control it and everything it is signed in to,
 and its cookies use Chromium's basic password store. Use another browser for accounts that must be kept apart.

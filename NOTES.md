@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.22.2)
+# glowhand: summary and to-do (at 0.23.0)
 
 ## Summary
 
@@ -30,6 +30,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.22.0 | Work that can be followed, on every screen: what is used is scrolled into view and framed, the pointer travels, text is typed, and the person's hand on the mouse stops it (`hand pace`); saved tasks as small apps with a window, a menu entry and whole tables (`hand task`); `click --hold --until`; clicks by name land right in GTK 4 windows with padding |
 | 0.22.1 | Everything that is used is framed, also what is only seen on the picture, typed into or pressed with a key; `press`, `set` and `fill` find what is scrolled out of view in GTK 3 windows |
 | 0.22.2 | Password boxes and card number fields are known by what they are and refused everywhere; a list in a form is only clicked inside, tells what it offers and is closed again; `hand run --limit` says that it was the limit |
+| 0.23.0 | The pointer goes in a slight bow, presses a button near its middle and holds it as a hand does, a little different each time; `hand browser ADDRESS` clicks the link on the page in front or types the address, in a tab of its own; `page --check` tells whether sites can see that a program drives the browser |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -59,7 +60,7 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
-Done, not released yet:
+Done in 0.23.0:
 - [x] The pointer goes in a slight bow with a changing pace (`way` in `follow.rs`: a curve through one to three knots, five ways of
       easing, more steps for a longer way). Straight over an open menu, between monitors and in a drag, where the way itself counts.
 - [x] A button or menu item is pressed near its middle, seldom exactly there, and never where another control lies in it. Everything
@@ -68,6 +69,7 @@ Done, not released yet:
 - [x] `hand browser ADDRESS` (`visit.rs`): the link on the page in front, else the address bar. The page is asked whether the pointer is
       on the link before it is pressed, as the place is worked out from the window's edges. No origin is ever made up: a site is
       told where the visit came from only when a link was clicked. Not for `hand firefox`: its controls cannot be read as a Snap.
+- [x] `page --check`: five signs by which sites take a browser for a robot, read in the browser itself.
 
 Done in 0.22.2:
 - [x] Boxes that are not ours to write in are known by what they are, not only by their name: `fill`, `set`, `type`, `paste` and

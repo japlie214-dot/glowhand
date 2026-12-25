@@ -45,6 +45,8 @@ echo "<title>A file</title>text" > "a file #1.html"; visit "a file #1.html"
 ok "a file is opened by its name"                                '[ $r = 0 ] && grep -q "OPENED tab .*A file.*file:///.*%231.html" out || { cat out; false; }'
 : > site.log; HAND_PACE=quick $D browser "$u/quick" > out 2>&1; for _ in $(seq 30); do grep -q quick site.log && break; sleep 0.1; done
 ok "quick: handed to the browser at once"                        'grep -q "GET /quick" site.log && ! grep -q "address bar" out || { cat out site.log; false; }'
+$D page --port $port --check > out 2>&1; r=$?
+ok "what sites can see: not automated, and why else"             '[ $r = 0 ] && grep -q "^not so.*automated" out && grep -qE "^(NO_SIGN|SIGNS)" out || { cat out; false; }'
 out=$(HAND_PACE= $D browser "javascript:alert(1)" 2>&1)
 ok "a script is never typed into the address bar"                '[[ $out != *"address bar"* ]] || { echo "$out"; false; }'
 $D end >/dev/null; kill $s; wait $s 2>/dev/null
