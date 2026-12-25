@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.19.0)
+# glowhand: summary and to-do (at 0.19.1)
 
 ## Summary
 
@@ -24,6 +24,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.18.3 | A click waits up to 8 s for a notification over its spot to close; the recorder keeps every click when the computer is busy, and a late-reported click on a menu is named by that menu |
 | 0.18.4 | Varied tests (GTK3, GTK4, Tk, xedit; random theme, scale, screen, keyboard, text); GTK4 buttons by name; small text on dark Tk read; recorder names menu clicks right and files closings after their click on a busy computer |
 | 0.19.0 | `look`: everything clickable in any app as one numbered list, from its controls, the picture and the words; `click --seen`; icons keep the names they are given; `fill` a form in one call; `notes` on an app; `wait --text` in apps that report nothing; buttons without a name are listed; STUCK notice; `begin` lists what is on the screen; fields and switches go by the label beside them; a row by its first line; `scroll --to WORDS`; recorded icons are found by their looks (`--like`); reading no longer chokes a busy computer; typing waits for editors that open slowly; empty cells of a sheet are one `grid`; `fill` in web pages and from the picture alone, every kind of field; `scroll --to` reads while it scrolls on, also in lists that load more, and jumps through sorted ones; says what a copy copied and which file a save wrote; `--pic X,Y`, a point as it is on the last picture; windows that do not say their process are no longer taken for one app; a command read through a pipe no longer hangs |
+| 0.19.1 | `scroll --to` jumps in windows with a side bar too: only the part of the window that moved counts as the list |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.

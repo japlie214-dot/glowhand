@@ -954,15 +954,19 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
     let differs = |a: &Option<Look>, b: &Option<Look>| match (a, b) { (Some(a), Some(b)) => difference(a, b).iter().any(|r| !is_caret(r)), _ => true };
     // a sorted list need not be read page by page: far ahead, back again when that was too far, and nearer each time
     {
+        let before = look(s, w);
         turn(false, notches)?;
-        settled();
+        let after = settled();
         let now = read()?;
         turns -= notches;
         if let Some(p) = hits(&now) { return said(p, format!("after scrolling {turns}")) }
         let fixed: Vec<Named> = lines.iter().filter(|l| now.iter().any(|n| n.0 == l.0 && (n.1 - l.1).abs() < 4 && (n.2 - l.2).abs() < 4)).cloned().collect();
         notches = page(&lines, &now, notches, c.h, &mut each);
+        // the list is what moved: a side bar may be sorted too, and is not read the same way each time
+        let moved = match (&before, &after) { (Some(a), Some(b)) => pane(&difference(a, b)), _ => None };
+        let side = |lines: &[Named]| side(lines, &fixed, moved.as_ref(), &want);
         lines = now;
-        let mut way = side(&lines, &fixed, &want);
+        let mut way = side(&lines);
         if fixed.len() < lines.len() && way.is_some() {
             use std::cmp::Ordering::*;
             let (mut stride, mut back) = (notches * 4, false);
@@ -978,9 +982,9 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
                 settled();
                 lines = read()?;
                 if let Some(p) = itself(&lines) { return said(p, "after jumping through the sorted list".into()) }
-                way = side(&lines, &fixed, &want);
+                way = side(&lines);
                 // one page that cannot be made out is passed by
-                if way.is_none() && unread < 3 { unread += 1; turn(!down, notches)?; settled(); lines = read()?; if let Some(p) = itself(&lines) { return said(p, "after jumping through the sorted list".into()) } way = side(&lines, &fixed, &want); }
+                if way.is_none() && unread < 3 { unread += 1; turn(!down, notches)?; settled(); lines = read()?; if let Some(p) = itself(&lines) { return said(p, "after jumping through the sorted list".into()) } way = side(&lines); }
                 let on = match way { Some(Greater) => true, Some(Less) => false, None if unread < 3 => down, _ => break };
                 if on != down { back = true; down = on; }
                 stride = if back { stride / 2 } else { (stride * 2).min(400) };
@@ -1086,10 +1090,10 @@ fn sort_key(name: &str, plain: bool) -> Vec<(u64, String)> {
 fn look_alike(t: &str) -> String { t.chars().map(|c| match c { 'I' | '1' | '|' => 'l', 'O' | '0' => 'o', c => c }).collect::<String>().to_lowercase() }
 
 /// Whether the names in sight are sorted, and if so on which side of them the wanted one lies: Greater further down.
-/// `fixed` is what stays where it is while the list scrolls, such as a side bar.
-fn side(lines: &[Named], fixed: &[Named], want: &str) -> Option<std::cmp::Ordering> {
+/// `moved` is the part of the window that scrolls, and `fixed` what stays where it is all the same, such as a header.
+fn side(lines: &[Named], fixed: &[Named], moved: Option<&x::Rect>, want: &str) -> Option<std::cmp::Ordering> {
     use std::cmp::Ordering::*;
-    let mut list: Vec<&Named> = lines.iter().filter(|l| l.0.chars().filter(|c| c.is_alphanumeric()).count() > 1 && !fixed.iter().any(|f| f.0 == l.0 && (f.1 - l.1).abs() < 4 && (f.2 - l.2).abs() < 4)).collect();
+    let mut list: Vec<&Named> = lines.iter().filter(|l| l.0.chars().filter(|c| c.is_alphanumeric()).count() > 1 && moved.is_none_or(|m| m.has(l.1, l.2)) && !fixed.iter().any(|f| f.0 == l.0 && (f.1 - l.1).abs() < 4 && (f.2 - l.2).abs() < 4)).collect();
     list.sort_by_key(|l| (l.2, l.1));
     // rows from left to right, as icons are sorted; what is written in one row may lie a little higher or lower
     let mut rows: Vec<Vec<&Named>> = vec![];
@@ -1120,6 +1124,13 @@ fn side(lines: &[Named], fixed: &[Named], want: &str) -> Option<std::cmp::Orderi
         }
     }
     best.map(|b| b.1)
+}
+
+/// The part of a window that scrolled: the box around all that changed, carets left out.
+fn pane(changed: &[x::Rect]) -> Option<x::Rect> {
+    let of: Vec<_> = changed.iter().filter(|r| !is_caret(r)).collect();
+    let (l, t) = (of.iter().map(|r| r.x).min()?, of.iter().map(|r| r.y).min()?);
+    Some(x::Rect { x: l, y: t, w: of.iter().map(|r| r.x + r.w).max()? - l, h: of.iter().map(|r| r.y + r.h).max()? - t })
 }
 
 /// How many notches of the wheel turn most of a page, from how far lines that stayed on the picture have moved. When
@@ -2283,20 +2294,28 @@ mod tests {
         use std::cmp::Ordering::*;
         let at = |names: &[&str], cols: usize| names.iter().enumerate().map(|(i, n)| (n.to_string(), 100 + (i % cols) as i32 * 200 + (i % 3) as i32, 100 + (i / cols) as i32 * 60 + (i % 2) as i32 * 5)).collect::<Vec<Named>>();
         let icons = at(&["gcc-nm", "gcc-nm-15", "gcore", "gcov", "gcov-15", "gcov-dump", "gdb", "gdm3", "gedit"], 3);
-        assert_eq!(side(&icons, &[], "xfce4-terminal"), Some(Greater));
-        assert_eq!(side(&icons, &[], "aa-enabled"), Some(Less));
-        assert_eq!(side(&icons, &[], "gcov-tool"), Some(Equal));
+        assert_eq!(side(&icons, &[], None, "xfce4-terminal"), Some(Greater));
+        assert_eq!(side(&icons, &[], None, "aa-enabled"), Some(Less));
+        assert_eq!(side(&icons, &[], None, "gcov-tool"), Some(Equal));
         // a side bar that stays is not a part of it
         let bar: Vec<Named> = ["Videos", "Home", "Music", "Trash", "Desktop", "Recent"].iter().enumerate().map(|(i, n)| (n.to_string(), 20, 90 + i as i32 * 25)).collect();
-        assert_eq!(side(&[bar.clone(), icons].concat(), &bar, "zip"), Some(Greater));
-        assert_eq!(side(&bar, &[], "zip"), None);
+        assert_eq!(side(&[bar.clone(), icons].concat(), &bar, None, "zip"), Some(Greater));
+        assert_eq!(side(&bar, &[], None, "zip"), None);
+        // a side bar in order, read a little differently than the first time, beside a list in order
+        let beside: Vec<Named> = ["Desktop", "Documents", "Music", "Pictures", "Videos", "Yard"].iter().zip(["sh", "sha1sum", "sha3sum", "sha224sum", "sha256sum", "shred"]).enumerate()
+            .flat_map(|(i, (bar, file))| [(bar.to_string(), 90, 100 + i as i32 * 50), (file.to_string(), 500, 100 + i as i32 * 50)]).collect();
+        let boxes = [x::Rect { x: 342, y: 90, w: 700, h: 200 }, x::Rect { x: 400, y: 320, w: 800, h: 60 }];
+        let moved = pane(&boxes).unwrap();
+        assert_eq!((moved.x, moved.y, moved.w, moved.h), (342, 90, 858, 290));
+        assert_eq!(side(&beside, &[], Some(&moved), "mousepad"), Some(Less));
+        assert_ne!(side(&beside, &[], None, "mousepad"), Some(Less)); // what went wrong before
         // a small L read as a capital i
-        assert_eq!(side(&at(&["Iprm", "Ipstat", "Isattr", "Ishw", "Isinitrd", "Isns", "ltrace", "luit"], 3), &[], "lsblk"), Some(Equal));
+        assert_eq!(side(&at(&["Iprm", "Ipstat", "Isattr", "Ishw", "Isinitrd", "Isns", "ltrace", "luit"], 3), &[], None, "lsblk"), Some(Equal));
         assert_eq!(look_alike("Isblk"), look_alike("lsblk"));
         assert_ne!(look_alike("lsblk"), look_alike("lsusb"));
         // numbers by their size, or letter by letter
-        assert_eq!(side(&at(&["Part 8", "Part 9", "Part 10", "Part 11", "Part 12", "Part 13"], 1), &[], "Part 117"), Some(Greater));
-        assert_eq!(side(&at(&["Part 1", "Part 10", "Part 100", "Part 101", "Part 11", "Part 12"], 1), &[], "Part 9"), Some(Greater));
+        assert_eq!(side(&at(&["Part 8", "Part 9", "Part 10", "Part 11", "Part 12", "Part 13"], 1), &[], None, "Part 117"), Some(Greater));
+        assert_eq!(side(&at(&["Part 1", "Part 10", "Part 100", "Part 101", "Part 11", "Part 12"], 1), &[], None, "Part 9"), Some(Greater));
     }
     #[test]
     fn a_whole_name_counts_before_a_part() {
