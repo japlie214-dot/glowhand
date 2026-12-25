@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.19.0, branch `mutation`)
+# glowhand: summary and to-do (at 0.19.0)
 
 ## Summary
 
