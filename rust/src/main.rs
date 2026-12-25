@@ -133,7 +133,9 @@ impl Args {
                 let mut f = Fail::new("UNKNOWN_OPTION", format!("{cmd} does not take {:?}", v[i]));
                 // a bare word: say which option it was probably meant for, as a line that works
                 if let Some(o) = ["match", "text", "keys", "to"].iter().find(|o| !v[i].starts_with('-') && allowed.contains(o) && !v.iter().any(|w| w.strip_prefix("--") == Some(o))) {
-                    let line: Vec<String> = v[..i].iter().chain([&format!("--{o}")]).chain(&v[i..]).map(|w| shell_word(w)).collect();
+                    // the words up to the next option belong together
+                    let end = v[i..].iter().position(|w| w.starts_with("--")).map_or(v.len(), |n| i + n);
+                    let line: Vec<String> = v[..i].iter().chain([&format!("--{o}"), &v[i..end].join(" ")]).chain(&v[end..]).map(|w| shell_word(w)).collect();
                     f = f.next(format!("say what it is: hand {}", line.join(" ")));
                 }
                 return Err(usage(f.found(format!("options for {cmd}: {}", allowed.iter().map(|a| format!("--{a}")).collect::<Vec<_>>().join(" ")))));

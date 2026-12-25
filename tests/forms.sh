@@ -24,6 +24,13 @@ for kit in gtk3 gtk4; do
   ok "$kit: a bare word is answered with the line to use"  '[[ $($D click --id $W Subscribe 2>&1) == *UNKNOWN_OPTION*"hand click --id $W --match Subscribe"* ]]'
   line=$($D click --id $W "Save draft" 2>&1 | sed -n "s/.*say what it is: hand //p"); n=$(grep -c "^save" $log); eval "$D $line" >/dev/null 2>&1; sleep 0.3
   ok "$kit: and that line works as it is"                  '[ "$(grep -c "^save" $log)" = $((n + 1)) ] || { echo "$line"; false; }'
+  # several words, one with a quote, before another option: tried by running the line, whatever it looks like
+  $D click --id $W --match Name >/dev/null; $D key --id $W --keys ctrl+a >/dev/null
+  line=$($D type it\'s two  words --id $W 2>&1 | sed -n "s/.*say what it is: hand //p"); eval "$D $line" >/dev/null 2>&1; sleep 0.3
+  want="it's two words"
+  ok "$kit: so does one for several words"                 '[ "$(sed -n "s/^name //p" $log | tail -1)" = "$want" ] || { echo "$line"; tail -2 $log; false; }'
+  line=$($D key --id $W ctrl+a delete 2>&1 | sed -n "s/.*say what it is: hand //p"); eval "$D $line" >/dev/null 2>&1; sleep 0.3
+  ok "$kit: and one for several keys"                      '[ -z "$(sed -n "s/^name *//p" $log | tail -1)" ] || { echo "$line"; tail -2 $log; false; }'
   kill $p; wait $p 2>/dev/null
 done
 /usr/bin/python3 "$F" tk form-tk tk.log & p=$!; W=$(win form-tk); sleep 0.5
