@@ -109,6 +109,26 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("move", &["id", "title", "x", "y", "width", "height"]), ("focus", &["id", "title"]),
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
 
+/// Options that stand alone, without a value.
+const FLAGS: &[&str] = &["double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog"];
+
+/// The line that was probably meant when words stand without an option: all of them as one text, under the option such words
+/// are for. Only a line that is accepted is given, so it is tried here first.
+fn suggested(v: &[String], allowed: &[&str]) -> Option<Vec<String>> {
+    let (mut line, mut bare, mut i) = (vec![v[0].clone()], vec![], 1);
+    while i < v.len() {
+        match v[i].strip_prefix("--") {
+            Some(k) if FLAGS.contains(&k) => { line.push(v[i].clone()); i += 1 }
+            Some(_) => { line.extend_from_slice(v.get(i..i + 2)?); i += 2 }
+            None => { bare.push(v[i].as_str()); i += 1 }
+        }
+    }
+    let option = ["match", "text", "keys", "to"].iter().find(|o| allowed.contains(o) && !line.iter().any(|w| w.strip_prefix("--") == Some(o)))?;
+    if bare.is_empty() || bare[0].starts_with('-') { return None }
+    line.extend([format!("--{option}"), bare.join(" ")]);
+    Args::parse(line.clone()).is_ok().then_some(line)
+}
+
 /// A word as a shell takes it back unchanged.
 fn shell_word(w: &str) -> String {
     if !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || "-_./:=,+@%".contains(c)) { w.into() } else { format!("'{}'", w.replace('\'', "'\\''")) }
@@ -131,16 +151,10 @@ impl Args {
             if cmd == "fill" && !v[i].starts_with("--") && v[i].contains('=') { v.insert(i, "--field".into()) }
             let Some(k) = v[i].strip_prefix("--").filter(|k| allowed.contains(k)) else {
                 let mut f = Fail::new("UNKNOWN_OPTION", format!("{cmd} does not take {:?}", v[i]));
-                // a bare word: say which option it was probably meant for, as a line that works
-                if let Some(o) = ["match", "text", "keys", "to"].iter().find(|o| !v[i].starts_with('-') && allowed.contains(o) && !v.iter().any(|w| w.strip_prefix("--") == Some(o))) {
-                    // the words up to the next option belong together
-                    let end = v[i..].iter().position(|w| w.starts_with("--")).map_or(v.len(), |n| i + n);
-                    let line: Vec<String> = v[..i].iter().chain([&format!("--{o}"), &v[i..end].join(" ")]).chain(&v[end..]).map(|w| shell_word(w)).collect();
-                    f = f.next(format!("say what it is: hand {}", line.join(" ")));
-                }
+                if let Some(line) = suggested(&v, allowed) { f = f.next(format!("say what it is: hand {}", line.iter().map(|w| shell_word(w)).collect::<Vec<_>>().join(" "))) }
                 return Err(usage(f.found(format!("options for {cmd}: {}", allowed.iter().map(|a| format!("--{a}")).collect::<Vec<_>>().join(" ")))));
             };
-            if k == "double" || k == "compact" || k == "changes" || k == "sideways" || k == "direct" || k == "json" || k == "triple" || k == "show" || k == "full" || k == "off" || k == "pointer" || k == "closed" || k == "marks" || k == "plain" || k == "dialog" { opt.insert(k.into(), String::new()); i += 1; continue }
+            if FLAGS.contains(&k) { opt.insert(k.into(), String::new()); i += 1; continue }
             let val = v.get(i + 1).ok_or_else(|| usage(Fail::new("MISSING_VALUE", format!("--{k} needs a value"))))?;
             // --mark may be given several times
             if k == "mark" || k == "field" || k == "name" && cmd == "look" { opt.entry(k.into()).and_modify(|v: &mut String| { v.push('\u{1f}'); v.push_str(val) }).or_insert_with(|| val.clone()); }
@@ -2425,5 +2439,37 @@ mod tests {
             assert_eq!(keysym(name).ok(), Some(sym), "{name}");
         }
         assert!(keysym("nonsense").is_err() && keysym("f25").is_err() && keysym("kp_x").is_err());
+    }
+}
+
+#[cfg(test)]
+mod suggestions {
+    use super::*;
+    /// Every order of some words and options, for every command: what is suggested is accepted, and loses no word.
+    #[test]
+    fn a_suggested_line_is_always_accepted() {
+        let pieces: &[&[&str]] = &[&["hello"], &["wide", "world"], &["--id", "7"], &["--direct"], &["--"], &["-x"], &["--timeout", "5"], &["--nonsense"], &["--text", "given"]];
+        let mut given = 0;
+        for (cmd, allowed) in COMMANDS {
+            for a in pieces { for b in pieces { for c in pieces { for d in pieces {
+                let v: Vec<String> = [&[*cmd], *a, *b, *c, *d].concat().iter().map(|w| w.to_string()).collect();
+                let Some(line) = suggested(&v, allowed) else { continue };
+                given += 1;
+                assert!(Args::parse(line.clone()).is_ok(), "{v:?} gave {line:?}");
+                let words = |l: &[String]| { let mut w: Vec<String> = l.join(" ").split(' ').map(String::from).collect(); w.sort(); w };
+                let (mut before, after) = (words(&v), words(&line));
+                before.retain(|w| !after.contains(w));
+                assert!(before.is_empty(), "{v:?} gave {line:?}, without {before:?}");
+            } } } }
+        }
+        assert!(given > 1000, "only {given} lines were suggested");
+    }
+    #[test]
+    fn it_reads_as_meant() {
+        let say = |l: &str| { let v: Vec<String> = l.split(' ').map(String::from).collect(); let allowed = COMMANDS.iter().find(|c| c.0 == v[0]).unwrap().1; suggested(&v, allowed).map(|l| l.join("|")) };
+        assert_eq!(say("type hello --id 7 world").as_deref(), Some("type|--id|7|--text|hello world"));
+        assert_eq!(say("key --id 7 ctrl+s enter").as_deref(), Some("key|--id|7|--keys|ctrl+s enter"));
+        assert_eq!(say("type --id 7 a -- b"), None);
+        assert_eq!(say("type --id 7 --text a b"), None);
     }
 }
