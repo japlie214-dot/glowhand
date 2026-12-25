@@ -73,6 +73,7 @@ pub fn quoted(s: &str) -> String { format!("'{}'", s.replace('\'', r"'\''")) }
 /// What a step needs its doer to think about.
 pub fn weak(s: &Step) -> Option<&'static str> {
     match s.kind.as_str() {
+        "click" if s.name.is_empty() && s.role.is_empty() && !s.icon.is_empty() && !s.words.is_empty() => Some("its words were read off the screen and may be wrong; found again by its looks"),
         "click" if s.name.is_empty() && s.role.is_empty() && !s.icon.is_empty() => Some("an icon without a name, found again by its looks"),
         "click" | "drag" if s.name.is_empty() && s.role.is_empty() && s.words.is_empty() => Some("only a point in the window: it breaks when the layout changes"),
         "click" if s.name.is_empty() && s.role.is_empty() => Some("found by reading the screen"),

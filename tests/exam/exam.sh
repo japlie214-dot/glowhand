@@ -20,7 +20,7 @@ if [ "$1" = --run ]; then   # OUT VERSION FOLDER TASK
   HAND_SCREEN=2560x1600 "${safe[@]}" "$EX/../virtual.sh" "$EX/exam.sh" --one "$2" "$3" "$4" "$5" > "$out.screen" 2>&1 & screen=$!
   for _ in $(seq 180); do [ -e "$out.up" ] && break; sleep 0.5; done
   # without the screen the task would name a folder that does not exist, and the model would be blamed for it
-  [ -s "$out.env" ] || { echo "$3 $5 not held: its screen did not start"; kill $screen 2>/dev/null; exit; }
+  [ -s "$out.env" ] || { echo "$3 $5 not held: its screen did not start"; : > "$out.unheld"; kill $screen 2>/dev/null; exit; }
   printf '#!/bin/bash\nmapfile -d "" -t e < "%s"\ncd "$(printf "%%s\\n" "${e[@]}" | sed -n s/^HOME=//p)"; exec %s env -i "${e[@]}" "%s" mcp\n' "$out.env" "${safe[*]}" "$4/bin/hand" > "$out.mcp"; chmod +x "$out.mcp"
   # the task names folders of the private home, not of the real one
   private=$(tr '\0' '\n' < "$out.env" | sed -n 's/^HOME=//p')
@@ -52,4 +52,4 @@ fi
 out=$(readlink -m "$1"); [[ $out == /tmp/* ]] || { echo "OUT must be under /tmp"; exit 1; }; shift; mkdir -p "$out"; . "$EX/tasks.sh"; versions=()
 while [ $# -gt 0 ] && [ "$1" != -- ]; do versions+=("$1"); shift; done; [ "$1" = -- ] && { shift; TASKS="$*"; [ "$1" = hard ] && TASKS=$HARD; }
 for n in $(seq "${TRIES:-1}"); do for t in $TASKS; do for v in "${versions[@]}"; do printf '%s\0%s\0%s\0%s\0' "$out/${v%%=*}-$t-$n" "${v%%=*}" "${v#*=}" "$t"; done; done; done | xargs -0 -n4 -P "${JOBS:-5}" "$EX/exam.sh" --run
-echo; cat "$out"/*.line | awk '{n[$1]++; p[$1]+=$3=="pass"; c[$1]+=$4; k[$1]+=$6; s[$1]+=$8} END {for (v in n) printf "%s: %d of %d done, %.1f calls, %.0fk tokens, %.0f s a task\n", v, p[v], n[v], c[v]/n[v], k[v]/n[v], s[v]/n[v]}'
+echo; n=$(ls "$out"/*.unheld 2>/dev/null | wc -l); [ "$n" = 0 ] || echo "$n tries were not held, as their screen did not start: they are not in the counts"; cat "$out"/*.line | awk '{n[$1]++; p[$1]+=$3=="pass"; c[$1]+=$4; k[$1]+=$6; s[$1]+=$8} END {for (v in n) printf "%s: %d of %d done, %.1f calls, %.0fk tokens, %.0f s a task\n", v, p[v], n[v], c[v]/n[v], k[v]/n[v], s[v]/n[v]}'
