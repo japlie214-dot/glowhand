@@ -581,6 +581,7 @@ fn compact(s: &X, w: u32, a: &Args, ax: &A11y, nodes: &[a11y::Node], want: Optio
     Ok(())
 }
 
+/// By its name, as nothing in a window tells that its buttons give an agent permissions.
 fn refuse_claude(s: &X, w: u32) -> R<()> {
     if s.class(w).contains("claude") {
         return Err(Fail::new("REFUSED", "this is Claude's own window; its permission prompts and settings are the owner's to answer").next("ask the user to make that choice"));

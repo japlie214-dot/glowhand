@@ -126,7 +126,7 @@ before=$($D windows | awk -F'\t' '$3=="Player"{print $2}'); ok "move without a s
 ok "a point beside the picture is refused" '[[ $($D click --id $W --pic 900,17 2>&1) == *NOT_ON_PICTURE* ]]'
 kill $p; wait $p 2>/dev/null
 $D notes --app xfce4-appfinder --add "typing narrows  the list" >/dev/null; $D notes --app xfce4-appfinder --add second >/dev/null; $D notes --app xfce4-appfinder --forget 2 >/dev/null
-out=$($D launch -- xfce4-appfinder); ok "a note on an app is shown when it is opened again" 'grep -q "NOTE 1 on xfce4-appfinder: typing narrows the list" <<<"$out" && ! grep -q second <<<"$out"'
+out=$($D launch -- xfce4-appfinder); ok "a note on an app is shown when it is opened again" 'grep -q "NOTE 1 on xfce4-appfinder: typing narrows the list" <<<"$out" && ! grep -q second <<<"$out" || { echo "$out"; $D notes --app xfce4-appfinder; false; }'
 kill $(mine xfce4-appfinder) 2>/dev/null
 echo "$pass passed, $fail failed"
 [ $fail = 0 ]

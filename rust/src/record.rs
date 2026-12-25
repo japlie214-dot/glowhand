@@ -174,6 +174,10 @@ struct Seen { id: u32, app: String, class: String, title: String, pid: u32, dial
 #[derive(Clone, Copy, Debug, Default)]
 struct Rect0 { x: i32, y: i32, w: i32, h: i32 }
 
+/// The window in which the person talks to the agent: "now I show you" and "that was it" are no part of the task, and what is
+/// written there is not for a recording. By its name, as nothing else tells an agent's own window from any other.
+fn is_claude(w: &Seen) -> bool { w.class.contains("claude") }
+
 struct Press { at: Instant, time: u32, button: u8, x: i32, y: i32, win: Option<Seen>, popup: Option<Seen>, frame: bool, strip: Option<(Rect, image::RgbImage)> }
 enum Ev { Press(Box<Press>), Release { button: u8, x: i32, y: i32 }, Key { code: u8, down: bool, win: Option<Seen>, count: i32 } }
 /// How many keys went down so far: how fast someone types, to tell an empty field from a filled one.
@@ -275,7 +279,7 @@ fn watch_menus(menus: Menus, not: u32) {
             Err(_) => return,
             Ok(Some(Event::MapNotify(e))) if e.override_redirect && e.window != not => {
                 let from = clock();
-                let Some(menu) = see(&s, e.window).filter(|w| w.area.w > 30 && w.area.h > 20 && !s.is_tooltip(w.id) && !is_any(w, PRIVATE) && !of_desktop(w) && !w.class.contains("claude")
+                let Some(menu) = see(&s, e.window).filter(|w| w.area.w > 30 && w.area.h > 20 && !s.is_tooltip(w.id) && !is_any(w, PRIVATE) && !of_desktop(w) && !is_claude(w)
                     // glowhand's own label comes and goes with every picture
                     && w.title != glow::TITLE && w.title != TITLE) else { continue };
                 let active = s.active();
@@ -447,7 +451,7 @@ impl Watcher {
         Some(of[i].1.clone())
     }
     fn look(&mut self, w: &Seen) {
-        if is_any(w, PRIVATE) || w.class.contains("claude") || of_desktop(w) { return }
+        if is_any(w, PRIVATE) || is_claude(w) || of_desktop(w) { return }
         let t = Instant::now();
         if let Some(s) = self.read(w) { self.snaps.push(s); if self.snaps.len() > 6 { self.snaps.remove(0); } }
         self.cost = t.elapsed();
@@ -510,7 +514,7 @@ impl Watcher {
     /// None when this window is not to be looked at; the step that stands for it is added here.
     fn allowed(&mut self, w: Option<Seen>) -> Option<Seen> {
         if self.locked.load(std::sync::atomic::Ordering::Relaxed) { return None }
-        let kind = match &w { Some(w) if w.class.contains("claude") => { self.skipped += 1; return None } Some(w) if is_any(w, PRIVATE) => "private", Some(w) if of_desktop(w) => "desktop", None => "desktop", _ => return w };
+        let kind = match &w { Some(w) if is_claude(w) => { self.skipped += 1; return None } Some(w) if is_any(w, PRIVATE) => "private", Some(w) if of_desktop(w) => "desktop", None => "desktop", _ => return w };
         self.flush();
         if self.r.steps.last().is_none_or(|s| s.kind != kind) { self.add(Step { kind: kind.into(), ..Default::default() }) }
         None
@@ -722,7 +726,7 @@ impl Watcher {
     /// Windows that came and went belong to the step before.
     fn changes(&mut self) {
         let now = self.s.windows();
-        for &id in now.iter().filter(|i| !self.alive.contains(i)).collect::<Vec<_>>() { if let Some(w) = see(&self.s, id).filter(|w| !of_desktop(w) && !w.class.contains("claude") && !is_any(w, PRIVATE)) { self.window(&w); } }
+        for &id in now.iter().filter(|i| !self.alive.contains(i)).collect::<Vec<_>>() { if let Some(w) = see(&self.s, id).filter(|w| !of_desktop(w) && !is_claude(w) && !is_any(w, PRIVATE)) { self.window(&w); } }
         let gone: Vec<u32> = self.alive.iter().copied().filter(|i| !now.contains(i)).collect();
         if !gone.is_empty() {
             self.flush();

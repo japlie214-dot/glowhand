@@ -61,7 +61,7 @@ themselves. Use it, not `launch`, for that browser.
 | See everything clickable, in any app | `hand look --id ID` (`--match word`, `--marks` = its numbers drawn on a picture, `--changes` = what came and went since the last look, `--plain` = faster, no words read) |
 | Click what `look` listed | `hand click --id ID --seen 12`, or by name in one go: `--seen "Reset for free"` |
 | Teach it an icon for good | `hand look --id ID --name 15="Fill"`, then `click --seen Fill` in any later session of that app |
-| Fill a form in one call | `hand fill --id ID "Name=Ann" "Subscribe=on" --press "Save"` |
+| Fill a form in one call | `hand fill --id ID "Name=Ann" "Subscribe=on" --press "Save"`. `FILLED` counts only what was read back; look at what it calls `NOT_VERIFIED` |
 | Keep what you found out about an app | `hand notes --id ID --add "ctrl+l edits the path"`: `launch` shows it next time (`--forget N`) |
 | Show the user something | `hand shot --id ID --mark 100,200,300,80="Press this" --show` (red box and note) |
 | Terminal in tmux, no focus needed | `hand panes`, `hand panes --pane %1`, `hand send --pane %1 --text "ls"`, `--keys enter` |

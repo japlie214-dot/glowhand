@@ -10,35 +10,44 @@ fn command(cmd: &str, w: u32, opt: &[(&str, &str)]) -> Args {
 
 pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     let mut done = vec![];
+    let mut unsure: Vec<&str> = vec![];
     let all: Vec<(&str, &str)> = fields.split('\u{1f}').map(|f| f.split_once('=').map(|(n, v)| (n.trim(), v)).filter(|p| !p.0.is_empty())
         .ok_or_else(|| Fail::new("BAD_FIELD", format!("cannot read the field {f:?}")).next("use --field \"NAME=VALUE\", once for each field; a check box takes on or off"))).collect::<R<_>>()?;
     for (name, value) in &all {
-        if let Err(e) = one(s, w, name, value) {
+        match one(s, w, name, value) {
+            Ok(true) => {}
+            Ok(false) => unsure.push(*name),
+            Err(e) => {
             let e = e.found(format!("filled before it: {}", if done.is_empty() { "nothing".into() } else { done.join(", ") }));
             return Err(e.next(format!("then go on with the fields from {name:?} on")));
+            }
         }
         done.push(format!("{name:?}"));
     }
-    let right = tell(s, w, &all);
+    let right = tell(s, w, &all, &mut unsure);
     if !right { return Err(Fail::new("NOT_FILLED", "a field does not hold what was asked for").next("look with `shot`; some fields take only their own format, or complete what is typed")) }
     if let Some(p) = press {
         let by = if access(s, w).is_ok_and(|(_, n)| n.iter().any(|n| n.name.trim().eq_ignore_ascii_case(p.trim()))) { "match" } else { "seen" };
         dispatch(&command("click", w, &[(by, p)]))?;
     }
-    println!("FILLED {} field{}{}", all.len(), if all.len() == 1 { "" } else { "s" }, press.map(|p| format!(", then clicked {p:?}")).unwrap_or_default());
+    // only what was read back counts as filled
+    let (sure, clicked) = (all.len() - unsure.len(), press.map(|p| format!(", then clicked {p:?}")).unwrap_or_default());
+    if sure > 0 { println!("FILLED {sure} field{}{}", if sure == 1 { "" } else { "s" }, if unsure.is_empty() { &clicked } else { "" }) }
+    if !unsure.is_empty() { println!("NOT_VERIFIED {}: written to, but not read back{clicked}. Look with `hand shot --id {w}`", unsure.iter().map(|n| format!("{n:?}")).collect::<Vec<_>>().join(", ")) }
     Ok(())
 }
 
 /// A step on the way: nobody reads what it says, and so it does not wait to see what came of it either.
 fn go(a: &Args) -> R<()> { silently(|| dispatch(a)) }
 
-/// What the fields hold now, a line each. True when all hold what they were to.
-fn tell(s: &X, w: u32, all: &[(&str, &str)]) -> bool {
+/// What the fields hold now, a line each. True when all hold what they were to; those that do not say go to `unsure`.
+fn tell<'a>(s: &X, w: u32, all: &[(&'a str, &str)], unsure: &mut Vec<&'a str>) -> bool {
     let Ok((ax, nodes)) = access(s, w) else { return true };
     let bare = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let mut right = true;
     for (name, value) in all {
-        let Some(n) = field(&nodes, name).first().copied() else { continue };
+        // one that the app does not report was read off the picture already, or it went away
+        let Some(n) = field(&nodes, name).first().copied() else { if !unsure.contains(name) && !by_sight(&nodes) { unsure.push(name) } continue };
         let (kind, holds) = match kind_of(&n.role).unwrap_or("") {
             k @ ("check" | "toggle" | "radio") => (k, if ax.has_state(n.obj, a11y::CHECKED) { "on".to_string() } else { "off".into() }),
             k @ ("slider" | "spin") => (k, format!("{}", (ax.number(n) * 100.0).round() / 100.0)),
@@ -48,19 +57,27 @@ fn tell(s: &X, w: u32, all: &[(&str, &str)]) -> bool {
         // a list may show more than the words it was chosen by, and some lists do not say what they show
         let fits = holds.is_empty() && kind == "combo" || bare(&holds).contains(&bare(want)) && (!want.is_empty() || holds.is_empty());
         let shown: String = holds.chars().take(60).collect();
-        if holds.is_empty() && kind == "combo" { println!("{kind} {name:?} was set, but does not say to what") } else { println!("{kind} {name:?} = {shown:?}{}", if fits { "" } else { "   NOT what was asked for" }) }
+        if holds.is_empty() && kind == "combo" { unsure.push(name); println!("{kind} {name:?} was set, but does not say to what") } else { println!("{kind} {name:?} = {shown:?}{}", if fits { "" } else { "   NOT what was asked for" }) }
         right &= fits;
     }
     right
 }
 
-/// The fields of this name: a field itself, or the label it goes by.
+/// Whether the app reports no fields with names, so that they are found on the picture.
+fn by_sight(nodes: &[a11y::Node]) -> bool { !nodes.iter().any(|n| matches!(n.role.as_str(), "text" | "entry") && !n.name.is_empty()) }
+
+/// The fields of this name: a field itself, or the label it goes by. A part of a field that has the field's name too, such as the
+/// button that opens a list, is not another one.
 fn field<'a>(nodes: &'a [a11y::Node], name: &str) -> Vec<&'a a11y::Node> {
     let bare = |t: &str| t.trim().trim_end_matches(':').replace('_', "").to_lowercase();
-    nodes.iter().filter(|n| bare(&n.name) == bare(name) && kind_of(&n.role).is_some_and(|k| !matches!(k, "btn" | "row" | "item" | "menu" | "tab" | "link")) && n.rect.2 > 1).collect()
+    let inside = |i: &a11y::Node, o: &a11y::Node| i.rect.0 >= o.rect.0 && i.rect.1 >= o.rect.1 && i.rect.0 + i.rect.2 <= o.rect.0 + o.rect.2 && i.rect.1 + i.rect.3 <= o.rect.1 + o.rect.3;
+    let all: Vec<&a11y::Node> = nodes.iter().filter(|n| bare(&n.name) == bare(name) && kind_of(&n.role).is_some_and(|k| !matches!(k, "btn" | "row" | "item" | "menu" | "tab" | "link")) && n.rect.2 > 1).collect();
+    // what holds another comes before it in the list
+    all.iter().enumerate().filter(|(i, n)| !all[..*i].iter().any(|o| inside(n, o))).map(|(_, n)| *n).collect()
 }
 
-fn one(s: &X, w: u32, name: &str, value: &str) -> R<()> {
+/// Writes one field. False when what came of it could not be seen; a field the app reports is read back at the end.
+fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
     refuse_secret(name)?;
     if let Ok((ax, nodes)) = access(s, w) {
         let fields = field(&nodes, name);
@@ -74,29 +91,30 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<()> {
             let (px, py) = (x.to_string(), y.to_string());
             let point = [("x", px.as_str()), ("y", py.as_str())];
             let to: &[(&str, &str)] = if seen { &point } else { &by };
-            return match kind_of(&role).unwrap_or("") {
+            match kind_of(&role).unwrap_or("") {
                 "check" | "toggle" | "radio" => {
                     let want = match value.trim().to_lowercase().as_str() { "on" | "yes" | "true" | "1" => "on", "off" | "no" | "false" | "0" => "off", _ => return Err(Fail::new("BAD_FIELD", format!("{name:?} is a {role}: it takes on or off, not {value:?}"))) };
-                    if ax.has_state(n.obj, a11y::CHECKED) == (want == "on") { return Ok(()) }
-                    go(&command("click", w, &[&by[..], &[("want", want)]].concat()))
+                    if ax.has_state(n.obj, a11y::CHECKED) == (want == "on") { return Ok(true) }
+                    go(&command("click", w, &[&by[..], &[("want", want)]].concat()))?
                 }
                 "combo" if ax.settable(n).is_none() || !ax.has_state(n.obj, a11y::EDITABLE) => {
                     go(&command("click", w, to))?;
                     sleep(700); // GTK drops a click on a menu that has just opened
-                    go(&command("click", w, &[("match", value)])).or_else(|_| go(&command("click", w, &[("match", value), ("nth", "1")])))
+                    go(&command("click", w, &[("match", value)])).or_else(|_| go(&command("click", w, &[("match", value), ("nth", "1")])))?
                 }
                 // a field in a web page takes no value from outside: click it, select what is there and type, as a person does
                 _ if ax.settable(n).is_none() => {
                     if !ax.has_state(n.obj, a11y::SENSITIVE) || !ax.has_state(n.obj, a11y::EDITABLE) { return Err(Fail::new("CONTROL_DISABLED", format!("{exact:?} cannot be written in")).next("fill in or select whatever it depends on first")) }
                     go(&command("click", w, to))?;
                     go(&command("key", w, &[("keys", "ctrl+a")]))?;
-                    if value.is_empty() { return go(&command("key", w, &[("keys", "delete")])) }
-                    go(&command(if value.contains('\n') { "paste" } else { "type" }, w, &[("text", value)]))
+                    if value.is_empty() { go(&command("key", w, &[("keys", "delete")]))? }
+                    else { go(&command(if value.contains('\n') { "paste" } else { "type" }, w, &[("text", value)]))? }
                 }
-                _ => go(&command("set", w, &[&by[..], &[("value", value)]].concat())),
-            };
+                _ => go(&command("set", w, &[&by[..], &[("value", value)]].concat()))?,
+            }
+            return Ok(true);
         }
-        if nodes.iter().any(|n| matches!(n.role.as_str(), "text" | "entry") && !n.name.is_empty()) {
+        if !by_sight(&nodes) {
             let there: Vec<String> = nodes.iter().filter(|n| matches!(kind_of(&n.role), Some("input" | "check" | "combo" | "spin" | "slider" | "radio" | "toggle")) && !n.name.is_empty()).map(|n| format!("{:?}", n.name)).take(20).collect();
             return Err(Fail::new("CONTROL_NOT_FOUND", format!("no field is named {name:?}")).found(format!("fields here: {}", there.join(", "))));
         }
@@ -148,7 +166,7 @@ fn mark_of(label: &Rect, things: &[look::Thing]) -> Option<Rect> {
         .max_by_key(|a| a.x)
 }
 
-fn tick(s: &X, w: u32, name: &str, want: bool, b: &Rect, v: &crate::View) -> R<()> {
+fn tick(s: &X, w: u32, name: &str, want: bool, b: &Rect, v: &crate::View) -> R<bool> {
     let word = |on: bool| if on { "on" } else { "off" };
     if spots::ticked(&v.pic, b) != want {
         let at = (v.at.x + b.x + b.w / 2, v.at.y + b.y + b.h / 2);
@@ -159,11 +177,11 @@ fn tick(s: &X, w: u32, name: &str, want: bool, b: &Rect, v: &crate::View) -> R<(
         if spots::ticked(&pic, b) != want { return Err(Fail::new("NOT_FILLED", format!("{name:?} was clicked and does not look {}", word(want))).next("look with `shot`")) }
     }
     println!("check {name:?} looks {}", word(want));
-    Ok(())
+    Ok(true)
 }
 
 /// A list that opens: the value is clicked where it can be read now and could not before.
-fn choose(s: &X, w: u32, name: &str, value: &str, field: &Rect, v: &crate::View) -> R<()> {
+fn choose(s: &X, w: u32, name: &str, value: &str, field: &Rect, v: &crate::View) -> R<bool> {
     let bare = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     // as it is on the screen, with a list that is a window of its own over it
     let read = |r: Rect| -> R<(Rect, image::RgbImage, Vec<Rect>)> {
@@ -172,7 +190,7 @@ fn choose(s: &X, w: u32, name: &str, value: &str, field: &Rect, v: &crate::View)
         Ok((at, pic, hits))
     };
     let own = Rect { x: v.at.x + field.x, y: v.at.y + field.y, w: field.w - field.h, h: field.h };
-    if !read(own)?.2.is_empty() { println!("combo {name:?} reads {value:?}, as it was"); return Ok(()) }
+    if !read(own)?.2.is_empty() { println!("combo {name:?} reads {value:?}, as it was"); return Ok(true) }
     let (sw, sh) = s.screen_size();
     let (up, down) = ((own.y - 500).max(0), (own.y + own.h + 700).min(sh));
     let near = Rect { x: own.x.max(0), y: up, w: (field.w + 40).min(sw - own.x.max(0)), h: down - up };
@@ -188,11 +206,21 @@ fn choose(s: &X, w: u32, name: &str, value: &str, field: &Rect, v: &crate::View)
     };
     go(&command("click", w, &[("x", &(at.x + one.x + one.w / 2).to_string()), ("y", &(at.y + one.y + one.h / 2).to_string())]))?;
     sleep(400);
-    if read(own)?.2.is_empty() { println!("combo {name:?}: {value:?} was clicked in its list, but could not be read back: check with `shot`") } else { println!("combo {name:?} reads {value:?}") }
-    Ok(())
+    let sure = !read(own)?.2.is_empty();
+    if !sure { println!("combo {name:?}: {value:?} was clicked in its list, but could not be read back: check with `shot`") } else { println!("combo {name:?} reads {value:?}") }
+    Ok(sure)
 }
 
-fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<()> {
+/// Whether nothing came into a field between two pictures of it: they are the same, but for a cursor and the frame around it.
+fn untouched(before: &image::RgbImage, after: &image::RgbImage) -> bool {
+    if before.dimensions() != after.dimensions() { return false }
+    let (w, h) = before.dimensions();
+    let edge = (h / 6).max(4);
+    let changed = (edge..w.saturating_sub(edge)).filter(|&x| (edge..h.saturating_sub(edge)).any(|y| before.get_pixel(x, y).0.iter().zip(after.get_pixel(x, y).0).any(|(p, q)| p.abs_diff(q) > 40))).count();
+    changed <= 2 + h as usize / 40
+}
+
+fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
     if !ocr::installed() { return Err(Fail::new("CONTROL_NOT_FOUND", format!("the app reports no field named {name:?}, and without tesseract its picture cannot be read"))) }
     let v = view_of(s, w, true)?;
     let bare = |t: &str| t.trim().trim_end_matches([':', '*', ' ']).to_lowercase();
@@ -204,11 +232,21 @@ fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<()> {
         // several lines high: nothing is listed for it, as it looks like any empty place
         .or_else(|| {
             let l = label.area;
-            spots::panels(&v.pic, spots::unit(&v.pic)).into_iter().filter(|p| p.x <= l.x + l.w / 2 && p.x + p.w >= l.x + l.w / 2 && p.y + 2 >= l.y + l.h && p.y - l.y - l.h <= l.h * 2).min_by_key(|p| p.y)
+            let all = spots::panels(&v.pic, spots::unit(&v.pic));
+            let beside = all.iter().filter(|p| p.x + 2 >= l.x + l.w && p.x - l.x - l.w <= l.h * 8 && p.y <= l.y + l.h / 2 && p.y + p.h >= l.y + l.h / 2).min_by_key(|p| p.x);
+            beside.or_else(|| all.iter().filter(|p| p.x <= l.x + l.w / 2 && p.x + p.w >= l.x + l.w / 2 && p.y + 2 >= l.y + l.h && p.y - l.y - l.h <= l.h * 2).min_by_key(|p| p.y)).copied()
         });
     let switch = matches!(value.trim().to_lowercase().as_str(), "on" | "off" | "yes" | "no" | "true" | "false");
     if switch { if let Some(b) = mark_of(&label.area, &v.things).or_else(|| spots::mark_before(&v.pic, &label.area)) { return tick(s, w, name, matches!(value.trim().to_lowercase().as_str(), "on" | "yes" | "true"), &b, &v) } }
     let field = field.ok_or_else(|| Fail::new("CONTROL_NOT_FOUND", format!("no field was seen beside or below {name:?}")).next(format!("click the field by its number from `look --id {w} --marks`, then `type`")))?;
+    // a cursor right behind the words in a field cuts it in two for the eye: what stands on the same ground just before it is a part of it
+    let ground = |x: i32, y: i32| (x >= 0 && y >= 0 && x < v.pic.width() as i32 && y < v.pic.height() as i32).then(|| v.pic.get_pixel(x as u32, y as u32).0);
+    let mut field = field;
+    if let Some(t) = v.things.iter().filter(|t| t.kind == "words" && !std::ptr::eq(*t, label)).map(|t| t.area)
+        .find(|t| t.x > label.area.x + label.area.w && t.x < field.x && field.x - t.x - t.w <= field.h / 2 && t.y + t.h / 2 > field.y && t.y + t.h / 2 < field.y + field.h) {
+        let same = match (ground(t.x + t.w / 2, field.y + 3), ground(field.x + field.w - 6, field.y + 3)) { (Some(p), Some(q)) => p.iter().zip(q).all(|(p, q)| p.abs_diff(q) <= 8), _ => false };
+        if same { field.w += field.x - t.x + 4; field.x = t.x - 4; }
+    }
     // a small arrow at its right end: a list to choose from
     let end = field.x + field.w;
     let arrow = field.h <= 4 * label.area.h && v.things.iter().filter(|t| t.name.is_empty()).map(|t| &t.area).any(|a| a.w <= field.h && a.h <= field.h + 6 && (a.y + a.h / 2 - field.y - field.h / 2).abs() <= field.h / 5
@@ -216,16 +254,29 @@ fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<()> {
         && if a.x + a.w <= end + 2 { a.x > end - 2 * field.h && a.w * 4 >= a.h } else { let d = spots::drawing(&v.pic, a); a.x < end + field.h && d.w * 10 >= d.h * 12 });
     if arrow { return choose(s, w, name, value, &field, &v) }
     let at = (v.at.x + field.x + field.w / 2, v.at.y + field.y + field.h / 2);
+    let before = s.picture(Rect { x: v.at.x + field.x - 4, y: v.at.y + field.y - 4, w: field.w + 8, h: field.h + 8 }, None)?.1;
     go(&command("click", w, &[("x", &at.0.to_string()), ("y", &at.1.to_string())]))?;
-    go(&command("key", w, &[("keys", "ctrl+a")]))?;
-    go(&command("type", w, &[("text", value)]))?;
+    // all that is in it: ctrl+a goes to the start of the line in some toolkits, these do the same in all, for one line and for many
+    go(&command("key", w, &[("keys", "ctrl+home home ctrl+shift+end shift+end")]))?;
+    if value.is_empty() { go(&command("key", w, &[("keys", "delete")]))? } else { go(&command("type", w, &[("text", value)]))? }
     // read back off the picture
-    sleep(250);
-    let (_, pic) = s.picture(Rect { x: v.at.x + field.x - 4, y: v.at.y + field.y - 4, w: field.w + 8, h: field.h + 8 }, None)?;
-    let got: String = ocr::read(&pic, "eng")?.iter().map(|l| ocr::joined(l)).collect::<Vec<_>>().join(" ");
+    let own = Rect { x: v.at.x + field.x - 4, y: v.at.y + field.y - 4, w: field.w + 8, h: field.h + 8 };
     let letters = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
-    println!("{name:?} {}", if letters(&got) == letters(value) || letters(&got).strip_prefix(&letters(value)).is_some_and(|more| more.len() <= 2 && value.len() > 3) { "reads as written".into() } else { format!("could not be read back surely (it looks like {got:?}): check with `shot`") });
-    Ok(())
+    let (mut pic, mut got) = (image::RgbImage::new(1, 1), String::new());
+    for wait in [250, 600, 1200] {
+        sleep(wait);
+        pic = s.picture(own, None)?.1;
+        got = ocr::read(&pic, "eng")?.iter().map(|l| ocr::joined(l)).collect::<Vec<_>>().join(" ");
+        if value.trim().is_empty() || !untouched(&before, &pic) { break }
+    }
+    let sure = !letters(value).is_empty() && (letters(&got) == letters(value) || letters(&got).strip_prefix(&letters(value)).is_some_and(|more| more.len() <= 2 && value.len() > 3));
+    // empty before and after: it takes no text. One that held something may have held just this, so there it proves nothing
+    let empty = image::RgbImage::from_pixel(pic.width(), pic.height(), *pic.get_pixel(pic.width() / 2, pic.height() - (pic.height() / 6).max(4) - 1));
+    if !sure && !value.trim().is_empty() && untouched(&before, &pic) && untouched(&empty, &pic) {
+        return Err(Fail::new("NOT_FILLED", format!("{name:?} is as empty as before the typing")).next("it may be locked, or fill itself in: look with `shot`"));
+    }
+    println!("{name:?} {}", if sure { "reads as written".into() } else { format!("could not be read back surely (it looks like {got:?})") });
+    Ok(sure)
 }
 
 #[cfg(test)]

@@ -42,6 +42,9 @@ Ideas:
 - [ ] After a restart Firefox loads a restored tab only when it is clicked, and until then `page` does not list it: say how many
       there are (seen on 25 Dec 2026: 8 listed, 19 open).
 
+- [ ] `wait` can take its whole time in a GTK 4 window whose text cursor fades in and out (seen in tests/lists.sh): it does not take
+      that for a cursor.
+
 Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
