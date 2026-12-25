@@ -55,7 +55,7 @@ that link; else it types the address. Words in quotes are searched for. You need
 | Fill a form in one call | `hand fill --id ID "Name=Ann" "Subscribe=on" --press "Save"`. `FILLED` counts only what was read back; look at what it calls `NOT_VERIFIED` |
 | List windows | `hand windows` (taskbar and open menus included) |
 | List usable controls (cheap) | `hand tree --id ID --compact` (`--match word`) |
-| Read controls and text | `hand tree --id ID --match word` (`--max 400`) |
+| Read controls and text | `hand tree --id ID --match word` (`--max 400`). A `…` means that part of a long name or text is left out: `--full` shows it whole. `--match` and `wait --text` go through all of it, and a name can be given back as it is shown |
 | What an action changed | `hand tree --id ID --compact --changes` |
 | Click a control | `hand click --id ID --match Save` (`--index n`, `--role button`) |
 | Its other actions | `hand press --id ID --match Folder --action expand` |

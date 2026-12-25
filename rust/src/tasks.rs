@@ -313,7 +313,7 @@ fn once(t: &Task, answers: &[String], runs: Option<&Path>, loud: bool) -> R<Past
     let picture = dir.join(format!("{}.png", text("run")));
     // of rows that went well nothing is kept but the result
     if runs.is_some() && status.starts_with("done") { for end in ["jsonl", "png"] { let _ = std::fs::remove_file(dir.join(format!("{}.{end}", text("run")))); } }
-    Ok(Past { status: status.into(), said: said.chars().take(300).collect(), found, picture: if status == "failed" && picture.is_file() { picture.display().to_string() } else { String::new() }, ms: start.elapsed().as_millis() as u64 })
+    Ok(Past { status: status.into(), said: crate::brief::text(&said, 300, None), found, picture: if status == "failed" && picture.is_file() { picture.display().to_string() } else { String::new() }, ms: start.elapsed().as_millis() as u64 })
 }
 
 struct Plan { rows: Vec<Vec<String>>, answers: Vec<Vec<String>>, head: Vec<String>, from: Vec<String>, asked: Vec<String> }

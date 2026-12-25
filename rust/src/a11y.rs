@@ -427,18 +427,18 @@ impl A11y {
         }
         String::new()
     }
+    /// What it holds or shows, whole. To be shown it goes through `brief::text`.
     pub fn text(&self, n: &Node) -> String {
         if n.role == "password text" { return "<hidden>".into() }
         unsafe {
             let i = (self.text_iface)(n.obj);
             if i.is_null() { return if n.role == "combo box" { self.chosen(n) } else { String::new() } }
             let all = (self.chars)(i, std::ptr::null_mut());
-            let len = all.clamp(0, 200);
+            let len = all.clamp(0, 2_000_000);
             if len == 0 { return String::new() }
-            let mut t = take((self.text)(i, 0, len, std::ptr::null_mut()));
+            let t = take((self.text)(i, 0, len, std::ptr::null_mut()));
             // a list in a web page holds its menu, not words
             if n.role == "combo box" && t.chars().all(|c| c == '\u{fffc}') { return self.chosen(n) }
-            if all > len { t.push('…'); } // say when there is more
             t
         }
     }

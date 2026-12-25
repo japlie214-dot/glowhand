@@ -68,9 +68,10 @@ pub fn say(s: &X, w: u32, b: &Before) {
         for f in &b.named { if !own.contains(f) && std::fs::metadata(f).and_then(|m| m.modified()).is_ok_and(|t| t >= since) { own.push(f.clone()) } }
     }
     for f in own.iter().take(3) { println!("WRITTEN {f} ({} bytes)", std::fs::metadata(f).map_or(0, |m| m.len())) }
+    if own.len() > 3 { println!("WRITTEN and {} more", own.len() - 3) }
     // a question that opened says itself that nothing is saved yet
     if !own.is_empty() || asks() { return }
-    let other = files.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    let other = crate::brief::list(&files, 3, ", ");
     if !files.is_empty() { println!("NOTE written meanwhile, by which program is not known: {other}. Check that it is what you saved") }
     else { println!("NOTE no file was seen being written{}: nothing had changed, it is saved elsewhere, or it is not done yet. Check it", if watch.whole { " in the home folder" } else { " in the part of the home folder that could be watched" }) }
 }

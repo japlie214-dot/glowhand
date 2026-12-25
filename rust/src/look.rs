@@ -7,7 +7,7 @@ use crate::spots::{self, Spot};
 use crate::x::Rect;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Thing { pub kind: String, pub name: String, pub area: Rect, pub note: String }
+pub struct Thing { pub kind: String, pub name: String, pub area: Rect, pub note: String, /** What a field has in it, whole. */ pub holds: String }
 
 /// Joins what the app reports with what is seen. A thing seen inside a reported control is that control.
 pub fn merge(reported: Vec<Thing>, plain: &[Rect], seen: &[Spot], lines: &[Vec<ocr::Word>]) -> Vec<Thing> {
@@ -47,13 +47,13 @@ pub fn merge(reported: Vec<Thing>, plain: &[Rect], seen: &[Spot], lines: &[Vec<o
         let row = letters > 1 && name.chars().all(|c| Some(c) == name.chars().next());
         if row || letters == 0 || letters < 2 && (!s.framed || name.chars().count() > 1) { name.clear() }
         let kind = match (s.framed, name.is_empty()) { (true, _) => "box", (false, true) => "icon", _ => "words" };
-        out.push(Thing { kind: kind.into(), name, area: s.area, note: String::new() });
+        out.push(Thing { kind: kind.into(), name, area: s.area, note: String::new(), holds: String::new() });
     }
     // read, but not part of anything seen
     for (l, u) in lines.iter().zip(&used) {
         let rest: Vec<ocr::Word> = l.iter().zip(u).filter(|(_, u)| !**u).map(|(w, _)| w.clone()).collect();
         let real = ocr::joined(&rest).chars().filter(|c| c.is_alphanumeric()).count() >= 2;
-        if real { out.push(Thing { kind: "words".into(), name: ocr::joined(&rest), area: ocr::around(&rest), note: String::new() }) }
+        if real { out.push(Thing { kind: "words".into(), name: ocr::joined(&rest), area: ocr::around(&rest), note: String::new(), holds: String::new() }) }
     }
     in_reading_order(&mut out);
     out
@@ -124,7 +124,7 @@ pub fn fold_grids(pic: &image::RgbImage, things: &mut Vec<Thing>) {
             let half = t.name.is_empty() && t.kind == "box" && t.area.w <= dx + 3 && t.area.h <= dy + 3 && all.has(mx, my) && blank(&t.area);
             !gone.contains(&(i - 1)) && !line && !cut && !half
         });
-        things.push(Thing { kind: "grid".into(), name: format!("{cols}x{rows}"), area: all, note: String::new() });
+        things.push(Thing { kind: "grid".into(), name: format!("{cols}x{rows}"), area: all, note: String::new(), holds: String::new() });
         in_reading_order(things);
     }
 }
@@ -298,7 +298,7 @@ pub fn recall(path: &std::path::Path, n: usize) -> R<Listed> {
     let v: Vec<i32> = f.get(1).unwrap_or(&"").split(',').filter_map(|n| n.parse().ok()).collect();
     let print = f.get(2).map(|p| bytes(p)).unwrap_or_default();
     let [x, y, w, h] = v[..] else { return Err(gone("the list could not be read".into())) };
-    Ok((Thing { kind: f[0].into(), name: f.get(3).unwrap_or(&"").to_string(), area: Rect { x, y, w, h }, note: String::new() }, print,
+    Ok((Thing { kind: f[0].into(), name: f.get(3).unwrap_or(&"").to_string(), area: Rect { x, y, w, h }, note: String::new(), holds: String::new() }, print,
         (f.get(4).and_then(|n| n.parse().ok()).unwrap_or(w), f.get(5).and_then(|n| n.parse().ok()).unwrap_or(h), f.get(6).map(|p| bytes(p)).unwrap_or_default())))
 }
 
@@ -310,8 +310,8 @@ mod tests {
     #[test]
     fn empty_cells_become_one_grid() {
         let mut pic = image::RgbImage::from_pixel(700, 400, image::Rgb([255, 255, 255]));
-        let mut things: Vec<Thing> = (0..60).map(|i| Thing { kind: "box".into(), name: if i == 7 { "Rent".into() } else { String::new() }, area: r(20 + i % 10 * 60, 100 + i / 10 * 30, 58, 28), note: String::new() }).collect();
-        things.push(Thing { kind: "box".into(), name: "OK".into(), area: r(20, 20, 58, 28), note: String::new() });
+        let mut things: Vec<Thing> = (0..60).map(|i| Thing { kind: "box".into(), name: if i == 7 { "Rent".into() } else { String::new() }, area: r(20 + i % 10 * 60, 100 + i / 10 * 30, 58, 28), note: String::new(), holds: String::new() }).collect();
+        things.push(Thing { kind: "box".into(), name: "OK".into(), area: r(20, 20, 58, 28), note: String::new(), holds: String::new() });
         // something in the third cell of the second row that could not be read
         for x in 160..170 { pic.put_pixel(x, 145, image::Rgb([0, 0, 0])) }
         fold_grids(&pic, &mut things);
@@ -323,8 +323,8 @@ mod tests {
     }
     #[test]
     fn what_is_reported_and_what_is_seen_become_one_list() {
-        let reported = vec![Thing { kind: "btn".into(), name: "Save".into(), area: r(10, 10, 60, 20), note: String::new() },
-                            Thing { kind: "toggle".into(), name: String::new(), area: r(80, 10, 60, 20), note: String::new() }];
+        let reported = vec![Thing { kind: "btn".into(), name: "Save".into(), area: r(10, 10, 60, 20), note: String::new(), holds: String::new() },
+                            Thing { kind: "toggle".into(), name: String::new(), area: r(80, 10, 60, 20), note: String::new(), holds: String::new() }];
         let seen = [Spot { area: r(20, 13, 30, 12), framed: false }, Spot { area: r(200, 12, 16, 16), framed: false },
                     Spot { area: r(10, 60, 90, 24), framed: true }, Spot { area: r(300, 10, 50, 14), framed: false }];
         let lines = [vec![word("Save", r(20, 13, 30, 12)), word("Bold", r(90, 13, 30, 12))], vec![word("Go", r(30, 65, 20, 12)), word("on", r(55, 65, 20, 12))], vec![word("Note", r(305, 12, 40, 10))]];
@@ -334,7 +334,7 @@ mod tests {
     }
     #[test]
     fn only_what_came_and_went_is_told() {
-        let t = |n: &str, x, y| Thing { kind: "words".into(), name: n.into(), area: r(x, y, 60, 14), note: String::new() };
+        let t = |n: &str, x, y| Thing { kind: "words".into(), name: n.into(), area: r(x, y, 60, 14), note: String::new(), holds: String::new() };
         let old = [t("Open", 0, 0), t("Untitled", 0, 50), t("Line one", 0, 100), t("", 90, 0)];
         let new = [t("Open", 3, 1), t("Saved", 0, 50), t("Line one", 0, 60), t("", 92, 0), t("", 200, 0)];
         let (gone, came) = changes(&old, &new);
@@ -347,7 +347,7 @@ mod tests {
         let pic = image::RgbImage::from_fn(60, 20, |x, y| image::Rgb([if x < 20 { (x * 12) as u8 } else if (x + y) % 8 < 4 { 250 } else { 5 }; 3]));
         let (a, b) = (r(0, 0, 20, 20), r(22, 0, 20, 20));
         for (n, r) in [("Pencil", &a), ("Fill", &b), ("Pen", &a)] { let c = spots::drawing(&pic, r); m.learn(n, (c.w, c.h, &spots::print_of(&pic, &c))).unwrap(); }
-        let thing = |a: &Rect| Thing { kind: "icon".into(), name: String::new(), area: *a, note: String::new() };
+        let thing = |a: &Rect| Thing { kind: "icon".into(), name: String::new(), area: *a, note: String::new(), holds: String::new() };
         let mut t = [thing(&a), thing(&b), thing(&r(0, 0, 40, 20))];
         m.recognise(&pic, &mut t);
         let lines = std::fs::read_to_string(dir.join("app")).unwrap().lines().count();
@@ -358,7 +358,7 @@ mod tests {
     fn a_listed_thing_is_found_again() {
         let dir = std::env::temp_dir().join(format!("hand-look-{}", std::process::id()));
         let pic = image::RgbImage::from_fn(100, 40, |x, _| image::Rgb([x as u8 * 2; 3]));
-        let t = Thing { kind: "box".into(), name: "Go\ton".into(), area: r(-4, 5, 30, 20), note: String::new() };
+        let t = Thing { kind: "box".into(), name: "Go\ton".into(), area: r(-4, 5, 30, 20), note: String::new(), holds: String::new() };
         save(&dir, std::slice::from_ref(&t), &pic, (0, 0));
         let (back, print, _) = recall(&dir, 1).unwrap_or_else(|e| panic!("{}", e.code));
         let none = [recall(&dir, 0), recall(&dir, 2)].iter().all(|r| r.is_err());

@@ -15,7 +15,12 @@ fn tmux(args: &[&str]) -> R<String> {
 pub fn panes(pane: Option<&str>, lines: i32) -> R<()> {
     match pane {
         None => print!("{}", tmux(&["list-panes", "-a", "-F", "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_command}\t#{pane_tty}\t#{pane_current_path}"])?),
-        Some(p) => println!("{}", tmux(&["capture-pane", "-p", "-t", p, "-S", &format!("-{}", lines.clamp(0, 2000))])?.trim_end()),
+        Some(p) => {
+            println!("{}", tmux(&["capture-pane", "-p", "-t", p, "-S", &format!("-{}", lines.max(0))])?.trim_end());
+            // what has scrolled off its top; a full-screen program has none
+            let above = tmux(&["display-message", "-p", "-t", p, "#{?alternate_on,0,#{history_size}}"]).ok().and_then(|n| n.trim().parse::<i32>().ok()).unwrap_or(0);
+            if above > lines.max(0) { println!("+{} lines above these (all of them: --lines {above})", above - lines.max(0)) }
+        }
     }
     Ok(())
 }

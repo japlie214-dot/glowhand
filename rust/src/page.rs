@@ -108,12 +108,13 @@ const READ: &str = r#"((MAIN) => {
   note = notes.join('; ');
   const shown = e => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden' };
   const secret = e => e.type === 'password' || /cc-|password|one-time/.test(e.autocomplete || '');
-  const name = e => (e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.innerText || e.placeholder || e.name || e.title || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  const name = e => (e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.innerText || e.placeholder || e.name || e.title || '').trim().replace(/\s+/g, ' ');
+  const brief = (t, n) => { const c = [...t]; return c.length > n ? c.slice(0, n - 20).join('').trimEnd() + '…' + c.slice(-19).join('').trimStart() : t };
   // links are in the text already
-  const controls = [...document.querySelectorAll('button,input:not([type=hidden]),select,textarea,[role=button]')].filter(shown).slice(0, 80)
+  const controls = [...document.querySelectorAll('button,input:not([type=hidden]),select,textarea,[role=button]')].filter(shown)
     .map(e => { const kind = e.tagName === 'INPUT' ? 'input:' + e.type : e.tagName.toLowerCase();
-      const value = 'value' in e && /INPUT|TEXTAREA|SELECT/.test(e.tagName) ? (secret(e) ? '<hidden>' : String(e.value).slice(0, 60)) : null;
-      return kind + ' ' + JSON.stringify(name(e)) + (value ? ' =' + JSON.stringify(value) : '') });
+      const value = 'value' in e && /INPUT|TEXTAREA|SELECT/.test(e.tagName) ? (secret(e) ? '<hidden>' : [...String(e.value)].length > 60 ? [...String(e.value)].slice(0, 60).join('') + '…' : String(e.value)) : null;
+      return kind + ' ' + JSON.stringify(brief(name(e), 60)) + (value ? ' =' + JSON.stringify(value) : '') });
   return JSON.stringify({ title: document.title, url: location.href, text: md, note, controls });
 })"#;
 
@@ -461,9 +462,16 @@ pub fn run(port: u16, tab: Option<usize>, max: usize, main: bool) -> R<()> {
     if !get("note").is_empty() { println!("({})\n", get("note")) }
     let body = get("text");
     println!("{}", body.chars().take(max).collect::<String>().trim_end());
-    if body.chars().count() > max { println!("... cut at {max} characters; raise --max") }
+    let long = body.chars().count();
+    if long > max { println!("... cut at {max} of {long} characters: --max {long} shows all") }
     println!("END {end}");
-    if let Some(J::Arr(c)) = page.get("controls") { println!("\nCONTROLS"); for line in c.iter().filter_map(J::str) { println!("{line}") } }
+    if let Some(J::Arr(c)) = page.get("controls") {
+        println!("\nCONTROLS");
+        // over MCP it comes in pages
+        let most = if max == usize::MAX || !main { usize::MAX } else { 80 };
+        for line in c.iter().filter_map(J::str).take(most) { println!("{line}") }
+        if c.len() > most { println!("+{} more controls (--full lists them all)", c.len() - most) }
+    }
     Ok(())
 }
 
@@ -473,7 +481,7 @@ const NAME: &str = r#"const labelled = e => { const ids = (e.getAttribute('aria-
   // an editor is named by its label, never by the text in it, which changes as it is typed into
   const editor = e => e.isContentEditable || !!e.editContext || e.getAttribute('role') === 'textbox' || e.getAttribute('aria-roledescription') === 'editor';
   const name = e => (e.getAttribute('aria-label') || labelled(e) || (e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-placeholder')
-    || e.getAttribute('data-placeholder') || e.getAttribute('aria-roledescription') || (editor(e) ? '' : e.innerText) || e.placeholder || e.name || e.title || (editor(e) ? 'editor' : '')).trim().replace(/\s+/g, ' ').slice(0, 60);
+    || e.getAttribute('data-placeholder') || e.getAttribute('aria-roledescription') || (editor(e) ? '' : e.innerText) || e.placeholder || e.name || e.title || (editor(e) ? 'editor' : '')).trim().replace(/\s+/g, ' ');
   const secret = e => e.type === 'password' || /cc-|password|one-time/.test(e.autocomplete || '');"#;
 
 /// Focuses the one shown field called `WANT` (whole name first, then part of it), or says what there is.
@@ -492,11 +500,14 @@ const FOCUS: &str = r#"((WANT, NTH) => {
     .filter(e => framed ? sized(e) : shown(e)).map(e => (e.framed = framed, e)))
     .filter(e => e.getAttribute('aria-hidden') !== 'true' && !(e.readOnly && e.tabIndex < 0) && !(e.parentElement && e.parentElement.closest('[contenteditable]:not([contenteditable=false])')));
   const want = WANT.toLowerCase(), named = e => name(e).toLowerCase();
-  const whole = fields.filter(e => named(e) === want), part = fields.filter(e => named(e).includes(want));
+  const whole = fields.filter(e => named(e) === want);
+  // a long name may be given as it is shown, with its middle left out
+  const [start, end] = want.split('…'), shownSo = end !== undefined && start.trim().length >= 8 && !whole.length;
+  const part = fields.filter(e => shownSo ? named(e).length >= want.length - 1 && named(e).startsWith(start.trimEnd()) && named(e).endsWith(end.trimStart()) : named(e).includes(want));
   // "editor" also finds an editor named by its placeholder
   const fit = whole.length ? whole : part.length ? part : want === 'editor' ? (eds => eds.some(e => !e.framed) ? eds.filter(e => !e.framed) : eds)(fields.filter(editor)) : [];
   if (NTH > 0 && NTH <= fit.length) fit.splice(0, fit.length, fit[NTH - 1]);
-  if (fit.length !== 1) return JSON.stringify({ found: fit.length, names: (fit.length ? fit : fields).slice(0, 20).map(name) });
+  if (fit.length !== 1) return JSON.stringify({ found: fit.length, names: (fit.length ? fit : fields).map(name) });
   const e = fit[0], r = e.getBoundingClientRect(), away = r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth;
   // a tab in the background draws nothing, and would never get there
   if (CALM && away && !e.framed && document.visibilityState === 'visible') { e.scrollIntoView({ block: 'center', behavior: 'smooth' }); e.focus({ preventScroll: true }); return JSON.stringify({ found: 1, moving: true }) }
@@ -665,8 +676,8 @@ impl Focus {
         let n = |k| match f.get(k) { Some(J::Num(n)) if *n >= 0.0 => Some(*n as usize), _ => None };
         let kind = s("kind");
         let what = match kind.as_str() {
-            "field" | "other" => format!("{} {:?}", s("tag"), s("name")),
-            "editable" => format!("editable text {:?}", s("name")),
+            "field" | "other" => format!("{} {:?}", s("tag"), crate::brief::name(&s("name"), 60)),
+            "editable" => format!("editable text {:?}", crate::brief::name(&s("name"), 60)),
             "frame" => "a frame from another site, which cannot be seen into".into(),
             _ => "nothing".into(),
         };
@@ -781,7 +792,8 @@ pub fn act(port: u16, tab: Option<usize>, into: Option<&str>, nth: usize, text: 
     if let Some(want) = into {
         let r = t.script(&format!("{}({}, {nth})", FOCUS.replace("NAME", NAME).replace("CALM", if crate::follow::calm() { "true" } else { "false" }), quote(want)))?;
         if matches!(r.get("moving"), Some(J::Bool(true))) { std::thread::sleep(Duration::from_millis(900)) }
-        let names = r.get("names").and_then(J::arr).unwrap_or_default().iter().filter_map(J::str).map(|n| format!("{n:?}")).collect::<Vec<_>>().join(", ");
+        let names = r.get("names").and_then(J::arr).unwrap_or_default().iter().filter_map(J::str).map(|n| format!("{:?}", crate::brief::name(n, 60))).collect::<Vec<_>>();
+        let names = crate::brief::list(&names, 20, ", ");
         match r.get("found") {
             Some(J::Num(n)) if *n == 1.0 => {}
             Some(J::Num(n)) if *n == 0.0 => return Err(Fail::new("NO_SUCH_FIELD", format!("no text field in the tab is called {want:?}"))

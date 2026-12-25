@@ -1,4 +1,5 @@
 mod a11y;
+mod brief;
 mod clip;
 mod unseen;
 mod error;
@@ -48,10 +49,12 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
                                        is restarted; sites see it as automated meanwhile
   windows                              list windows with ids
   find    (--app A | --title T) [--dialog] [--not ID,ID] [--timeout S]   the id of one window, waiting for it to open; nothing else is printed
-  tree    --id ID [--compact [--changes]] [--match W] [--max N]
+  tree    --id ID [--compact [--changes]] [--match W] [--max N] [--full]
                                        read controls and text; --compact = controls only, centre points;
+                                       a long name or text is shown in part, with a …: --full shows it whole. --match goes
+                                       through all of it, and `click --match` takes a name as it is shown;
                                        --changes = only what differs from the last --compact
-  look    --id ID [--match W] [--marks] [--plain] [--changes] | --name N=NAME
+  look    --id ID [--match W] [--marks] [--plain] [--changes] [--full] | --name N=NAME
                                        everything clickable in one numbered list, whatever the app: its controls, what
                                        the picture shows (box, icon) and words; --marks draws the numbers on a picture;
                                        `click|hover --seen N` uses one, `--seen NAME` looks and clicks in one go
@@ -110,7 +113,7 @@ After click, press, key and type a line says what it did: OPENED, CLOSED, CHANGE
 A window may be given as --title TEXT instead of --id: part of its title, or its app where no title fits.";
 
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
-    ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes"]), ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
+    ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["port", "tab", "check", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
@@ -476,8 +479,8 @@ fn tree(s: &X, w: u32, a: &Args) -> R<()> {
         if n.name.is_empty() && text.is_empty() && !CONTROLS.contains(&n.role.as_str()) { continue }
         if let Some(m) = &want { if !format!("{} {text}", n.name).to_lowercase().contains(m) { continue } }
         if shown == max { println!("... stopped at {max} lines; narrow with --match or raise --max"); break }
-        let mut line = format!("{}{} {:?}", "  ".repeat(n.depth.min(12)), n.role, n.name.chars().take(80).collect::<String>());
-        if !text.is_empty() && text != n.name { line += &format!(" text={text:?}") }
+        let mut line = format!("{}{} {:?}", "  ".repeat(n.depth.min(12)), n.role, brief::text(&n.name, 80, want.as_deref()));
+        if !text.is_empty() && text != n.name { line += &format!(" text={:?}", brief::text(&text, 200, want.as_deref())) }
         let (x, y, wd, h) = n.rect;
         line += &format!(" @{x},{y} {wd}x{h}");
         for (label, state) in [(" focused", a11y::FOCUSED), (" checked", a11y::CHECKED), (" selected", a11y::SELECTED)] {
@@ -486,6 +489,7 @@ fn tree(s: &X, w: u32, a: &Args) -> R<()> {
         println!("{line}");
         shown += 1;
     }
+    tell_cut();
     if shown == 0 {
         match want {
             Some(m) => println!("NO_MATCH for {m:?} among the {} controls this window tells about. It may show more than it tells, such as the files in a folder. Next: `hand look --id {w} --match '{}'` finds it on the picture; or scroll, and try again.", nodes.len(), m.replace('\'', "'\\''")),
@@ -546,7 +550,7 @@ fn controls(ax: &A11y, nodes: &[a11y::Node], area: Rect) -> (Vec<(usize, &'stati
         let Some(short) = kind_of(&n.role) else { continue };
         let (x, y, wd, h) = n.rect;
         let (cx, cy) = (x.saturating_add(wd / 2), y.saturating_add(h / 2));
-        let mut label: String = n.name.chars().filter(|c| *c != '\u{fffc}').take(50).collect::<String>().trim().replace('\n', " ");
+        let mut label: String = n.name.chars().filter(|c| *c != '\u{fffc}').collect::<String>().trim().replace('\n', " ");
         // a button without a name is still a button: leaving it out would hide that it is there
         if label.is_empty() && matches!(short, "btn" | "toggle" | "check" | "radio" | "combo" | "slider" | "spin" | "link") { label = "?".into() }
         if label.is_empty() && !matches!(short, "input" | "password") { continue }
@@ -558,24 +562,29 @@ fn controls(ax: &A11y, nodes: &[a11y::Node], area: Rect) -> (Vec<(usize, &'stati
     (out, outside)
 }
 
+/// Says it when a name or text above was shown in part.
+fn tell_cut() { if brief::was_cut() { println!("NOTE … stands where part of a long name or text is left out: --full shows it whole, --match finds words anywhere in it") } }
+
 fn compact(s: &X, w: u32, a: &Args, ax: &A11y, nodes: &[a11y::Node], want: Option<String>) -> R<()> {
     let max = if a.get("max").is_some() { a.num("max")? as usize } else { 80 };
     let (all, outside) = controls(ax, nodes, s.geometry(w)?);
     let (mut shown, mut more) = (0, 0);
-    let mut lines: Vec<String> = vec![];
+    let (mut lines, mut prints): (Vec<String>, Vec<u64>) = (vec![], vec![]);
     for (k, (i, short, label, cx, cy)) in all.iter().enumerate() {
         let n = &nodes[*i];
         let text = if matches!(*short, "input" | "password") { ax.text(n) } else { String::new() };
         if let Some(m) = &want { if !format!("{label} {text}").to_lowercase().contains(m) { continue } }
         if shown == max { more += 1; continue }
-        let mut line = format!("{short} {label:?} {cx},{cy}");
+        let mut line = format!("{short} {:?} {cx},{cy}", brief::name(label, 50));
         let whole = text.replace('\u{fffc}', "");
-        let mut value = whole.trim().chars().take(60).collect::<String>();
-        if whole.trim().chars().count() > 60 { value.push('…') } // or a long text would pass for a short one
+        let value = brief::text(whole.trim(), 60, want.as_deref());
         if !value.is_empty() { line += &format!(" ={value:?}") }
         if ax.has_state(n.obj, a11y::CHECKED) { line += " on" }
         if ax.has_state(n.obj, a11y::FOCUSED) { line += " focus" }
         line += &format!(" #{}", k + 1);
+        // kept with the whole text, so that a change in the part that is not shown is noticed too
+        let mut all = std::collections::hash_map::DefaultHasher::new(); std::hash::Hash::hash(&(label, &whole), &mut all);
+        prints.push(std::hash::Hasher::finish(&all));
         lines.push(line);
         shown += 1;
     }
@@ -584,7 +593,7 @@ fn compact(s: &X, w: u32, a: &Args, ax: &A11y, nodes: &[a11y::Node], want: Optio
     let cache = glow::dir().join(format!("tree-{w}"));
     let before = std::fs::read_to_string(&cache).ok();
     if want.is_none() {
-        let _ = std::fs::create_dir_all(glow::dir()); let _ = std::fs::write(&cache, lines.join("\n"));
+        let _ = std::fs::create_dir_all(glow::dir()); let _ = std::fs::write(&cache, lines.iter().zip(&prints).map(|(l, p)| format!("{l}\t{p:x}")).collect::<Vec<_>>().join("\n"));
         // forget windows that have closed
         let open = s.windows();
         for f in std::fs::read_dir(glow::dir()).into_iter().flatten().flatten() {
@@ -594,18 +603,23 @@ fn compact(s: &X, w: u32, a: &Args, ax: &A11y, nodes: &[a11y::Node], want: Optio
     }
     if let (true, Some(before)) = (a.get("changes").is_some(), before) {
         // numbers shift when a control appears: compare without them
-        let bare = |l: &str| l.rsplit_once(" #").map(|p| p.0.to_string()).unwrap_or_else(|| l.to_string());
-        let old: std::collections::HashSet<String> = before.lines().map(bare).collect();
-        let new: std::collections::HashSet<String> = lines.iter().map(|l| bare(l)).collect();
-        let news: Vec<String> = before.lines().filter(|l| !new.contains(&bare(l))).map(|l| format!("- {l}")).chain(lines.iter().filter(|l| !old.contains(&bare(l))).map(|l| format!("+ {l}"))).collect();
-        for l in &news { println!("{l}") }
+        let bare = |l: &str, print: &str| format!("{}\t{print}", l.rsplit_once(" #").map_or(l, |p| p.0));
+        let was: Vec<(&str, &str)> = before.lines().map(|l| l.rsplit_once('\t').unwrap_or((l, ""))).collect();
+        let is: Vec<(&str, String)> = lines.iter().zip(&prints).map(|(l, p)| (l.as_str(), format!("{p:x}"))).collect();
+        let old: std::collections::HashSet<String> = was.iter().map(|(l, p)| bare(l, p)).collect();
+        let new: std::collections::HashSet<String> = is.iter().map(|(l, p)| bare(l, p)).collect();
+        for (l, _) in was.iter().filter(|(l, p)| !new.contains(&bare(l, p))) { println!("- {l}") }
+        for (l, _) in is.iter().filter(|(l, p)| !old.contains(&bare(l, p))) { println!("+ {l}") }
+        tell_cut();
         if old == new { println!("NO_CHANGES in controls since the last --compact (plain text is not listed: use --match or shot)") }
         return Ok(());
     }
     for l in &lines { println!("{l}") }
     if more > 0 { println!("+{more} more (narrow with --match or raise --max)") }
     if outside > 0 { println!("+{outside} scrolled out of view") }
-    if shown == 0 && more == 0 { println!("NO_CONTROLS shown. Next: tree without --compact, or shot.") }
+    tell_cut();
+    if let (0, 0, Some(m)) = (shown, more, &want) { println!("NO_MATCH for {m:?} among the {} controls in sight. Next: `hand look --id {w} --match '{}'` finds it on the picture; or scroll, and try again.", all.len(), m.replace('\'', "'\\''")) }
+    else if shown == 0 && more == 0 { println!("NO_CONTROLS shown. Next: tree without --compact, or shot.") }
     if want.is_none() {
         let of = |kinds: &[&str]| all.iter().filter(|c| kinds.contains(&c.1) && !c.2.trim().is_empty() && !c.2.to_lowercase().contains("search")).map(|c| c.2.trim().to_string()).collect::<Vec<_>>();
         let (written, ticked) = (of(&["input"]), of(&["check", "radio"]));
@@ -670,8 +684,10 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     let all: Vec<a11y::Node> = nodes.into_iter().filter(|n| usable(n)).collect();
     let captions: Vec<_> = if role.is_some() { vec![] } else { all.iter().filter(|n| name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)) && is_caption(n, &all)).map(|n| n.obj).collect() };
     let near: Vec<String> = all.iter().filter(|n| !n.name.is_empty() && name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)) && !captions.contains(&n.obj))
-        .take(10).map(|n| format!("{} {:?}", n.role, n.name)).collect();
-    let fits = |n: &a11y::Node, exact: bool| !captions.contains(&n.obj) && role.map(|r| r == n.role).unwrap_or(true) && name.as_ref().is_none_or(|m| if exact { n.name.trim().to_lowercase() == *m } else { short_name(&n.name) == short_name(m) });
+        .map(|n| format!("{} {:?}", n.role, brief::name(&n.name, 80))).collect();
+    // a long name may be given as it was shown, unless something is really called that
+    let in_part = name.as_ref().is_some_and(|m| brief::is_part(m) && !all.iter().any(|n| short_name(&n.name) == short_name(m)));
+    let fits = |n: &a11y::Node, exact: bool| !captions.contains(&n.obj) && role.map(|r| r == n.role).unwrap_or(true) && name.as_ref().is_none_or(|m| if in_part { brief::means(m, &n.name) } else if exact { n.name.trim().to_lowercase() == *m } else { short_name(&n.name) == short_name(m) });
     // the whole name first; else its first line, as a row in a list may have a second one below it
     let exact = all.iter().any(|n| fits(n, true));
     let (mut hits, others): (Vec<a11y::Node>, Vec<a11y::Node>) = all.into_iter().partition(|n| fits(n, exact));
@@ -687,13 +703,14 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     let name = name.unwrap_or_else(|| format!("(any {})", role.unwrap_or_default()));
     if let Some(k) = nth.filter(|&k| k <= hits.len()) { hits = vec![hits.swap_remove(k - 1)]; }
     if hits.len() > 1 {
-        let each = hits.iter().take(8).enumerate().map(|(i, n)| format!("--nth {}: {} at {},{}", i + 1, n.role, n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).collect::<Vec<_>>().join("; ");
+        let each: Vec<String> = hits.iter().enumerate().map(|(i, n)| format!("--nth {}: {} at {},{}", i + 1, n.role, n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).collect();
+        let each = brief::list(&each, 8, "; ");
         return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} controls are named {name:?}", hits.len())).found(each).next("add --nth N or --role"));
     }
     if hits.is_empty() {
         let f = Fail::new("CONTROL_NOT_FOUND", format!("no usable control is named exactly {name:?}"));
         if let Some(what) = unfit { return Err(f.found(format!("{what} has that name, but `{}` cannot act on it", a.cmd)).next(if a.cmd == "set" { "click it, then `key --keys ctrl+a` and `type`, or use `fill`" } else { "`click` it instead" })) }
-        let f = if near.is_empty() { f.found("nothing similar is showing") } else { f.found(format!("candidates: {}", near.join("; "))) };
+        let f = if near.is_empty() { f.found("nothing similar is showing") } else { f.found(format!("candidates: {}", brief::list(&near, 10, "; "))) };
         return Err(f.next("use an exact name from `tree --compact`, or `scroll` to bring it into view"));
     }
     let n = hits.remove(0);
@@ -904,7 +921,9 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         // reading is the slow part, and an icon with a name does not need it
         for read in [false, true] {
             let v = view_of(s, w, read)?;
-            let whole = |t: &&look::Thing| t.name.trim().to_lowercase() == asked.trim().to_lowercase();
+            let same = |t: &look::Thing| t.name.trim().to_lowercase() == asked.trim().to_lowercase();
+            let in_part = brief::is_part(asked) && !v.things.iter().any(same);
+            let whole = |t: &&look::Thing| if in_part { brief::means(asked, &t.name) } else { same(t) };
             // a control and the label right beside it may have one name; the same words elsewhere are something else
             let mut hits: Vec<_> = v.things.iter().filter(whole).collect();
             let plain = |t: &look::Thing| t.kind == "label" || t.kind == "words";
@@ -1326,7 +1345,7 @@ fn reported(s: &X, w: u32, area: &Rect, at: &Rect) -> (Vec<look::Thing>, Vec<Rec
         let Some(kind) = kind_of(&n.role) else {
             if n.role == "label" && !n.name.is_empty() && !leaves.iter().any(|c| is_within(n.rect, *c)) {
                 plain.push(place);
-                out.push(look::Thing { kind: "label".into(), name: n.name.replace('\n', " "), area: place, note: String::new() });
+                out.push(look::Thing { kind: "label".into(), name: n.name.replace('\n', " "), area: place, note: String::new(), holds: String::new() });
             }
             continue
         };
@@ -1334,9 +1353,8 @@ fn reported(s: &X, w: u32, area: &Rect, at: &Rect) -> (Vec<look::Thing>, Vec<Rec
         if name.is_empty() { name = ax.description(n) }
         let value = if matches!(kind, "input" | "password") { ax.text(n).replace('\u{fffc}', "").trim().to_string() } else { String::new() };
         let mut note = String::new();
-        if !value.is_empty() { note += &format!(" ={:?}{}", value.chars().take(60).collect::<String>(), if value.chars().count() > 60 { "…" } else { "" }) }
         for (word, state, is) in [(" on", a11y::CHECKED, true), (" focus", a11y::FOCUSED, true), (" greyed", a11y::SENSITIVE, false)] { if ax.has_state(n.obj, state) == is { note += word } }
-        if !out.iter().any(|o| o.kind == kind && o.name == name && o.area == place) { out.push(look::Thing { kind: kind.into(), name, area: place, note }) }
+        if !out.iter().any(|o| o.kind == kind && o.name == name && o.area == place) { out.push(look::Thing { kind: kind.into(), name, area: place, note, holds: value }) }
     }
     (out, plain)
 }
@@ -1356,6 +1374,9 @@ fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
         return Ok(());
     }
     let before = look::all(&list);
+    let want = a.get("match").map(|m| m.to_lowercase());
+    // what a field holds, and the marks behind it
+    let held = |t: &look::Thing| format!("{}{}", if t.holds.is_empty() { String::new() } else { format!(" ={:?}", brief::text(&t.holds, 60, want.as_deref())) }, t.note);
     let v = view_of(s, w, a.get("plain").is_none() && ocr::installed())?;
     let _ = std::fs::create_dir_all(glow::dir());
     // counted from the window's corner, which is not the picture's where the window is partly off the screen
@@ -1363,27 +1384,28 @@ fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
     look::save(&list, &v.things, &v.pic, (v.at.x - c.x, v.at.y - c.y));
     if let (true, Some(before)) = (a.get("changes").is_some(), before) {
         let (gone, new) = look::changes(&before, &v.things);
-        for t in &gone { println!("- {} {}", t.kind, if t.name.is_empty() { "?".into() } else { format!("{:?}", t.name) }) }
+        for t in &gone { println!("- {} {}", t.kind, if t.name.is_empty() { "?".into() } else { format!("{:?}", brief::name(&t.name, 80)) }) }
         for &i in &new {
             let t = &v.things[i];
-            println!("+ {} {} {},{}{} #{}", t.kind, if t.name.is_empty() { "?".into() } else { format!("{:?}", t.name) }, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2, t.note, i + 1)
+            println!("+ {} {} {},{}{} #{}", t.kind, if t.name.is_empty() { "?".into() } else { format!("{:?}", brief::name(&t.name, 80)) }, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2, held(t), i + 1)
         }
+        tell_cut();
         if gone.is_empty() && new.is_empty() { println!("NO_CHANGES since the last `look`") }
         return Ok(());
     }
-    let want = a.get("match").map(|m| m.to_lowercase());
     let max = if a.get("max").is_some() { a.num("max")?.max(1) as usize } else { 150 };
-    let fit: Vec<usize> = (0..v.things.len()).filter(|&i| want.as_ref().is_none_or(|m| format!("{}{}", v.things[i].name, v.things[i].note).to_lowercase().contains(m))).collect();
+    let fit: Vec<usize> = (0..v.things.len()).filter(|&i| want.as_ref().is_none_or(|m| format!("{} {} {}", v.things[i].name, v.things[i].holds, v.things[i].note).to_lowercase().contains(m))).collect();
     for &i in fit.iter().take(max) {
         let t = &v.things[i];
-        let name = if t.name.is_empty() { "?".into() } else { format!("{:?}", t.name.chars().take(80).collect::<String>()) };
+        let name = if t.name.is_empty() { "?".into() } else { format!("{:?}", brief::name(&t.name, 80)) };
         if t.kind == "grid" {
             let first = look::cell(t, 1, 1).unwrap_or((0, 0));
             println!("grid {name} of empty cells, the first at {},{}: `click --id {w} --seen {} --cell 1,1` (column,row) #{}", v.at.x + first.0, v.at.y + first.1, i + 1, i + 1);
             continue;
         }
-        println!("{} {name} {},{}{} #{}", t.kind, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2, t.note, i + 1);
+        println!("{} {name} {},{}{} #{}", t.kind, v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2, held(t), i + 1);
     }
+    tell_cut();
     if fit.len() > max { println!("+{} more (narrow with --match or raise --max)", fit.len() - max) }
     if fit.is_empty() { println!("NO_MATCH among {} things seen. Look with `shot`.", v.things.len()) }
     if v.exposed == 0 && want.is_none() { let seen = fill::fields_seen(&v.things); if seen.len() > 1 { hint_fill(w, &seen) } }
@@ -1502,7 +1524,7 @@ fn set(s: &X, w: u32, a: &Args) -> R<()> {
     if text_field && !same && fill::hides(&got) && !fill::hides(value) { ax.set_text(&n, ""); return Err(fill::hidden_box().found("it was found out by writing in it, and is empty again")) }
     if !done || !same {
         return Err(Fail::new("VALUE_NOT_SET", format!("the {} did not take the value", n.role))
-            .found(format!("it now reads {:?}", got.chars().take(80).collect::<String>()))
+            .found(format!("it now reads {:?}", brief::text(&got, 80, None)))
             .next("click the field, press ctrl+a, then `type` or `paste` instead"));
     }
     println!("SET {} {:?} (read back and matches)", n.role, n.name);
@@ -1688,7 +1710,7 @@ fn is_caret(r: &x::Rect) -> bool { r.w <= 2 * STEP && r.h <= 100 && r.h >= 2 * r
 /// Several fields in sight: said where it is needed, as few read a guide to its end.
 fn hint_fill(w: u32, fields: &[String]) {
     if std::env::var_os("HAND_NO_HINT").is_some() || std::env::var_os("HAND_RUN").is_some() { return }
-    let two: Vec<String> = fields.iter().take(2).map(|f| format!("--field \"{f}=VALUE\"")).collect();
+    let two: Vec<String> = fields.iter().take(2).map(|f| format!("--field \"{}=VALUE\"", brief::name(f, 50))).collect();
     println!("NOTE a form: one command writes all its fields, lists and check boxes, and says what each holds: fill --id {w} {} …", two.join(" "));
 }
 
@@ -1809,7 +1831,10 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
                 Err(e) if e.code == "NO_ACCESSIBILITY" && ocr::installed() => { let (_, pic) = s.picture(s.content(w)?, None)?; ocr::read(&pic, "eng")?.iter().any(|l| ocr::joined(l).to_lowercase().contains(t)) }
                 Err(e) => return Err(e),
             };
-            if here == text.is_some() { println!("{} after {} ms", if here { "APPEARED" } else { "GONE" }, start.elapsed().as_millis()); say_changed(s, w, before); return Ok(()) }
+            if here == text.is_some() {
+                // what was left out of a very large window may still have the words
+                let part = !here && a11y::CUT_SAID.load(std::sync::atomic::Ordering::Relaxed);
+                println!("{} after {} ms{}", if here { "APPEARED" } else { "GONE" }, start.elapsed().as_millis(), if part { " from the part of the window that could be read: not verified for the rest, look with `shot`" } else { "" }); say_changed(s, w, before); return Ok(()) }
             sleep(250);
         } else {
             sleep(90);
@@ -1905,7 +1930,7 @@ fn launch(args: &[String]) -> R<()> {
         let [app] = &meant[..] else {
             let f = Fail::new(if meant.is_empty() { "PROGRAM_NOT_FOUND" } else { "AMBIGUOUS_APP" }, if meant.is_empty() { format!("there is no program {asked:?} on PATH and no app of that name in the menu; nothing was started") } else { format!("{} apps match {asked:?}; nothing was started", meant.len()) });
             return Err(if meant.is_empty() { f.next(format!("`hand apps` lists what the menu has; or check `command -v {asked}`, or give the full path")) }
-                else { f.found(meant.iter().take(10).map(|a| format!("{} ({})", a.name, a.id)).collect::<Vec<_>>().join("; ")).next("use one of the ids in brackets") });
+                else { f.found(brief::list(&meant.iter().map(|a| format!("{} ({})", a.name, a.id)).collect::<Vec<_>>(), 10, "; ")).next("use one of the ids in brackets") });
         };
         println!("NOTE {:?} in the menu is: {}", app.name, app.command.join(" "));
         args.splice(0..1, app.command.iter().cloned());
@@ -2030,6 +2055,7 @@ fn dispatch(a: &Args) -> R<()> {
         "find" => { println!("{}", find_window(&s, a)?); Ok(()) }
         // closed before anyone could wait for it is closed too
         "wait" if a.get("closed").is_some() && a.get("id").is_some_and(|i| i.parse::<u32>().is_ok_and(|w| !s.windows().contains(&w))) => { println!("CLOSED already"); Ok(()) }
+        "tree" | "look" if a.get("full").is_some() && !brief::whole_wanted() => { brief::full(true); let r = dispatch(a); brief::full(false); r }
         "tree" => tree(&s, target(&s, a)?, a),
         "look" => look_at(&s, target(&s, a)?, a),
         "fill" => { let w = target(&s, a)?; fill::run(&s, w, a.need("field")?, a.get("press")) }
@@ -2357,7 +2383,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
 /// The caption for a command that acts: what and where, but never the text typed or a lone key, which could
 /// spell out a password.
 fn caption(a: &Args) -> Option<String> {
-    let name = |k: &str| a.get(k).map(|v| v.chars().take(60).collect::<String>());
+    let name = |k: &str| a.get(k).map(|v| brief::name(v, 60));
     let target = || name("match").map(|n| format!("{n:?}")).or_else(|| name("index").map(|i| format!("control #{i}")))
         .or_else(|| Some(format!("at {},{}", a.get("x")?, a.get("y")?))).unwrap_or_default();
     let count = |k: &str| a.get(k).map_or(0, |t| t.chars().count());

@@ -55,10 +55,24 @@ Ideas:
 - [ ] `wait` can take its whole time in a GTK 4 window whose text cursor fades in and out (seen in tests/lists.sh): it does not take
       that for a cursor.
 
+- [ ] A GTK 4 window that opened right after Mousepad was asked to close reported no controls for more than 10 s, and an app without
+      a name stood among those that do (seen once on the real screen on 25 Dec 2026; not again in one more try there and four on the
+      test screen, and 0.23.0 reads controls the same way). Find out what the app without a name was.
+
 Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done, not released yet:
+- [x] Text that is too long is never cut without a word (`brief.rs`). `tree`, `look` and `fill` cut names after 50 or 80 characters and gave
+      no sign, and a name given back as it was shown was not found. `tree --match`, `wait --text`, `wait --gone` and `click --until` only
+      knew the first 200 characters of a text, so words on the screen "did not appear" or were "gone". Now a … stands where something
+      is left out, in the middle of a name, as the ends differ; the name can be given back so; searches go through all of it;
+      `tree|look --full` shows it whole. `--changes` notices a change in the part that is not shown.
+- [x] The same for a note over 300 characters (refused), controls of a web page after the 80th, a tmux pane that has scrolled, lists in
+      errors, `runs` after 20, files after the third. Checked and in order: pages over MCP, the guides and descriptions against the
+      limits Claude Code documents (4,096 characters for a description, 1,536 for a skill), and pasting 300,000 characters.
 
 Done in 0.23.0:
 - [x] The pointer goes in a slight bow with a changing pace (`way` in `follow.rs`: a curve through one to three knots, five ways of

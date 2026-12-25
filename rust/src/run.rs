@@ -165,6 +165,7 @@ pub fn report(args: &[String]) -> R<()> {
 
 pub fn list() -> R<()> {
     for r in all().iter().take(20) { println!("{}\t{}\t{}\t{} steps\t{}", r.id, r.name, r.status, r.steps.len(), secs(r.ms)); }
+    if all().len() > 20 { println!("+{} older (`report --id RUN` shows any of them)", all().len() - 20) }
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 //! `fill`: a whole form in one call. Each field is found by its name and written the way its kind needs, through the
 //! app's own controls or, where it reports none, by the words beside a box on the picture.
 use crate::error::{Fail, R};
-use crate::{a11y, glow, access, access_drawn, hidden_too, follow, dispatch, silently, kind_of, look, ocr, sleep, spots, view_of, Args};
+use crate::{a11y, brief, glow, access, access_drawn, hidden_too, follow, dispatch, silently, kind_of, look, ocr, sleep, spots, view_of, Args};
 use crate::x::{Rect, X};
 
 pub fn command(cmd: &str, w: u32, opt: &[(&str, &str)]) -> Args {
@@ -64,7 +64,7 @@ fn tell<'a>(s: &X, w: u32, all: &[(&'a str, &str)], unsure: &mut Vec<&'a str>) -
         let number = |t: &str| t.trim().parse::<f64>().ok();
         let more = fits && kind != "combo" && bare(&holds) != bare(want) && (number(&holds).is_none() || number(&holds) != number(want));
         if more { unsure.push(name) }
-        let shown: String = holds.chars().take(60).collect();
+        let shown = brief::text(&holds, 60, None);
         if holds.is_empty() && kind == "combo" {
             // seen is not verified: the app itself does not say it
             unsure.push(name);
@@ -94,7 +94,8 @@ fn by_sight(nodes: &[a11y::Node]) -> bool { !nodes.iter().any(|n| matches!(n.rol
 fn field<'a>(nodes: &'a [a11y::Node], name: &str) -> Vec<&'a a11y::Node> {
     let bare = |t: &str| t.trim().trim_end_matches(':').replace('_', "").to_lowercase();
     let inside = |i: &a11y::Node, o: &a11y::Node| i.rect.0 >= o.rect.0 && i.rect.1 >= o.rect.1 && i.rect.0 + i.rect.2 <= o.rect.0 + o.rect.2 && i.rect.1 + i.rect.3 <= o.rect.1 + o.rect.3;
-    let all: Vec<&a11y::Node> = nodes.iter().filter(|n| bare(&n.name) == bare(name) && kind_of(&n.role).is_some_and(|k| !matches!(k, "btn" | "row" | "item" | "menu" | "tab" | "link")) && n.rect.2 > 1).collect();
+    let in_part = brief::is_part(name) && !nodes.iter().any(|n| bare(&n.name) == bare(name));
+    let all: Vec<&a11y::Node> = nodes.iter().filter(|n| if in_part { brief::means(name, &n.name) } else { bare(&n.name) == bare(name) }).filter(|n| kind_of(&n.role).is_some_and(|k| !matches!(k, "btn" | "row" | "item" | "menu" | "tab" | "link")) && n.rect.2 > 1).collect();
     // what holds another comes before it in the list
     all.iter().enumerate().filter(|(i, n)| !all[..*i].iter().any(|o| inside(n, o))).map(|(_, n)| *n).collect()
 }
@@ -150,7 +151,7 @@ fn pick(s: &X, w: u32, name: &str, value: &str, to: &[(&str, &str)]) -> R<()> {
     let mut names: Vec<String> = vec![];
     for o in &offers { let o = format!("{:?}", o.0); if !names.contains(&o) { names.push(o) } }
     let e = Fail::new("NO_SUCH_CHOICE", format!("the list {name:?} was opened and shows no {value:?}{}", if closed { "; it is closed again" } else { "" }));
-    let e = if names.is_empty() { e.found("what it offers could not be read") } else { e.found(format!("it offers{}: {}{}", if read { ", as read off the picture" } else { "" }, names[..names.len().min(20)].join(", "), if names.len() > 20 { " …" } else { "" })) };
+    let e = if names.is_empty() { e.found("what it offers could not be read") } else { e.found(format!("it offers{}: {}{}", if read { ", as read off the picture" } else { "" }, brief::list(&names, 20, ", "), "")) };
     Err(if closed { e.next(if names.is_empty() { format!("open it with a click and look with `hand shot --id {w}`") } else { "use one of those, as it is written there".into() }) }
         else { e.next(format!("the list may still be open: look with `hand shot --id {w}`")) })
 }
@@ -209,8 +210,8 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
             return Ok(true);
         }
         if !by_sight(&nodes) {
-            let there: Vec<String> = nodes.iter().filter(|n| matches!(kind_of(&n.role), Some("input" | "check" | "combo" | "spin" | "slider" | "radio" | "toggle")) && !n.name.is_empty()).map(|n| format!("{:?}", n.name)).take(20).collect();
-            return Err(Fail::new("CONTROL_NOT_FOUND", format!("no field is named {name:?}")).found(format!("fields here: {}", there.join(", "))));
+            let there: Vec<String> = nodes.iter().filter(|n| matches!(kind_of(&n.role), Some("input" | "check" | "combo" | "spin" | "slider" | "radio" | "toggle")) && !n.name.is_empty()).map(|n| format!("{:?}", brief::name(&n.name, 50))).collect();
+            return Err(Fail::new("CONTROL_NOT_FOUND", format!("no field is named {name:?}")).found(format!("fields here: {}", brief::list(&there, 20, ", "))));
         }
     }
     by_picture(s, w, name, value)
