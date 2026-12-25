@@ -557,7 +557,7 @@ impl Focus {
             "frame" => "a frame from another site, which cannot be seen into".into(),
             _ => "nothing".into(),
         };
-        Ok(Focus { what, secret: b("secret"), value: s("value"), chosen: s("chosen"), sel: n("start").zip(n("end")), read_only: b("readOnly"), lines: kind != "field" || b("lines"), kind })
+        Ok(Focus { what, secret: b("secret") || kind == "field" && !b("lines") && crate::fill::refuse_secret(&s("name")).is_err(), value: s("value"), chosen: s("chosen"), sel: n("start").zip(n("end")), read_only: b("readOnly"), lines: kind != "field" || b("lines"), kind })
     }
 }
 

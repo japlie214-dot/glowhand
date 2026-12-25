@@ -13,6 +13,8 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     let mut unsure: Vec<&str> = vec![];
     let all: Vec<(&str, &str)> = fields.split('\u{1f}').map(|f| f.split_once('=').map(|(n, v)| (n.trim(), v)).filter(|p| !p.0.is_empty())
         .ok_or_else(|| Fail::new("BAD_FIELD", format!("cannot read the field {f:?}")).next("use --field \"NAME=VALUE\", once for each field; a check box takes on or off"))).collect::<R<_>>()?;
+    // before the first is written: a form is not left half done for a field that was never to be filled in
+    for (name, _) in &all { refuse_secret(name)? }
     for (name, value) in &all {
         match one(s, w, name, value) {
             Ok(true) => {}
@@ -33,7 +35,7 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     // only what was read back counts as filled
     let (sure, clicked) = (all.len() - unsure.len(), press.map(|p| format!(", then clicked {p:?}")).unwrap_or_default());
     if sure > 0 { println!("FILLED {sure} field{}{}", if sure == 1 { "" } else { "s" }, if unsure.is_empty() { &clicked } else { "" }) }
-    if !unsure.is_empty() { println!("NOT_VERIFIED {}: written to, but not read back{clicked}. Look with `hand shot --id {w}`", unsure.iter().map(|n| format!("{n:?}")).collect::<Vec<_>>().join(", ")) }
+    if !unsure.is_empty() { println!("NOT_VERIFIED {}: written to, but not certain to hold just that{clicked}. Look with `hand shot --id {w}`", unsure.iter().map(|n| format!("{n:?}")).collect::<Vec<_>>().join(", ")) }
     Ok(())
 }
 
@@ -55,14 +57,28 @@ fn tell<'a>(s: &X, w: u32, all: &[(&'a str, &str)], unsure: &mut Vec<&'a str>) -
             k @ ("slider" | "spin") => (k, format!("{}", (ax.number(n) * 100.0).round() / 100.0)),
             k => (k, ax.field_text(n.obj).filter(|_| k != "combo" && n.role != "password text").unwrap_or_else(|| ax.text(n)).trim_matches(|c: char| c.is_whitespace() || c == '\u{fffc}').to_string()),
         };
+        // some lists do not report what they show, but it can be read
+        let holds = if holds.is_empty() && kind == "combo" { read_off(s, &Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }, value).unwrap_or_default() } else { holds };
         let want = match *value { "yes" | "true" | "1" if holds == "on" || holds == "off" => "on", "no" | "false" | "0" if holds == "on" || holds == "off" => "off", v => v };
         // a list may show more than the words it was chosen by, and some lists do not say what they show
         let fits = holds.is_empty() && kind == "combo" || bare(&holds).contains(&bare(want)) && (!want.is_empty() || holds.is_empty());
+        // "New" in "NewOld": the app may have completed it, or what was there before is still there
+        let number = |t: &str| t.trim().parse::<f64>().ok();
+        let more = fits && kind != "combo" && bare(&holds) != bare(want) && (number(&holds).is_none() || number(&holds) != number(want));
+        if more { unsure.push(name) }
         let shown: String = holds.chars().take(60).collect();
-        if holds.is_empty() && kind == "combo" { unsure.push(name); println!("{kind} {name:?} was set, but does not say to what") } else { println!("{kind} {name:?} = {shown:?}{}", if fits { "" } else { "   NOT what was asked for" }) }
+        if holds.is_empty() && kind == "combo" { unsure.push(name); println!("{kind} {name:?} was set, but does not say to what") } else { println!("{kind} {name:?} = {shown:?}{}", if more { "   holds more than was asked for" } else if fits { "" } else { "   NOT what was asked for" }) }
         right &= fits;
     }
     right
+}
+
+/// The words in this part of the screen, when they are what is looked for: letters read off a picture are no proof of anything else.
+fn read_off(s: &X, at: &Rect, value: &str) -> Option<String> {
+    if !ocr::installed() { return None }
+    let bare = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let (_, pic) = s.picture(*at, None).ok()?;
+    ocr::read(&pic, "eng").ok()?.iter().map(|l| ocr::joined(l)).find(|l| !bare(value).is_empty() && bare(l) == bare(value)).map(|_| value.to_string())
 }
 
 /// Whether the app reports no fields with names, so that they are found on the picture.
@@ -85,15 +101,66 @@ fn warned() -> R<bool> {
     Ok(start.elapsed().as_millis() > 200)
 }
 
+/// Opens a list and clicks the value in it, and nowhere else: a button of that name in the window is not meant. When the list does
+/// not have it, the list is closed again, so that the next step finds the window as it was, and what it offers is told.
+fn pick(s: &X, w: u32, name: &str, value: &str, to: &[(&str, &str)]) -> R<()> {
+    let before = s.menus_of(w);
+    let known: std::collections::HashSet<_> = access(s, w).map(|(_, n)| n.iter().map(|n| n.obj).collect()).unwrap_or_default();
+    let opened = || s.menus_of(w).into_iter().filter(|m| !before.contains(m)).collect::<Vec<u32>>();
+    let area = |m: &u32| s.content(*m).ok();
+    let gone = || { for _ in 0..20 { if opened().is_empty() { return true } sleep(50) } false };
+    let start = std::time::Instant::now();
+    go(&command("click", w, to))?;
+    let same = |t: &str| crate::short_name(t) == crate::short_name(value);
+    let (mut open, mut offers): (Vec<u32>, Vec<(String, i32, i32)>) = (vec![], vec![]);
+    while start.elapsed().as_millis() < 2000 {
+        sleep(700); // GTK drops a click on a menu that has just opened
+        open = opened();
+        // where they are drawn: some toolkits leave out the shadow round a list
+        let mut nodes: Vec<a11y::Node> = access_drawn(s, w).map(|(_, n)| n).unwrap_or_default();
+        for m in &open { if let Ok((ax, own)) = access_drawn(s, *m) { nodes.extend(own); nodes.extend(hidden_too(s, *m, &ax)) } }
+        let mut met = known.clone();
+        offers = nodes.iter().filter(|n| !n.name.trim().is_empty() && !matches!(n.role.as_str(), "frame" | "window" | "combo box") && met.insert(n.obj))
+            .map(|n| (n.name.trim().to_string(), n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).collect();
+        if offers.iter().any(|o| same(&o.0)) || !open.is_empty() { break }
+    }
+    // a list that reports nothing is read off the picture
+    let read = offers.is_empty() && ocr::installed();
+    if read { for m in &open {
+        let Some((at, pic)) = area(m).and_then(|c| s.picture(c, None).ok()) else { continue };
+        for l in &ocr::read(&pic, "eng")? { let r = ocr::around(l); offers.push((ocr::joined(l).trim().to_string(), at.x + r.x + r.w / 2, at.y + r.y + r.h / 2)) }
+    } }
+    let letters = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    if read { offers.sort_by_key(|o| o.2) }
+    if let Some((_, x, y)) = offers.iter().find(|o| if read { !letters(value).is_empty() && letters(&o.0) == letters(value) } else { same(&o.0) }) {
+        let shows = if open.is_empty() { s.content(w)?.has(*x, *y) } else { open.iter().filter_map(area).any(|c| c.has(*x, *y)) };
+        if shows { go(&command("click", w, &[("x", &x.to_string()), ("y", &y.to_string())]))? }
+        // further down in a long list: brought into view first
+        else { go(&command("click", *open.first().unwrap_or(&w), &[("match", value), ("nth", "1")]))? }
+        gone();
+        return Ok(());
+    }
+    // only when a list is open for certain: escape would close the form instead
+    let closed = !open.is_empty() && { let _ = go(&command("key", w, &[("keys", "escape")])); gone() };
+    let mut names: Vec<String> = vec![];
+    for o in &offers { let o = format!("{:?}", o.0); if !names.contains(&o) { names.push(o) } }
+    let e = Fail::new("NO_SUCH_CHOICE", format!("the list {name:?} was opened and shows no {value:?}{}", if closed { "; it is closed again" } else { "" }));
+    let e = if names.is_empty() { e.found("what it offers could not be read") } else { e.found(format!("it offers{}: {}{}", if read { ", as read off the picture" } else { "" }, names[..names.len().min(20)].join(", "), if names.len() > 20 { " …" } else { "" })) };
+    Err(if closed { e.next(if names.is_empty() { format!("open it with a click and look with `hand shot --id {w}`") } else { "use one of those, as it is written there".into() }) }
+        else { e.next(format!("the list may still be open: look with `hand shot --id {w}`")) })
+}
+
 /// Writes one field. False when what came of it could not be seen; a field the app reports is read back at the end.
 fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
     refuse_secret(name)?;
     if let Ok((ax, mut nodes)) = access_drawn(s, w) {
+        if let Some(n) = field(&nodes, name).first() { refuse_box(&ax, n)? }
         // out of view: looked for among what is scrolled away, and brought in, so that it is written where it can be seen
         // what shows may hold no field with a name at all, while the one that is asked for has one
         if !field(&nodes, name).first().is_some_and(|n| s.content(w).is_ok_and(|c| c.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2))) {
             let mut all = hidden_too(s, w, &ax);
-            if field(&all, name).len() == 1 {
+            if let [n] = field(&all, name)[..] {
+                refuse_box(&ax, n)?;
                 if warned()? { all = hidden_too(s, w, &ax) }
                 if let [n] = field(&all, name)[..] { if follow::bring(s, w, &ax, n)?.is_some() { nodes = access_drawn(s, w)?.1 } }
             }
@@ -115,11 +182,7 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
                     if ax.has_state(n.obj, a11y::CHECKED) == (want == "on") { return Ok(true) }
                     go(&command("click", w, &[&by[..], &[("want", want)]].concat()))?
                 }
-                "combo" if ax.settable(n).is_none() || !ax.has_state(n.obj, a11y::EDITABLE) => {
-                    go(&command("click", w, to))?;
-                    sleep(700); // GTK drops a click on a menu that has just opened
-                    go(&command("click", w, &[("match", value)])).or_else(|_| go(&command("click", w, &[("match", value), ("nth", "1")])))?
-                }
+                "combo" if ax.settable(n).is_none() || !ax.has_state(n.obj, a11y::EDITABLE) => pick(s, w, name, value, to)?,
                 // a field in a web page takes no value from outside: click it, select what is there and type, as a person does
                 _ if ax.settable(n).is_none() => {
                     if !ax.has_state(n.obj, a11y::SENSITIVE) || !ax.has_state(n.obj, a11y::EDITABLE) { return Err(Fail::new("CONTROL_DISABLED", format!("{exact:?} cannot be written in")).next("fill in or select whatever it depends on first")) }
@@ -180,6 +243,18 @@ pub fn fields_seen(things: &[look::Thing]) -> Vec<String> {
     names
 }
 
+/// A box of the window that is not ours to write in: one for passwords, or one whose name says so. A long text may be about anything.
+pub fn refuse_box(ax: &crate::a11y::A11y, n: &a11y::Node) -> R<()> {
+    if n.role == "password text" { return Err(Fail::new("PASSWORD_FIELD", format!("{} is a password box, and this tool does not write passwords", if n.name.trim().is_empty() { "this".into() } else { format!("{:?}", n.name.trim()) })).next("ask the user to type it")) }
+    if ax.has_state(n.obj, a11y::MULTI_LINE) { return Ok(()) }
+    if ax.field_text(n.obj).is_some_and(|t| hides(&t)) { return Err(hidden_box()) }
+    refuse_secret(&n.name)
+}
+
+/// Dots instead of letters: a box that does not show what is in it, though the app calls it an ordinary field.
+pub fn hides(text: &str) -> bool { let mut c = text.trim().chars(); c.next().is_some_and(|f| "•●∙⚫*".contains(f) && c.all(|o| o == f)) }
+pub fn hidden_box() -> Fail { Fail::new("PASSWORD_FIELD", "the field does not show what is in it, as a password box does, and this tool does not write passwords").next("ask the user to type it") }
+
 /// Whatever the app says a field is, its name may tell that it is not ours to write.
 pub fn refuse_secret(name: &str) -> R<()> {
     // "Card-number", "card_number" and "CardNumber" are one name; the short ones only count as a word of their own
@@ -188,7 +263,9 @@ pub fn refuse_secret(name: &str) -> R<()> {
     for c in name.chars() { if c.is_uppercase() && last.is_lowercase() { spaced.push(' ') } spaced.push(if c.is_alphanumeric() { c } else { ' ' }); last = c; }
     let spaced = spaced.to_lowercase();
     let joined: String = spaced.split_whitespace().collect();
-    if spaced.split_whitespace().any(|t| ["pin", "cvv", "cvc", "csc", "secret", "token", "otp", "iban"].contains(&t))
+    // a season pass is none
+    let alone = joined == "pass";
+    if alone || spaced.split_whitespace().any(|t| ["pin", "passwd", "pwd", "cvv", "cvc", "csc", "secret", "token", "otp", "iban"].contains(&t))
         || ["password", "passwort", "passcode", "passphrase", "cardnumber", "cardno", "creditcard", "debitcard", "securitycode", "accountnumber", "apikey", "katasandi"].iter().any(|p| joined.contains(p)) {
         return Err(Fail::new("PASSWORD_FIELD", "this tool does not write passwords or card numbers").next("ask the user to type it"));
     }
@@ -321,8 +398,8 @@ mod tests {
     use super::*;
     #[test]
     fn secrets_are_known_however_they_are_written() {
-        for n in ["Card number", "Card-number", "card_number", "CardNumber", "Credit card no.", "PIN", "Your PIN:", "New Password", "API key", "CVV2 / CVC"] { assert!(refuse_secret(n).is_err(), "{n}") }
-        for n in ["Name", "Pinned", "Postcard text", "Spinning", "Opinion", "Number of cards"] { assert!(refuse_secret(n).is_ok(), "{n}") }
+        for n in ["Card number", "Card-number", "card_number", "CardNumber", "Credit card no.", "PIN", "Your PIN:", "New Password", "API key", "CVV2 / CVC", "Pass", "pass:", "pwd"] { assert!(refuse_secret(n).is_err(), "{n}") }
+        for n in ["Name", "Season pass", "Passenger", "Pinned", "Postcard text", "Spinning", "Opinion", "Number of cards"] { assert!(refuse_secret(n).is_ok(), "{n}") }
     }
     #[test]
     fn a_label_has_the_box_beside_it_or_else_below() {

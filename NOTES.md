@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.22.1)
+# glowhand: summary and to-do (at 0.22.2)
 
 ## Summary
 
@@ -29,6 +29,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.21.0 | `page` reads tabs in the background and pages that are still opening; marks crossed-out prices and words that are not on the screen; keeps the columns of tables, the language of code and links that are only an icon; names error pages, empty pages and checks for robots; a page cannot pretend to be glowhand. `wait` says when an app cannot be asked |
 | 0.22.0 | Work that can be followed, on every screen: what is used is scrolled into view and framed, the pointer travels, text is typed, and the person's hand on the mouse stops it (`hand pace`); saved tasks as small apps with a window, a menu entry and whole tables (`hand task`); `click --hold --until`; clicks by name land right in GTK 4 windows with padding |
 | 0.22.1 | Everything that is used is framed, also what is only seen on the picture, typed into or pressed with a key; `press`, `set` and `fill` find what is scrolled out of view in GTK 3 windows |
+| 0.22.2 | Password boxes and card number fields are known by what they are and refused everywhere; a list in a form is only clicked inside, tells what it offers and is closed again; `hand run --limit` says that it was the limit |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -40,8 +41,6 @@ Ideas:
       needs no screen.
 - [ ] The guide is long for a first read, and a tool that cuts its output hides the end: the ten most used commands first, the rest on
       demand (said by the newcomer of 25 Dec 2026).
-- [ ] `hand run --limit`: 0 is taken and ends the script at once, and when the limit ends a run nothing says that it was the limit
-      (found by an audit).
 - [ ] Collect from many pages: a list of addresses, or a site map, into one table, with what was read kept so that a second run only
       asks for what is new. `hand page` reads one page; the table part of `hand task` could carry it.
 - [ ] `watch` a page: keep its text, read it again by a timer, and tell the user when it changed in a way that matters (a price, "in
@@ -59,6 +58,14 @@ Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.22.2:
+- [x] Boxes that are not ours to write in are known by what they are, not only by their name: `fill`, `set`, `type`, `paste` and
+      `page --into` refuse a password box, a field named after a card number or the like, and one that shows dots for what is written
+      (found out by writing; it is emptied again).
+- [x] A list is only clicked inside the list, read off the picture where it reports nothing, and closed again when it does not have
+      what is asked for (`NO_SUCH_CHOICE`, with what it offers). It keeps its name after a choice, and is read back.
+- [x] `hand run --limit` says that it was the limit (`TIME_LIMIT`), and 0 is refused. `hand help operate` prints the guide.
 
 Done in 0.22.1:
 - [x] Everything that is used is framed, not only what is found by name: words, icons and numbers from `look`, a bare point (a small

@@ -22,7 +22,7 @@ for kit in gtk3 gtk4; do
   framed $D click --id "$W" --match Push; ok "$kit: a button that is clicked"        fits
   framed $D press --id "$W" --match Last; ok "$kit: a button pressed without the pointer" fits
   framed $D set --id "$W" --match Slide --value 40; ok "$kit: a slider that is set"   fits
-  framed $D fill --id "$W" "Colour=Blue"; ok "$kit: a list that is filled in"         '[ -s seen ] && grep -qE "FILLED|NOT_VERIFIED" out || { cat out; false; }'
+  framed $D fill --id "$W" "Colour=Blue"; ok "$kit: a list that is filled in"         '[ -s seen ] && grep -q FILLED out || { cat out; false; }'
   $D click --id "$W" --match Name >/dev/null; framed $D type --id "$W" --text hello;  ok "$kit: the field that is typed in" fits
   framed $D key --id "$W" --keys end;     ok "$kit: what a plain key acts on"         fits
   framed $D key --id "$W" --keys ctrl+a;  ok "$kit: a shortcut acts on the app: no frame" '[ ! -s seen ] || { cat seen; false; }'

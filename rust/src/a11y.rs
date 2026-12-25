@@ -45,6 +45,8 @@ pub struct A11y {
     caret: unsafe extern "C" fn(O, E) -> c_int,
     set_caret: unsafe extern "C" fn(O, c_int, E) -> c_int,
     selections: unsafe extern "C" fn(O, E) -> c_int,
+    picks: unsafe extern "C" fn(O) -> O,
+    picked: unsafe extern "C" fn(O, c_int, E) -> O,
     insert: unsafe extern "C" fn(O, c_int, *const c_char, c_int, E) -> c_int,
     key_binding: unsafe extern "C" fn(O, c_int, E) -> *mut c_char,
     attributes: unsafe extern "C" fn(O, E) -> *mut GArray,
@@ -132,6 +134,7 @@ impl A11y {
                 listen: f!(b"atspi_event_listener_register"), iterate: f!(b"g_main_context_iteration"),
                 forget: f!(b"atspi_accessible_clear_cache"), unref: f!(b"g_object_unref"),
                 caret: f!(b"atspi_text_get_caret_offset"), set_caret: f!(b"atspi_text_set_caret_offset"),
+                picks: f!(b"atspi_accessible_get_selection_iface"), picked: f!(b"atspi_selection_get_selected_child"),
                 selections: f!(b"atspi_text_get_n_selections"), insert: f!(b"atspi_editable_text_insert_text"),
                 key_binding: f!(b"atspi_action_get_key_binding"), attributes: f!(b"atspi_accessible_get_attributes_as_array"),
                 include_hidden: Default::default(), added_up: Default::default(), _lib: std::mem::ManuallyDrop::new(lib),
@@ -390,9 +393,31 @@ impl A11y {
         unsafe { take((self.describe)(n.obj, std::ptr::null_mut())) }.replace(['\u{fffc}', '\n'], " ").trim().to_string()
     }
     /// What a list to choose from shows: its own name, or the first words in it, whichever the toolkit uses.
+    /// One of the "key:value" pairs a toolkit adds to a control.
+    unsafe fn attribute(&self, n: O, key: &str) -> Option<String> {
+        let attrs = (self.attributes)(n, std::ptr::null_mut());
+        if attrs.is_null() { return None }
+        (0..(*attrs).len.min(60) as usize).find_map(|i| {
+            let a = CStr::from_ptr(*(*attrs).data.add(i) as *const c_char).to_string_lossy();
+            a.strip_prefix(key)?.strip_prefix(':').map(String::from)
+        })
+    }
+    /// The name of what is chosen in a list, where the app tells that.
+    pub fn choice(&self, n: O) -> Option<String> {
+        unsafe {
+            let list = (self.picks)(n);
+            if list.is_null() { return None }
+            let one = (self.picked)(list, 0, std::ptr::null_mut());
+            if one.is_null() { None } else { Some(take((self.name)(one, std::ptr::null_mut()))).filter(|t| !t.is_empty()) }
+        }
+    }
     unsafe fn chosen(&self, n: &Node) -> String {
         let own = take((self.name)(n.obj, std::ptr::null_mut()));
         if !own.is_empty() && own != n.name { return own }
+        if let Some(one) = self.choice(n.obj) { return one }
+        // GTK 4 tells it as an attribute, a browser in the menu inside the list
+        if let Some(one) = self.attribute(n.obj, "valuetext").filter(|t| !t.is_empty()) { return one }
+        for c in self.children(n.obj).into_iter().take(3) { if let Some(one) = self.choice(c) { return one } }
         let mut inside = std::collections::VecDeque::from(self.children(n.obj));
         for _ in 0..12 {
             let Some(c) = inside.pop_front() else { break };
@@ -411,6 +436,8 @@ impl A11y {
             let len = all.clamp(0, 200);
             if len == 0 { return String::new() }
             let mut t = take((self.text)(i, 0, len, std::ptr::null_mut()));
+            // a list in a web page holds its menu, not words
+            if n.role == "combo box" && t.chars().all(|c| c == '\u{fffc}') { return self.chosen(n) }
             if all > len { t.push('…'); } // say when there is more
             t
         }

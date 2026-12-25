@@ -99,8 +99,8 @@ pub fn point_at(s: &X, px: i32, py: i32) {
     point_out(&Rect { x: px - half, y: py - half, w: 2 * half, h: 2 * half });
 }
 
-/// Before a control is changed without the pointer: into view with it, and framed. What cannot be shown is still done.
-/// When it cannot be warned of, it is not done.
+/// Before a control is changed without the pointer: into view with it, and framed. What nothing brings into view is still
+/// done; but when the glow cannot warn of it, or the window is gone, that is the error, and it is not done.
 pub fn show(s: &X, w: u32, ax: &a11y::A11y, n: &a11y::Node) -> R<()> {
     if calm() { if let Some(at) = bring(s, w, ax, n)? { point_out(&at) } }
     Ok(())

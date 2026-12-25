@@ -303,7 +303,7 @@ fn once(t: &Task, answers: &[String], runs: Option<&Path>, loud: bool) -> R<Past
     let status = if told { "stopped" } else if code == 0 && text("status") == "done" { "done" } else if code == 0 { "done, not checked" } else { "failed" };
     let last = |l: &[String]| l.iter().rev().find(|l| !l.starts_with("RESULT ") && !l.starts_with("RELEASED (glow")).cloned().unwrap_or_default();
     let said = match status {
-        "failed" if code == 124 => format!("took longer than {} s", t.limit),
+        "failed" if text("why") == "limit" => format!("took longer than {} s", t.limit),
         "failed" if text("why") == "check" => { let e = last(&err); format!("the check at its end did not succeed{}", if e.is_empty() { e } else { format!(": {e}") }) }
         "failed" => err.iter().find_map(|l| l.strip_prefix("ERROR ")).map(String::from).or_else(|| err.iter().rev().find(|l| !l.starts_with("stopped at line")).cloned()).unwrap_or_else(|| if text("status") == "failed" && t.check.is_some() { "the check at its end did not succeed".into() } else { last(&out) }),
         "stopped" => "stopped by the user while it ran".into(),

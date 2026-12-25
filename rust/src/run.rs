@@ -205,7 +205,8 @@ fn gate() -> R<Option<std::fs::File>> {
 }
 
 /// Run to the end, passing on a stop request to it (and its children) and giving up after `limit` seconds.
-fn finish(mut c: std::process::Command, limit: Option<u64>) -> std::io::Result<i32> {
+/// Its exit status, and whether it was stopped because `limit` seconds were over.
+fn finish(mut c: std::process::Command, limit: Option<u64>) -> std::io::Result<(i32, bool)> {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::sync::atomic::Ordering::SeqCst;
     // its own group so all of it can be stopped, except at a terminal, where it must still read the keyboard
@@ -216,15 +217,18 @@ fn finish(mut c: std::process::Command, limit: Option<u64>) -> std::io::Result<i
     let mut child = c.spawn()?;
     let target = if grouped { -(child.id() as i32) } else { child.id() as i32 };
     let (start, mut asked) = (std::time::Instant::now(), None);
+    let mut overdue = false;
     loop {
         if let Some(s) = child.try_wait()? {
             let code = s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0));
-            return Ok(if STOP.load(SeqCst) != 0 { 128 + STOP.load(SeqCst) } else if asked.is_some() { 124 } else { code });
+            let stop = STOP.load(SeqCst);
+            return Ok(if stop != 0 { (128 + stop, false) } else if overdue { (124, true) } else { (code, false) });
         }
         let late = limit.is_some_and(|l| start.elapsed().as_secs() >= l);
         if asked.is_none() && (STOP.load(SeqCst) != 0 || late) {
             unsafe { libc::kill(target, libc::SIGTERM) };
             asked = Some(std::time::Instant::now());
+            overdue = late && STOP.load(SeqCst) == 0;
         }
         if asked.is_some_and(|t| t.elapsed().as_secs() >= 3) { unsafe { libc::kill(target, libc::SIGKILL) }; }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -247,11 +251,12 @@ pub fn run(args: &[String]) -> R<i32> {
     let split = args.iter().position(|a| a == "--").ok_or_else(usage)?;
     let (opts, cmd) = (&args[..split], &args[split + 1..]);
     let program = cmd.first().ok_or_else(usage)?;
+    let seconds = |o: &str, v: Option<&String>| v.and_then(|v| v.parse::<u64>().ok()).filter(|n| *n > 0).ok_or_else(|| Fail::new("BAD_LIMIT", format!("{o} takes whole seconds from 1 on{}; nothing was started", v.map(|v| format!(", not {v:?}")).unwrap_or_default())).next("leave it out for no limit of its own"));
     let (mut name, mut check, mut quiet, mut limit, mut longest) = (None, None, false, 120, None);
     let mut it = opts.iter();
     while let Some(o) = it.next() {
         match o.as_str() { "--name" => name = it.next().cloned(), "--check" => check = it.next().cloned(), "--quiet" => quiet = true,
-            "--limit" => longest = Some(it.next().and_then(|v| v.parse().ok()).ok_or_else(usage)?), "--check-timeout" => limit = it.next().and_then(|v| v.parse().ok()).ok_or_else(usage)?, _ => return Err(usage()) }
+            "--limit" => longest = Some(seconds(o, it.next())?), "--check-timeout" => limit = seconds(o, it.next())?, _ => return Err(usage()) }
     }
     let name: String = name.unwrap_or_else(|| Path::new(program).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "task".into()))
         .chars().map(|c| if c.is_control() { ' ' } else { c }).take(80).collect();
@@ -270,15 +275,18 @@ pub fn run(args: &[String]) -> R<i32> {
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
     let mut script = std::process::Command::new(program);
     script.args(&cmd[1..]).env_remove("HAND_MCP").env("HAND_RUN", &log).env("PATH", &path);
-    let code = match finish(script, longest) {
-        Ok(code) => code,
-        Err(e) => { eprintln!("ERROR PROGRAM_NOT_STARTED: {program}: {e}"); 127 }
+    let (code, late) = match finish(script, longest) {
+        Ok(end) => end,
+        Err(e) => { eprintln!("ERROR PROGRAM_NOT_STARTED: {program}: {e}"); (127, false) }
     };
+    if late { eprintln!("ERROR TIME_LIMIT: {name:?} was still at work after {} s and was stopped, as --limit says. Next: see how far it got before it is run again; if it needs longer, raise --limit", longest.unwrap_or(0)) }
     let checked = check.as_ref().filter(|_| code == 0).map(|c| {
         let mut test = std::process::Command::new("bash");
         // only the result line belongs on stdout
         test.args(["-c", c]).env("PATH", &path).stdout(std::io::stderr());
-        finish(test, Some(limit)).map(|c| c == 0).unwrap_or(false)
+        let (code, late) = finish(test, Some(limit)).unwrap_or((127, false));
+        if late { eprintln!("ERROR TIME_LIMIT: the check was still at work after {limit} s and was stopped, so nothing is known of the result. Next: if it needs longer, raise --check-timeout") }
+        code == 0
     });
     let _ = std::fs::remove_dir_all(&bin);
     let verdict = match (code, checked) { (0, Some(true)) => "done", (0, None) => "finished, not checked", _ => "failed" };
@@ -288,7 +296,7 @@ pub fn run(args: &[String]) -> R<i32> {
     let history = all();
     let Some(this) = history.iter().find(|r| r.id == id) else { return Ok(code) };
     let failed = this.steps.iter().filter(|s| s.code != "ok").count();
-    println!(r#"{{"run":{},"name":{},"status":{},"steps":{},"failed_steps":{failed},"ms":{ms}{}}}"#, quote(&id), quote(&name), quote(verdict), this.steps.len(), if checked == Some(false) { r#","why":"check""# } else { "" });
+    println!(r#"{{"run":{},"name":{},"status":{},"steps":{},"failed_steps":{failed},"ms":{ms}{}}}"#, quote(&id), quote(&name), quote(verdict), this.steps.len(), if late { r#","why":"limit""# } else if checked == Some(false) { r#","why":"check""# } else { "" });
     if !quiet {
         let n = note(this, usual(this, &history));
         let picture = folder.join(format!("{id}-chart.png"));

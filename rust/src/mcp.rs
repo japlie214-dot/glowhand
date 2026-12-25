@@ -120,7 +120,8 @@ pub fn handle(line: &str) -> Option<String> {
 fn text_item(t: &str) -> String { format!(r#"{{"type":"text","text":{}}}"#, quote(t)) }
 fn answer(items: &[String], failed: bool) -> String { format!(r#"{{"content":[{}],"isError":{failed}}}"#, items.join(",")) }
 
-fn help(topic: Option<&str>) -> &'static str {
+/// The guides, and the list of commands. Also for `hand help operate`.
+pub fn help(topic: Option<&str>) -> &'static str {
     match topic {
         Some("operate") => include_str!("../../skills/glowhand/SKILL.md"),
         Some("automate") => include_str!("../../skills/glowhand-automate/SKILL.md"),
@@ -202,7 +203,7 @@ fn call(params: Option<&J>, request: &str) -> String {
     let args = params.and_then(|p| p.get("arguments"));
     match params.and_then(|p| p.get("name")).and_then(J::str) {
         Some("exec") => {}
-        Some("help") => return match paged(help(args.and_then(|a| a.get("topic")).and_then(J::str)), number(), PAGE, false) { Ok(t) => answer(&[text_item(&t)], false), Err(e) => fail(format!("ERROR GUIDE_NOT_KEPT: the guide has more than one page, and they could not be kept: {e}. Next: free some space in {}, or read it with `hand help` in `exec`", crate::glow::dir().display())) },
+        Some("help") => return match paged(help(args.and_then(|a| a.get("topic")).and_then(J::str)), number(), PAGE, false) { Ok(t) => answer(&[text_item(&t)], false), Err(e) => fail(format!("ERROR GUIDE_NOT_KEPT: the guide has more than one page, and they could not be kept: {e}. Next: see that {} is there, can be written in and has free space, then ask again. In a shell of your own `{} help operate` prints it", crate::glow::dir().display(), std::env::current_exe().map_or("hand".into(), |p| p.display().to_string()))) },
         Some("more") => return match more(args) { Ok(t) => answer(&[text_item(&t)], false), Err(e) => fail(e) },
         _ => return fail("the tools are `exec`, `more` and `help`".into()),
     }

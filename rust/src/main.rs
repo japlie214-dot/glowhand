@@ -406,7 +406,7 @@ fn hidden_too(s: &X, w: u32, ax: &A11y) -> Vec<a11y::Node> {
     let Ok(view) = s.content(w) else { return vec![] };
     ax.include_hidden.set(true);
     let root = ax.root(&s.title(w), s.pid(w), (view.x, view.y, view.w, view.h)).ok().flatten();
-    let all = root.map(|r| quietly(|| { let mut n = ax.nodes(r, (view.x, view.y, view.w)); borrow_names(&mut n); n })).unwrap_or_default();
+    let all = root.map(|r| quietly(|| { let mut n = ax.nodes(r, (view.x, view.y, view.w)); borrow_names(ax, &mut n); n })).unwrap_or_default();
     ax.include_hidden.set(false);
     all
 }
@@ -457,7 +457,7 @@ fn read_access(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
         return Err(f);
     };
     let mut nodes = a.nodes(root, (g.x, g.y, g.w));
-    borrow_names(&mut nodes);
+    borrow_names(&a, &mut nodes);
     Ok((a, nodes))
 }
 
@@ -496,22 +496,28 @@ fn tree(s: &X, w: u32, a: &Args) -> R<()> {
 
 /// A field or a switch without a name goes by the label beside it, as a person reads it: the nearest one in its row with
 /// no other control in between, before it or else after it; for a field also the one right above.
-fn borrow_names(nodes: &mut [a11y::Node]) {
+fn borrow_names(ax: &A11y, nodes: &mut [a11y::Node]) {
+    // some lists are called by what is chosen in them, and by something else after each choice: the label beside them stays
+    let mut values = vec![];
+    for (i, n) in nodes.iter_mut().enumerate() {
+        if n.role == "combo box" && !n.name.trim().is_empty() && quietly(|| ax.choice(n.obj)).is_some_and(|c| c == n.name) { values.push((i, std::mem::take(&mut n.name))) }
+    }
     // a number beside a field is a value, and a long text an explanation: neither is what it is called
     let words = |n: &a11y::Node| n.role == "label" && n.name.chars().filter(|c| c.is_alphabetic()).count() >= 2 && n.name.chars().count() <= 60 && n.rect.2 > 1 && n.rect.3 > 1;
     let control = |n: &a11y::Node| kind_of(&n.role).is_some_and(|k| k != "row") && n.rect.2 > 1;
     let mut names = vec![];
     for (i, n) in nodes.iter().enumerate() {
         let (x, y, w, h) = n.rect;
-        if !n.name.trim().is_empty() || w <= 1 || !matches!(kind_of(&n.role), Some("input" | "toggle" | "check" | "combo" | "spin" | "slider")) || h > 120 { continue }
+        if !n.name.trim().is_empty() || w <= 1 || !matches!(kind_of(&n.role), Some("input" | "password" | "toggle" | "check" | "combo" | "spin" | "slider")) || h > 120 { continue }
         let row = |o: &a11y::Node| { let m = o.rect.1 + o.rect.3 / 2; m >= y && m < y + h };
         let free = |from: i32, to: i32| !nodes.iter().any(|o| control(o) && row(o) && o.rect.0 >= from && o.rect.0 + o.rect.2 <= to && !std::ptr::eq(o, n));
         let before = nodes.iter().filter(|o| words(o) && row(o) && o.rect.0 + o.rect.2 <= x + 4 && free(o.rect.0 + o.rect.2, x)).min_by_key(|o| x - o.rect.0 - o.rect.2);
         let after = || nodes.iter().filter(|o| words(o) && row(o) && o.rect.0 + 4 >= x + w && o.rect.0 - x - w < 40 && free(x + w, o.rect.0)).min_by_key(|o| o.rect.0 - x - w);
-        let above = || nodes.iter().filter(|o| kind_of(&n.role) == Some("input") && words(o) && o.rect.1 + o.rect.3 <= y + 4 && y - o.rect.1 - o.rect.3 < o.rect.3 && o.rect.0 < x + w && x < o.rect.0 + o.rect.2).max_by_key(|o| o.rect.1);
+        let above = || nodes.iter().filter(|o| matches!(kind_of(&n.role), Some("input" | "password" | "combo")) && words(o) && o.rect.1 + o.rect.3 <= y + 4 && y - o.rect.1 - o.rect.3 < o.rect.3 && o.rect.0 < x + w && x < o.rect.0 + o.rect.2).max_by_key(|o| o.rect.1);
         if let Some(l) = before.or_else(after).or_else(above) { names.push((i, l.name.trim().trim_end_matches(':').to_string())) }
     }
     for (i, name) in names { nodes[i].name = name }
+    for (i, name) in values { if nodes[i].name.is_empty() { nodes[i].name = name } }
 }
 
 /// What a control is called for short: its first line, without the marks of menus and forms.
@@ -605,7 +611,10 @@ fn compact(s: &X, w: u32, a: &Args, ax: &A11y, nodes: &[a11y::Node], want: Optio
         // the ribbon of an office app has fields too, among its many buttons
         let buttons = all.iter().filter(|c| matches!(c.1, "btn" | "toggle")).count();
         if buttons > 24 { return Ok(()) }
-        if written.len() >= 2 || !written.is_empty() && ticked.len() >= 2 { hint_fill(w, &[written, ticked].concat()) }
+        if written.len() >= 2 || !written.is_empty() && ticked.len() >= 2 {
+            let ours: Vec<String> = [written, ticked].concat().into_iter().filter(|n| fill::refuse_secret(n).is_ok()).collect();
+            if !ours.is_empty() { hint_fill(w, &ours) }
+        }
     }
     Ok(())
 }
@@ -664,7 +673,14 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     let fits = |n: &a11y::Node, exact: bool| !captions.contains(&n.obj) && role.map(|r| r == n.role).unwrap_or(true) && name.as_ref().is_none_or(|m| if exact { n.name.trim().to_lowercase() == *m } else { short_name(&n.name) == short_name(m) });
     // the whole name first; else its first line, as a row in a list may have a second one below it
     let exact = all.iter().any(|n| fits(n, true));
-    let mut hits: Vec<a11y::Node> = all.into_iter().filter(|n| fits(n, exact)).collect();
+    let (mut hits, others): (Vec<a11y::Node>, Vec<a11y::Node>) = all.into_iter().partition(|n| fits(n, exact));
+    // a list may also be meant by what is chosen in it
+    if let (true, Some(m)) = (hits.is_empty(), &name) { hits = others.into_iter().filter(|n| n.role == "combo box" && role.is_none_or(|r| r == n.role) && ax.text(n).trim().to_lowercase() == *m).collect() }
+    // the button inside a list, which opens it, is no other control than the list
+    if role.is_none() {
+        let lists: Vec<_> = hits.iter().filter(|n| n.role == "combo box").map(|n| (n.obj, n.rect)).collect();
+        hits.retain(|n| !lists.iter().any(|l| l.0 != n.obj && n.role != "combo box" && is_within(n.rect, l.1)));
+    }
     // a control and the label it goes by have one name: the control is meant
     if role.is_none() && hits.iter().filter(|n| kind_of(&n.role).is_some()).count() == 1 { hits.retain(|n| kind_of(&n.role).is_some()) }
     let name = name.unwrap_or_else(|| format!("(any {})", role.unwrap_or_default()));
@@ -870,6 +886,9 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     if listed.iter().enumerate().any(|(i, t)| t.name.trim() == asked.trim() && Some(i + 1) != number) {
         if number > Some(listed.len()) { number = None } else { return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{asked} is a number in the list and the name of something else")).next(format!("--seen \"#{asked}\" for the number, --seen \"={asked}\" for the name"))) }
     }
+    // without a list a bare number can only be a name
+    let unlisted = number.is_some() && !asked.starts_with('#') && !list.exists();
+    if unlisted { number = None }
     let Some(n) = number else {
         let asked = asked.strip_prefix('=').unwrap_or(asked);
         // reading is the slow part, and an icon with a name does not need it
@@ -888,6 +907,7 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
                 [t] if !read && !matches!(t.kind.as_str(), "icon" | "box") && ocr::installed() => continue,
                 [t] => return Ok(found_at(&v.at, &t.area)),
                 [] if !read && ocr::installed() => continue,
+                [] if unlisted => return Err(Fail::new("NOT_LISTED", format!("nothing has been listed for this window, and nothing seen in it is called {asked:?}")).next(format!("run `look --id {w}`, and use a number from it"))),
                 [] => return Err(Fail::new("CONTROL_NOT_FOUND", format!("nothing seen in the window is called {asked:?}")).next(format!("`look --id {w}` lists what is; give an icon a name with `look --id {w} --name N={asked}`"))),
                 _ => {
                     // listed at once, so that the answer can be a number
@@ -1004,6 +1024,7 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
     // a window too big to read whole is what this is for: no need to say so
     a11y::CUT_SAID.store(true, std::sync::atomic::Ordering::Relaxed);
     let want = words.trim().to_lowercase();
+    if !want.chars().any(char::is_alphanumeric) { return Err(Fail::new("MISSING_VALUE", "scroll --to needs the words to look for")) }
     let c = s.content(w)?;
     let said = |p: Named, how: String| { follow::point_at(s, p.1, p.2); println!("FOUND {:?} at {},{} {how}", p.0, p.1, p.2); Ok(()) };
     let named = |nodes: &[a11y::Node]| -> Vec<Named> { nodes.iter().filter(|n| n.rect.2 > 1 && n.rect.3 > 1 && answers(&n.name, &want).is_some()).map(|n| (n.name.replace('\n', " "), n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).filter(|f| c.has(f.1, f.2)).collect() };
@@ -1355,7 +1376,7 @@ fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
     }
     if fit.len() > max { println!("+{} more (narrow with --match or raise --max)", fit.len() - max) }
     if fit.is_empty() { println!("NO_MATCH among {} things seen. Look with `shot`.", v.things.len()) }
-    if v.exposed == 0 && want.is_none() { hint_fill(w, &fill::fields_seen(&v.things)) }
+    if v.exposed == 0 && want.is_none() { let seen = fill::fields_seen(&v.things); if seen.len() > 1 { hint_fill(w, &seen) } }
     if v.exposed == 0 && want.is_none() { println!("NOTE this app reports no controls: this was read off the picture. See the numbers on it with --marks; keep an icon's name with --name N=NAME") }
     if a.get("marks").is_some() {
         let out = a.get("out").map(String::from).unwrap_or_else(new_shot);
@@ -1447,10 +1468,8 @@ fn set(s: &X, w: u32, a: &Args) -> R<()> {
         nodes.into_iter().find(|n| ax.has_state(n.obj, a11y::FOCUSED) && ax.settable(n).is_some()).ok_or_else(|| Fail::new("NO_FOCUSED_FIELD", "no settable field has the focus")
             .next("click the field first, or name it with --match (see `tree --compact`)"))?
     };
-    if n.role == "password text" {
-        return Err(Fail::new("PASSWORD_FIELD", "this tool does not write passwords").next("ask the user to type it"));
-    }
     let text_field = ax.settable(&n) == Some(true) && !matches!(n.role.as_str(), "spin button" | "slider");
+    if text_field { fill::refuse_box(&ax, &n)? }
     if text_field && !ax.has_state(n.obj, a11y::EDITABLE) {
         return Err(Fail::new("READ_ONLY", format!("the {} {:?} is read-only; nothing was written", n.role, n.name)).next("check with `tree` which field takes input"));
     }
@@ -1469,6 +1488,8 @@ fn set(s: &X, w: u32, a: &Args) -> R<()> {
         same = if text_field { got == value } else { got.parse::<f64>().ok() == value.parse::<f64>().ok() };
         if same { break }
     }
+    // only now it shows that it hides what is written: what went in is taken out again
+    if text_field && !same && fill::hides(&got) && !fill::hides(value) { ax.set_text(&n, ""); return Err(fill::hidden_box().found("it was found out by writing in it, and is empty again")) }
     if !done || !same {
         return Err(Fail::new("VALUE_NOT_SET", format!("the {} did not take the value", n.role))
             .found(format!("it now reads {:?}", got.chars().take(80).collect::<String>()))
@@ -1513,9 +1534,7 @@ fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
     let mut found = None;
     for n in nodes.into_iter().rev() {
         if !matches!(n.role.as_str(), "password text" | "text" | "entry") || !ax.has_state(n.obj, a11y::FOCUSED) { continue }
-        if n.role == "password text" {
-            return Err(Fail::new("PASSWORD_FIELD", "a password box has the focus, so nothing was typed or pasted").next("ask the user to type it"));
-        }
+        fill::refuse_box(&ax, &n)?;
         found = Some(n);
         break;
     }
@@ -1556,6 +1575,7 @@ fn read_back(field: Option<(A11y, a11y::Node, String)>, sent: &str) -> R<&'stati
     for pause in [5, 20, 50].into_iter().chain([120; 12]) {
         sleep(pause);
         now = squash(&quietly(|| ax.field_text(n.obj)).unwrap_or_default());
+        if now != before && fill::hides(&now) && !fill::hides(&want) { ax.set_text(&n, ""); return Err(fill::hidden_box().found("it was found out by writing in it, and is empty again")) }
         if now.matches(&want).count() > before.matches(&want).count() || (now != before && now.contains(&want)) { return Ok("verified: read back from the field") }
     }
     if now == before {
@@ -1657,7 +1677,7 @@ fn is_caret(r: &x::Rect) -> bool { r.w <= 2 * STEP && r.h <= 100 && r.h >= 2 * r
 
 /// Several fields in sight: said where it is needed, as few read a guide to its end.
 fn hint_fill(w: u32, fields: &[String]) {
-    if std::env::var_os("HAND_NO_HINT").is_some() || std::env::var_os("HAND_RUN").is_some() || fields.len() < 2 { return }
+    if std::env::var_os("HAND_NO_HINT").is_some() || std::env::var_os("HAND_RUN").is_some() { return }
     let two: Vec<String> = fields.iter().take(2).map(|f| format!("--field \"{f}=VALUE\"")).collect();
     println!("NOTE a form: one command writes all its fields, lists and check boxes, and says what each holds: fill --id {w} {} …", two.join(" "));
 }
@@ -2409,7 +2429,7 @@ fn main() {
             run::step("launch", &program, t.elapsed().as_millis() as u64, r.as_ref().map(|_| "ok").unwrap_or_else(|e| e.code));
             r
         }
-        None | Some("help" | "--help" | "-h") => { println!("{HELP}"); return }
+        None | Some("help" | "--help" | "-h") => { println!("{}", mcp::help(v.get(1).map(String::as_str))); return }
         Some("mcp") => { tasks::refresh_if_used(); mcp::run(); return }
         Some("screen") => match screen::run(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
         Some("firefox") => screen::firefox_command(&v[1..]).and_then(|a| match a { Some(a) => { glow::doing("open Firefox"); launch(&a) } None => Ok(()) }),
