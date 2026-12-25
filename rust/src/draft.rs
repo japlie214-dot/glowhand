@@ -224,11 +224,11 @@ pub fn script(r: &Recording, hand: &str) -> String {
         for c in &s.closed { if let Some(v) = vars.get(c) { body += &format!("\"$HAND\" wait --id \"${v}\" --closed --timeout 15 >/dev/null\n"); } }
     }
     let file = format!("{}.sh", file_name(&r.name));
-    let mut h = format!("#!/bin/bash\n# {}\n", r.name.replace('\n', " "));
-    if !r.goal.is_empty() { h += &format!("# {}\n", r.goal.replace('\n', " ")); }
+    let mut h = format!("#!/bin/bash\n# task: {}\n", r.name.replace('\n', " "));
+    if !r.goal.is_empty() { h += &format!("# about: {}\n", r.goal.replace('\n', " ")); }
     h += "# Drafted by glowhand from one recording. Nobody has run it yet: test it on a private screen first.\n";
     h += &format!("# usage: {file}{}\n", args.iter().map(|a| format!(" {}", a.0.to_uppercase())).collect::<String>());
-    for (v, what) in &args { h += &format!("#   {}: {what}\n", v.to_uppercase()); }
+    for (v, what) in &args { h += &format!("# ask {v} \"{}\" text\n", what.replace('"', "'").replace('\n', " ")); }
     h += "set -euo pipefail\n";
     h += &format!("HAND=${{HAND:-$(command -v hand || echo {})}}\n", quoted(hand));
     if !args.is_empty() {
@@ -241,7 +241,7 @@ pub fn script(r: &Recording, hand: &str) -> String {
     if person { h += "person(){ zenity --info --no-markup --title=glowhand --text=\"$1\" || { echo 'stopped by the user' >&2; exit 1; }; }\n"; }
     if ask { h += "confirm(){ [ \"${YES:-}\" = 1 ] || zenity --question --no-markup --title=glowhand --text=\"$1\" || { echo 'stopped by the user' >&2; exit 1; }; }   # YES=1 skips the question\n"; }
     h += "\"$HAND\" begin >/dev/null; trap '\"$HAND\" end >/dev/null' EXIT\n";
-    h + &body + "\n# Prove the result here, or with: hand run --check 'COMMAND' -- this script\n"
+    h + &body + "\n# Prove the result here, or with a line at the top: # check: COMMAND\n# As a small app with a window and an entry in the menu: hand task add THIS_FILE\n"
 }
 
 /// What an agent needs to turn the draft into a tool. The warning about captured text is conux's.

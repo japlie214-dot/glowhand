@@ -144,7 +144,7 @@ pub fn fields_seen(things: &[look::Thing]) -> Vec<String> {
 }
 
 /// Whatever the app says a field is, its name may tell that it is not ours to write.
-fn refuse_secret(name: &str) -> R<()> {
+pub fn refuse_secret(name: &str) -> R<()> {
     // "Card-number", "card_number" and "CardNumber" are one name; the short ones only count as a word of their own
     let mut spaced = String::new();
     let mut last = ' ';

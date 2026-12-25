@@ -1,6 +1,7 @@
 //! Every failure says what happened, what was found, and what to do next.
 use std::fmt;
 
+#[cfg_attr(test, derive(Debug))]
 pub struct Fail {
     pub code: &'static str,
     pub what: String,

@@ -23,7 +23,7 @@ When the user knows the task and you do not, or says "watch me", record it inste
    windows are, on this computer only. Start it only when they asked or agreed. `hand record note "..."` adds a remark.
 2. `hand record wait` (again while it says `STILL_RECORDING`) lists what was understood. Show them that list in your
    own words and ask what differs from time to time: which names, files or choices are inputs.
-3. `hand record draft --out export.sh` writes the script. What was typed has become its arguments; passwords and
+3. `hand record draft --out export.sh` writes the script. What was typed has become its questions; passwords and
    private windows are handed to the person; sending, deleting and buying ask first (`YES=1` skips that).
 4. The draft is a start, not the result. Fix the steps marked `[weak]`, replace fixed choices that should vary, add
    the checks below, then test it like any other script. Files listed as changed often give you the `--check`.
@@ -87,6 +87,33 @@ Run it through `hand run`, which records every `hand` step, checks the result an
 - `hand runs` lists past runs; the report compares the same `--name`.
 - Typed text and values are not recorded. A picture of the screen is kept at the first failure, readable by the user
   only: tell them, if the screen can show private things.
+
+## Give it to the user as a small app
+A saved task should not need a terminal or you. Say in comments at the top what it asks for, then `hand task add export.sh`:
+
+    #!/bin/bash
+    # task: Monthly invoices
+    # about: Exports the invoices of one client
+    # ask client "Client" text
+    # ask month "Month" month
+    # ask folder "Save into" folder
+    # ask format "Format" choice PDF | CSV = PDF
+    # ask note "Note" text optional
+    # check: test -s "$folder/$client-$month.pdf"
+
+It is in the menu then, with a window that asks, checks the answers while they are typed, starts it and says what came of it.
+- Kinds: text, number, date (2026-12-31), month (2026-12), file, folder, yesno (the script gets yes or no), `choice A | B`.
+  `= VALUE` at the end is the answer it starts with. Never ask for a password: it is refused.
+- The script gets each answer as a variable of that name and as `$1`, `$2`... in this order. Always quote them.
+- `# check:` is the `--check` of above, with the same variables. `# limit: 120` stops one run after 120 s (else 600).
+- **A whole table**: the window takes a CSV file whose columns are named like the questions, and runs the script once a row.
+  Without the window: `hand task run monthly-invoices folder=~/out --table clients.csv`. The results go beside the table;
+  a line `RESULT Number=123` that the script prints becomes a column in them.
+- Rows that are done are left out next time. One that failed or was cut off may have done a part of its work, so it runs
+  again only when the user says so (`--again failed`). Write the script so that this is safe: look first what is there.
+- It stops after three failures in a row. Only one task runs at a time; another waits.
+
+Try it with one row and then three before you hand it over, and open its window once: `hand task open monthly-invoices`.
 
 ## What every script needs
 - `set -euo pipefail`: any failed command stops it. `hand` errors say whether input was sent.

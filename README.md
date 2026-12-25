@@ -12,6 +12,9 @@ shows when the agent is in control. One native program written in Rust; no Pytho
 ## What it does beyond clicking
 - `hand shortcuts`: the desktop's or an app's keyboard shortcuts, in the form `hand key` takes. It lists what is
   published through accessibility, accelerator files and the desktop's settings; apps that publish nothing show nothing.
+- `hand task add script.sh`: a saved task becomes a small app in the menu. Its window asks for this time's values, or takes a
+  whole table and does it row by row, with progress and a stop button. It goes on where it stopped, never does a row twice
+  by itself, and writes what came of each row into a results table.
 - `hand run --check ... -- script`: records each step, says whether the task worked, notifies (with a small chart only
   when a step failed or was unusually slow), and `hand report` builds an HTML page of the journey.
 - The blue glow means "hands off": it is on whenever the agent changes something on your screen, typing into a

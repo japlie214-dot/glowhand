@@ -9,7 +9,8 @@ pub struct Step { pub at: u64, pub cmd: String, pub what: String, pub ms: u64, p
 pub struct Run { pub id: String, pub name: String, pub status: String, pub ms: u64, pub steps: Vec<Step> }
 
 fn now_ms() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
-pub fn dir() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".local/state/glowhand/runs") }
+/// Where runs are written down. The rows of a table have a place of their own, so that they do not push out all others.
+pub fn dir() -> PathBuf { if let Some(d) = std::env::var_os("HAND_RUNS_DIR") { return d.into() } PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".local/state/glowhand/runs") }
 fn private(path: &Path) { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)); }
 fn append(path: &Path, line: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) { let _ = writeln!(f, "{line}"); private(path); }
@@ -183,6 +184,26 @@ fn watch_stop() {
     for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] { unsafe { libc::signal(s, on_stop as extern "C" fn(libc::c_int) as libc::sighandler_t) }; }
 }
 
+/// One saved task at a time: each command has the screen to itself, but two tasks that begin at the same minute would take turns
+/// step by step and work in each other's windows. A run inside another belongs to it.
+fn gate() -> R<Option<std::fs::File>> {
+    use std::os::fd::AsRawFd;
+    if std::env::var_os("HAND_RUN").is_some() { return Ok(None) }
+    let path = crate::glow::dir().join("run.lock");
+    let fail = |e: std::io::Error| Fail::new("INPUT_LOCK", "could not queue for the screen").found(e.to_string());
+    std::fs::create_dir_all(crate::glow::dir()).map_err(fail)?;
+    let f = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(fail)?;
+    let start = std::time::Instant::now();
+    let mut told = false;
+    while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if !told { eprintln!("WAITING for another task to finish"); told = true }
+        if STOP.load(std::sync::atomic::Ordering::SeqCst) != 0 { return Err(Fail::new("STOPPED", "stopped while it waited for another task; nothing was started")) }
+        if start.elapsed().as_secs() > 3600 { return Err(Fail::new("SCREEN_BUSY", "another task has been running for an hour; nothing was started").next("`hand runs` shows what ran; ask the user before stopping it")) }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Ok(Some(f))
+}
+
 /// Run to the end, passing on a stop request to it (and its children) and giving up after `limit` seconds.
 fn finish(mut c: std::process::Command, limit: Option<u64>) -> std::io::Result<i32> {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -190,6 +211,8 @@ fn finish(mut c: std::process::Command, limit: Option<u64>) -> std::io::Result<i
     // its own group so all of it can be stopped, except at a terminal, where it must still read the keyboard
     let grouped = unsafe { libc::isatty(0) } == 0;
     if grouped { c.process_group(0); }
+    // killed outright, this program cannot pass anything on: then the script is told by the system
+    unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }) };
     let mut child = c.spawn()?;
     let target = if grouped { -(child.id() as i32) } else { child.id() as i32 };
     let (start, mut asked) = (std::time::Instant::now(), None);
@@ -218,22 +241,24 @@ fn prune(folder: &Path, keep: usize) {
     }
 }
 
-/// `hand run [--name N] [--check CMD] [--check-timeout S] [--quiet] -- program args...`; returns the exit status to leave with.
+/// `hand run [--name N] [--check CMD] [--check-timeout S] [--limit S] [--quiet] -- program args...`; returns the exit status to leave with.
 pub fn run(args: &[String]) -> R<i32> {
-    let usage = || Fail::new("RUN_USAGE", "usage: hand run [--name NAME] [--check 'command'] [--quiet] -- program args").next("put the script to run after `--`");
+    let usage = || Fail::new("RUN_USAGE", "usage: hand run [--name NAME] [--check 'command'] [--limit SECONDS] [--quiet] -- program args").next("put the script to run after `--`");
     let split = args.iter().position(|a| a == "--").ok_or_else(usage)?;
     let (opts, cmd) = (&args[..split], &args[split + 1..]);
     let program = cmd.first().ok_or_else(usage)?;
-    let (mut name, mut check, mut quiet, mut limit) = (None, None, false, 120);
+    let (mut name, mut check, mut quiet, mut limit, mut longest) = (None, None, false, 120, None);
     let mut it = opts.iter();
     while let Some(o) = it.next() {
         match o.as_str() { "--name" => name = it.next().cloned(), "--check" => check = it.next().cloned(), "--quiet" => quiet = true,
-            "--check-timeout" => limit = it.next().and_then(|v| v.parse().ok()).ok_or_else(usage)?, _ => return Err(usage()) }
+            "--limit" => longest = Some(it.next().and_then(|v| v.parse().ok()).ok_or_else(usage)?), "--check-timeout" => limit = it.next().and_then(|v| v.parse().ok()).ok_or_else(usage)?, _ => return Err(usage()) }
     }
     let name: String = name.unwrap_or_else(|| Path::new(program).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "task".into()))
         .chars().map(|c| if c.is_control() { ' ' } else { c }).take(80).collect();
     let folder = dir();
     std::fs::create_dir_all(&folder).map_err(|e| Fail::new("CANNOT_RECORD", "could not create the runs folder").found(e.to_string()))?;
+    watch_stop();
+    let _gate = gate()?;
     let start = now_ms();
     let id = format!("{start}-{}", std::process::id());
     let log = folder.join(format!("{id}.jsonl"));
@@ -243,10 +268,9 @@ pub fn run(args: &[String]) -> R<i32> {
     let _ = std::fs::create_dir_all(&bin);
     if let Ok(me) = std::env::current_exe() { let _ = std::os::unix::fs::symlink(me, bin.join("hand")); }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    watch_stop();
     let mut script = std::process::Command::new(program);
     script.args(&cmd[1..]).env_remove("HAND_MCP").env("HAND_RUN", &log).env("PATH", &path);
-    let code = match finish(script, None) {
+    let code = match finish(script, longest) {
         Ok(code) => code,
         Err(e) => { eprintln!("ERROR PROGRAM_NOT_STARTED: {program}: {e}"); 127 }
     };
@@ -264,7 +288,7 @@ pub fn run(args: &[String]) -> R<i32> {
     let history = all();
     let Some(this) = history.iter().find(|r| r.id == id) else { return Ok(code) };
     let failed = this.steps.iter().filter(|s| s.code != "ok").count();
-    println!(r#"{{"run":{},"name":{},"status":{},"steps":{},"failed_steps":{failed},"ms":{ms}}}"#, quote(&id), quote(&name), quote(verdict), this.steps.len());
+    println!(r#"{{"run":{},"name":{},"status":{},"steps":{},"failed_steps":{failed},"ms":{ms}{}}}"#, quote(&id), quote(&name), quote(verdict), this.steps.len(), if checked == Some(false) { r#","why":"check""# } else { "" });
     if !quiet {
         let n = note(this, usual(this, &history));
         let picture = folder.join(format!("{id}-chart.png"));

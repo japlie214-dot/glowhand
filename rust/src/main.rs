@@ -22,6 +22,7 @@ mod screen;
 mod session;
 mod shortcuts;
 mod spots;
+mod tasks;
 mod term;
 mod view;
 mod x;
@@ -78,7 +79,10 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   key     --id ID --keys \"ctrl+s enter\"
   shortcuts [--id ID] [--match W]      keyboard shortcuts of the desktop, or of one app, in `key --keys` form
   hover   --id ID (--x N --y N | --match NAME)   point without clicking (tooltips, hover menus)
-  run     [--name N] [--check CMD] [--check-timeout S] [--quiet] -- script    record steps, check the result, notify
+  run     [--name N] [--check CMD] [--check-timeout S] [--limit S] [--quiet] -- script    record steps, check the result, notify
+  task    add FILE.sh | list | open NAME | remove NAME   a saved script as a small app: in the menu, with a window that asks
+  task    run NAME [QUESTION=ANSWER ...] [--table F.csv] [--again failed|all] [--plan]   without the window; a table goes row
+                                       by row, and the same command goes on where it stopped
   record  start [--name N] | wait | stop | list | show [ID] | draft [ID] [--out F] | forget ID|all
                                        watch the user do a task once, then draft a script that does it
   runs | report [--id RUN | --name N]  past runs; an HTML report of one
@@ -2317,6 +2321,7 @@ fn main() {
         Some("run") => match run::run(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
         Some("record") => record::command(&v[1..]),
         Some("__record") => record::watch(&v[1..]),
+        Some("task") => match tasks::command(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
         Some("report") => run::report(&v[1..]),
         Some("runs") => run::list(),
         Some("__notify") => { run::notify(&v[1..]); return }
@@ -2329,7 +2334,7 @@ fn main() {
             r
         }
         None | Some("help" | "--help" | "-h") => { println!("{HELP}"); return }
-        Some("mcp") => { mcp::run(); return }
+        Some("mcp") => { tasks::refresh_if_used(); mcp::run(); return }
         Some("screen") => match screen::run(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
         Some("firefox") => screen::firefox_command(&v[1..]).and_then(|a| match a { Some(a) => { glow::doing("open Firefox"); launch(&a) } None => Ok(()) }),
         Some("browser") => screen::browser_command(&v[1..]).and_then(|a| match a { Some(a) => { glow::doing("open the shared browser"); launch(&a) } None => Ok(()) }),
