@@ -69,6 +69,9 @@ Done in 0.22.0:
 - [x] A newcomer's try (another model, six jobs, no help): all done, 8 of 10. Put right from it: a name `tree` does not find leads to
       `look`; a save outside the home folder is told; leaving a dialog says nothing of a save; `type` with line breaks names `paste`;
       `fill` stands near the top of the guide; `doctor` says the version.
+- [x] Long output over MCP comes in pages, with `more` for the others. Claude Code moves a result of more than 25,000 tokens to a file
+      and cuts the middle out of an error of more than about 11,000 characters. So a page is counted in bytes (a token is never less
+      than one), smaller for errors and beside pictures, and a lower `MAX_MCP_OUTPUT_TOKENS` is kept to. `page` has no cut there.
 - [x] A table that was moved or copied shares its progress with the first one, known by its rows (`same_work` in `tasks.rs`). A table
       with other rows is other work, even when some are the same: next month's may well hold the same client.
 - `wait` says so when an app takes no questions (Tk, old X apps), so that nobody knows whether it is still at work.

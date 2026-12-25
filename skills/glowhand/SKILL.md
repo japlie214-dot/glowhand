@@ -13,6 +13,9 @@ back as pictures. Chain steps you are sure of in one call and print only what yo
 
     hand click --id "$W" --match New && hand wait --id "$W" && hand tree --id "$W" --compact --changes
 
+Long output comes in pages, and nothing is left out: the line `PAGE 1 of 3 ...` under it says how to get the next with the
+`more` tool. A command that failed shows its last page first, as the error stands there.
+
 Without that tool, use your own shell and write `<this skill's folder>/bin/hand` wherever this says `hand`.
 Shell variables last one call; the working directory carries over.
 

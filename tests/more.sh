@@ -42,7 +42,7 @@ ok "exec keeps the working directory"       'out=$( { echo "{\"jsonrpc\":\"2.0\"
 ok "exec stops a command that runs too long" 's=$(date +%s); out=$(mcp "sleep 30" 700); [[ $out == *"timed out"* ]] && [ $(($(date +%s)-s)) -lt 10 ]'
 ok "exec is not held by a background child" 's=$(date +%s); mcp "sleep 20 & echo started" >/dev/null; [ $(($(date +%s)-s)) -lt 10 ]'
 
-for c in cancel terminate kill eof pictures trap; do
+for c in cancel terminate kill eof pictures trap pages; do
   ok "MCP: $c" "timeout 40 /usr/bin/python3 $here/mcp_check.py $D $c"
 done
 

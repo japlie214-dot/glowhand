@@ -51,8 +51,8 @@ shows when the agent is in control. One native program written in Rust; no Pytho
 Both are the same program with the same guards.
 
 - **Command line** (the skill): lightest on context, and easy to script.
-- **MCP server** (`glowhand mcp`, stdio): for any MCP client, and screenshots come back as pictures. It has two
-  tools: `help`, and `exec`, which works like a coding agent's shell: a bash command with `hand` on its PATH, a timeout,
+- **MCP server** (`glowhand mcp`, stdio): for any MCP client, and screenshots come back as pictures. It has three
+  tools: `help`, `more` for the next page of a long output, which is never cut, and `exec`, which works like a coding agent's shell: a bash command with `hand` on its PATH, a timeout,
   background runs, a working directory that carries over. The model writes its own loops and filters, so only the
   result it prints costs tokens. The plugin registers it; by hand:
 

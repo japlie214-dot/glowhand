@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Talks to `hand mcp` as a client that stays connected. usage: mcp_check.py HAND CASE; exit 0 = passed."""
-import base64, json, os, select, subprocess, sys, time
+import base64, json, os, re, select, subprocess, sys, time
 
 hand, case = sys.argv[1], sys.argv[2]
 server = subprocess.Popen([hand, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
@@ -69,6 +69,27 @@ elif case == "trap":
     assert reply(1, "trap 'echo bye' EXIT; cd /usr/share")[0]["text"] == "bye"
     assert reply(2, "pwd")[0]["text"] == "/usr/share"
     assert reply(3, "echo a \\")[0]["text"] == "a"
+elif case == "pages":
+    def more(output, page):
+        send("tools/call", 90, name="more", arguments=dict(output=output, page=page)); return recv()["result"]
+    def whole(command, failed=False):
+        """Reads every page the way an agent would, and puts them together."""
+        run(1, command); r = recv()["result"]; text = r["content"][0]["text"]
+        assert r["isError"] == failed and len(text.encode()) < (10_000 if failed else 25_000), len(text)
+        note = re.search(r"\nPAGE (\d+) of (\d+), lines \d+ to \d+ of \d+\. For .* output (\d+), page", text); assert note, text[-300:]
+        assert int(note[1]) == (int(note[2]) if failed else 1), "a failure shows its end first"
+        got = [more(int(note[3]), n + 1) for n in range(int(note[2]))]
+        assert all(len(g["content"][0]["text"].encode()) < 25_000 and not g["isError"] for g in got)
+        return "\n".join(g["content"][0]["text"].rsplit("\nPAGE ", 1)[0] for g in got), int(note[3]), int(note[2])
+    want = "\n".join(f"line {n}" for n in range(1, 20001))
+    text, id, count = whole("seq -f 'line %.0f' 20000"); assert text == want
+    assert whole("seq -f 'line %.0f' 20000; exit 3", True)[0] == want
+    ja = "\u753b\u9762\u3092\u898b\u308b"
+    assert whole("for i in $(seq 4000); do echo %s; done" % ja)[0] == "\n".join([ja] * 4000)
+    assert more(id, count + 1)["isError"] and "NO_SUCH_PAGE" in more(id, count + 1)["content"][0]["text"] and "NO_SUCH_OUTPUT" in more(999, 1)["content"][0]["text"]
+    both = reply(5, "hand shot --region 0,0,200,100; seq 20000")
+    assert both[1]["type"] == "image" and len(both[0]["text"]) < 9_000 and "PAGE 1 of" in both[0]["text"]
+    assert "PAGE" not in reply(6, "seq 100")[0]["text"]
 else:
     sys.exit("unknown case")
 server.kill()

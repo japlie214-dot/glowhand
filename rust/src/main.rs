@@ -1940,7 +1940,7 @@ fn dispatch(a: &Args) -> R<()> {
                 let _ = glow::stamp("until", glow::LINGER);
                 return r;
             }
-            return page::run(port, tab, if a.get("max").is_some() { a.num("max")?.max(0) as usize } else { 8000 }, a.get("full").is_none());
+            return page::run(port, tab, if a.get("max").is_some() { a.num("max")?.max(0) as usize } else if std::env::var_os("HAND_MCP").is_some() { usize::MAX /* it comes in pages there */ } else { 8000 }, a.get("full").is_none());
         }
         // the person's keyboard is not used, but what they see changes, and typing of theirs could mix with it
         "send" => {
