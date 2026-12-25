@@ -95,7 +95,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   focus | maximize | unmaximize | minimize | close  --id ID
   fullscreen --id ID [--off]
   workspace --to N
-After click, press, key and type a line says what it did: OPENED, CLOSED, CHANGED x,y,w,h, NO_CHANGE, or BUSY (not taken yet: wait, do not repeat).
+After click, press, key and type a line says what it did: OPENED, CLOSED, CHANGED x,y,w,h, NO_CHANGE, or BUSY (it does not answer yet: wait, do not repeat).
 A window may be given as --title TEXT instead of --id: part of its title, or its app where no title fits.";
 
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
@@ -108,6 +108,11 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
     ("move", &["id", "title", "x", "y", "width", "height"]), ("focus", &["id", "title"]),
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
+
+/// A word as a shell takes it back unchanged.
+fn shell_word(w: &str) -> String {
+    if !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || "-_./:=,+@%".contains(c)) { w.into() } else { format!("'{}'", w.replace('\'', "'\\''")) }
+}
 
 struct Args { cmd: String, opt: HashMap<String, String> }
 
@@ -128,7 +133,8 @@ impl Args {
                 let mut f = Fail::new("UNKNOWN_OPTION", format!("{cmd} does not take {:?}", v[i]));
                 // a bare word: say which option it was probably meant for, as a line that works
                 if let Some(o) = ["match", "text", "keys", "to"].iter().find(|o| !v[i].starts_with('-') && allowed.contains(o) && !v.iter().any(|w| w.strip_prefix("--") == Some(o))) {
-                    f = f.next(format!("say what it is: {cmd} --{o} {:?}", v[i]));
+                    let line: Vec<String> = v[..i].iter().chain([&format!("--{o}")]).chain(&v[i..]).map(|w| shell_word(w)).collect();
+                    f = f.next(format!("say what it is: hand {}", line.join(" ")));
                 }
                 return Err(usage(f.found(format!("options for {cmd}: {}", allowed.iter().map(|a| format!("--{a}")).collect::<Vec<_>>().join(" ")))));
             };
@@ -1590,7 +1596,7 @@ fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
     let (mut ping, start) = (s.ping(w), std::time::Instant::now());
     // the window answers for itself; the page in it is asked only when it matters, as that takes a little longer
     let mut page: Option<Option<page::Question>> = None;
-    // An app that has not got to the input yet is given longer; one that has shows what it did within 0.4 s. A change does
+    // An app that does not answer is given longer; one that does shows what it did within 0.4 s. A change does
     // not end this while the app is still busy: a browser moves something in its own bar long before the page is done.
     // It is asked twice then: an app may show something first and begin its work a moment later.
     let (mut until, mut shown, mut again) = (QUICK_MS, None, false);
@@ -1622,9 +1628,9 @@ fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
     let boxes = changes(&after);
     if moved(&after) { println!("CHANGED the window is now at {}", after.area.text()) }
     else if !boxes.is_empty() { say_boxes(&boxes, &after) }
-    else if new.is_empty() && still_busy { println!("BUSY the app{} does not answer after {} s, so it has not got to this input: do not send it again; `wait --id {w}`, then look", if ping.is_some_and(|mut p| p.silent()) { "" } else { ", or the page in it," }, start.elapsed().as_secs()); return true }
+    else if new.is_empty() && still_busy { println!("BUSY {} not answered for {} s since this input, so what it did is not known yet: do not send it again; `hand wait --id {w}`, then look", if ping.is_some_and(|mut p| p.silent()) { "the app has" } else { "the page in this window has" }, start.elapsed().as_secs()); return true }
     else if new.is_empty() { println!("NO_CHANGE seen so far: a slow app may need `wait`, else look before trying again"); return false }
-    if still_busy { println!("BUSY and it is still at work, so more may change: `wait --id {w}`") }
+    if still_busy { println!("BUSY it does not answer yet, so more may change: `hand wait --id {w}`") }
     true
 }
 
@@ -1685,6 +1691,22 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
             // a text cursor blinking is a window at rest
             let blinks = now != last && events == seen && { let n = look(s, w); let d = match (&sight, &n) { (Some(a), Some(b)) => difference(a, b), _ => vec![] }; sight = n; d.len() == 1 && is_caret(&d[0]) };
             if (now == last || blinks) && events == seen { same += 1; last = now } else { same = 0; changed = true; last = now; seen = events }
+            // a frozen window does not move either: at rest is only one that answers
+            if same >= 4 {
+                let (mut ping, page, asked) = (s.ping(w), page::Question::ask(s.pid(w), &s.title(w)), std::time::Instant::now());
+                let mut busy = || (ping.as_mut().is_some_and(|p| p.silent()), page.as_ref().is_some_and(|q| q.silent()));
+                while busy() != (false, false) && asked.elapsed().as_millis() < 100 { sleep(5) }
+                if busy() != (false, false) {
+                    // a page may also be held by a message box, for as long as nobody answers that: this is not waited out
+                    while (busy().0 || busy().1 && (asked.elapsed().as_millis() as u64) < BUSY_MS) && start.elapsed().as_secs() < limit { sleep(50) }
+                    if busy().0 {
+                        return Err(Fail::new("WAIT_TIMEOUT", format!("the app still does not answer after {limit} s")).next("it is busy or hangs: wait longer with --timeout, or tell the user"));
+                    }
+                    if !busy().1 { same = 0; continue }
+                    println!("BUSY nothing moves, but the page in this window has not answered for {} s: it is at work, or a message box in it waits for an answer. Look with `hand shot --id {w}`", asked.elapsed().as_secs());
+                    return Ok(());
+                }
+            }
             if same >= 4 { println!("SETTLED after {} ms ({})", start.elapsed().as_millis(), if changed { "it changed, then stopped" } else { "nothing moved" }); say_changed(s, w, before); return Ok(()) }
         }
     }

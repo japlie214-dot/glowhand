@@ -115,8 +115,8 @@ only when you need the text on a window: it can be ten times longer.
 - Start menu: click its taskbar button, then `type` into the menu window `windows` lists.
 - If `launch` prints `ALSO OPENED`, deal with that dialog first.
 - `click`, `press`, `key` and `type` end with what could be seen within half a second: `OPENED` (a window or menu, with its
-  id), `CLOSED`, `CHANGED x,y,w,h`, or `NO_CHANGE`. Use `wait` as well when the app needs longer. `BUSY` means the app has not
-  taken the input yet: `wait`, do not send it again.
+  id), `CLOSED`, `CHANGED x,y,w,h`, or `NO_CHANGE`. Use `wait` as well when the app needs longer. `BUSY` means the app does
+  not answer yet, so nobody knows what the input did: `wait`, do not send it again.
   After a copy: `COPIED` and what is on the clipboard now. After a save: `WRITTEN` and the file, or a
   `NOTE` when no file was seen or it may be another program's: check then.
 

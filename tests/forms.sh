@@ -21,7 +21,9 @@ for kit in gtk3 gtk4; do
   ok "$kit: a missing field stops it, and it tells what was done" 'grep -q CONTROL_NOT_FOUND <<<"$out" && grep -q "filled before it: \"Subscribe\"" <<<"$out"'
   out=$($D fill --id $W "Name=Å = b" --press "Save draft" "Subscribe=yes" 2>&1); sleep 0.3
   ok "$kit: the same without --field before each"          'grep -q "FILLED 2 fields" <<<"$out" && [ "$(tail -1 $log)" = "save Å = b" ] || { echo "$out"; tail -2 $log; false; }'
-  ok "$kit: a bare word is answered with the line to use"  '[[ $($D click --id $W Subscribe 2>&1) == *UNKNOWN_OPTION*"click --match \"Subscribe\""* ]]'
+  ok "$kit: a bare word is answered with the line to use"  '[[ $($D click --id $W Subscribe 2>&1) == *UNKNOWN_OPTION*"hand click --id $W --match Subscribe"* ]]'
+  line=$($D click --id $W "Save draft" 2>&1 | sed -n "s/.*say what it is: hand //p"); n=$(grep -c "^save" $log); eval "$D $line" >/dev/null 2>&1; sleep 0.3
+  ok "$kit: and that line works as it is"                  '[ "$(grep -c "^save" $log)" = $((n + 1)) ] || { echo "$line"; false; }'
   kill $p; wait $p 2>/dev/null
 done
 /usr/bin/python3 "$F" tk form-tk tk.log & p=$!; W=$(win form-tk); sleep 0.5

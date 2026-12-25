@@ -25,7 +25,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.18.4 | Varied tests (GTK3, GTK4, Tk, xedit; random theme, scale, screen, keyboard, text); GTK4 buttons by name; small text on dark Tk read; recorder names menu clicks right and files closings after their click on a busy computer |
 | 0.19.0 | `look`: everything clickable in any app as one numbered list, from its controls, the picture and the words; `click --seen`; icons keep the names they are given; `fill` a form in one call; `notes` on an app; `wait --text` in apps that report nothing; buttons without a name are listed; STUCK notice; `begin` lists what is on the screen; fields and switches go by the label beside them; a row by its first line; `scroll --to WORDS`; recorded icons are found by their looks (`--like`); reading no longer chokes a busy computer; typing waits for editors that open slowly; empty cells of a sheet are one `grid`; `fill` in web pages and from the picture alone, every kind of field; `scroll --to` reads while it scrolls on, also in lists that load more, and jumps through sorted ones; says what a copy copied and which file a save wrote; `--pic X,Y`, a point as it is on the last picture; windows that do not say their process are no longer taken for one app; a command read through a pipe no longer hangs |
 | 0.19.1 | `scroll --to` jumps in windows with a side bar too: only the part of the window that moved counts as the list |
-| 0.20.0 | BUSY instead of NO_CHANGE while an app, or the page in a browser with a DevTools port, has not taken the input; `wait --notification`; `fill` without `--field` before each, and an error that names the option a bare word was meant for; a killed `page` no longer leaves Firefox held; the build keeps the home path out of the program |
+| 0.20.0 | BUSY instead of NO_CHANGE while an app, or the page in a browser with a DevTools port, does not answer after an input, and `wait` calls only what answers settled; `wait --notification`; `fill` without `--field` before each, and an error that names the option a bare word was meant for; a killed `page` no longer leaves Firefox held; the build keeps the home path out of the program |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -74,7 +74,9 @@ Not verified:
 windows stay silent until they are done, but Helium and kitty answered within 2 ms while the page or the program inside was
 busy for 1.5 s. So an answer is never taken for "done". Tk, xedit and xcalc take no pings and keep the old way. When nothing
 shows after 0.2 s, the page is asked too (`Runtime.evaluate` of `1`), if the window's own process was started with a DevTools port.
-Only tabs whose title is in the window's title are asked. Waiting ends after 5 s.
+Only tabs whose title is in the window's title are asked. Waiting ends 5 s after the input.
+Silence says that the app does not answer, not whether it has the input already. `wait` asks as well before it says SETTLED, as a frozen
+window does not move either (found by the audit of the first version).
 A change does not end the wait while the app is busy, and after a change it is asked once more: on the real screen Helium moved
 something in its own bar while the page was still working, and that was reported as the result. At most 2.5 s are spent on this. Test: `tests/slow.sh`.
 

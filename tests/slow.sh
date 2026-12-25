@@ -13,8 +13,12 @@ for kit in gtk3 gtk4; do
   ok "$kit: a key without effect is still said at once"   '[[ $out == *NO_CHANGE* && $t -lt 2500 ]] || { echo "$t ms: $out"; false; }'
   kill $p; wait $p 2>/dev/null
 done
-start gtk3 9; out=$($D key --id "$W" --keys a 2>&1)
+start gtk3 8; out=$($D key --id "$W" --keys a 2>&1)
 ok "one that hangs is called busy, not unchanged"         '[[ $out == *BUSY* && $out != *NO_CHANGE* ]] || { echo "$out"; false; }'
+out=$($D wait --id "$W" 2>&1); now=$($D tree --id "$W" --match done 2>&1)
+ok "waiting then ends when it is done, not before"        '[[ $out == *SETTLED* && $now == *done* ]] || { echo "$out"; echo "$now"; false; }'
+$D key --id "$W" --keys a >/dev/null; out=$($D wait --id "$W" --timeout 2 2>&1)
+ok "still frozen at the end of the time: that is said"    '[[ $out == *WAIT_TIMEOUT*"does not answer"* && $out != *SETTLED* ]] || { echo "$out"; false; }'
 kill $p; wait $p 2>/dev/null
 # Tk takes no questions: nothing is claimed about it, and it does not cost more time than before
 start tk 2; t=$(ms); out=$($D key --id "$W" --keys a 2>&1); t=$(($(ms) - t))
@@ -31,7 +35,7 @@ fi
 # the page in a browser: the window answers for itself, so the page is asked too, when the browser has a DevTools port
 for b in helium chromium google-chrome brave-browser microsoft-edge vivaldi; do real=$(command -v $b) && break; done
 if [ -n "$real" ]; then
-  for t in busy other; do echo "<title>$t page</title><h1 id=h>ready</h1><script>onkeydown=e=>{if(e.key=='b'){document.body.style.borderTop='40px solid #888';setTimeout(()=>{const t=Date.now();while(Date.now()-t<1800);document.title='busy page finished'},60)}if(e.key=='a'){const t=Date.now();while(Date.now()-t<1800);h.textContent='done, and much longer'}}</script>" > $t.html; done
+  for t in busy other; do echo "<title>$t page</title><h1 id=h>ready</h1><script>onkeydown=e=>{if(e.key=='m')alert('hello');if(e.key=='b'){document.body.style.borderTop='40px solid #888';setTimeout(()=>{const t=Date.now();while(Date.now()-t<1800);document.title='busy page finished'},60)}if(e.key=='a'){const t=Date.now();while(Date.now()-t<1800);h.textContent='done, and much longer'}}</script>" > $t.html; done
   port=$((20000 + RANDOM % 20000))
   "$real" --no-first-run --password-store=basic --user-data-dir="$tmp/prof" --remote-debugging-port=$port "file://$tmp/other.html" "file://$tmp/busy.html" >/dev/null 2>&1 & p=$!
   W=$($D find --title "page" --timeout 25); $D wait --id "$W" >/dev/null; sleep 1
@@ -40,8 +44,11 @@ if [ -n "$real" ]; then
   # something in the page moves at once, and it is done much later: the first change is not the end of it
   out=$($D key --id "$W" --keys b 2>&1); now=$(xprop -id "$W" _NET_WM_NAME)
   ok "a change elsewhere does not end the wait for the page" '[[ $now == *finished* ]] || { echo "$now"; false; }'
+  $D wait --id "$W" >/dev/null; sleep 1; $D wait --id "$W" >/dev/null   # its own bar moves a little longer
   t=$(ms); out=$($D key --id "$W" --keys F8 2>&1); t=$(($(ms) - t))
   ok "in an idle page, no effect is still said at once"    '[[ $out == *NO_CHANGE* && $t -lt 2500 ]] || { echo "$t ms: $out"; false; }'
+  $D key --id "$W" --keys m >/dev/null; sleep 1; t=$(ms); out=$($D wait --id "$W" 2>&1); t=$(($(ms) - t))
+  ok "a message box in the page is not waited out"         '[[ $out == *"message box"* && $t -lt 8500 ]] || { echo "$t ms: $out"; false; }'
   kill $p; wait $p 2>/dev/null
   # without the port nothing can be asked, and nothing is claimed
   "$real" --no-first-run --password-store=basic --user-data-dir="$tmp/prof2" "file://$tmp/busy.html" >/dev/null 2>&1 & p=$!

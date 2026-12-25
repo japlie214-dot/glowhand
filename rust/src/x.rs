@@ -20,7 +20,7 @@ impl Rect {
 pub struct X { pub c: RustConnection, pub root: Window, pub screen: usize }
 
 /// A question to a window, "are you still there?" (`_NET_WM_PING`), put behind the input just sent.
-/// Silence is proof that its program has not got to that input yet. An answer proves nothing: a browser or a terminal
+/// Silence is proof that its program is not done with that input yet, or has not even got to it. An answer proves nothing: a browser or a terminal
 /// answers at once while the page or the program inside it is still busy.
 pub struct Ping { c: RustConnection, root: Window, asks: Window, says: [u32; 2], answered: bool }
 impl Ping {

@@ -29,7 +29,7 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   icons get a number, can be given a name, and are found again by their look.
 - `hand fill "Name=Ann" "Subscribe=on"` fills a whole form in one command, web pages and apps that report
   nothing included, and says what each field holds afterwards.
-- It says when an app is too busy to have taken a key or a click yet, instead of "nothing happened".
+- When an app is too busy to answer after a key or a click, it says so instead of "nothing happened", and `hand wait` waits until it answers.
 - `hand wait --notification "finished"` waits until an app tells the desktop something with that word.
 - `hand scroll --to "Part 117"` goes to a line of a long list, also one that loads more as it is scrolled.
 - After ctrl+c it says what was copied, and after ctrl+s which file was written. So the agent sees the beginning of what it
