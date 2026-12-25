@@ -202,7 +202,7 @@ fn call(params: Option<&J>, request: &str) -> String {
     let args = params.and_then(|p| p.get("arguments"));
     match params.and_then(|p| p.get("name")).and_then(J::str) {
         Some("exec") => {}
-        Some("help") => return match paged(help(args.and_then(|a| a.get("topic")).and_then(J::str)), number(), PAGE, false) { Ok(t) => answer(&[text_item(&t)], false), Err(e) => fail(format!("could not keep the guide: {e}")) },
+        Some("help") => return match paged(help(args.and_then(|a| a.get("topic")).and_then(J::str)), number(), PAGE, false) { Ok(t) => answer(&[text_item(&t)], false), Err(e) => fail(format!("ERROR GUIDE_NOT_KEPT: the guide has more than one page, and they could not be kept: {e}. Next: free some space in {}, or read it with `hand help` in `exec`", crate::glow::dir().display())) },
         Some("more") => return match more(args) { Ok(t) => answer(&[text_item(&t)], false), Err(e) => fail(e) },
         _ => return fail("the tools are `exec`, `more` and `help`".into()),
     }
