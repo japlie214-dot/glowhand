@@ -12,6 +12,8 @@ shows when the agent is in control. One native program written in Rust; no Pytho
 ## What it does beyond clicking
 - `hand shortcuts`: the desktop's or an app's keyboard shortcuts, in the form `hand key` takes. It lists what is
   published through accessibility, accelerator files and the desktop's settings; apps that publish nothing show nothing.
+- You can follow it. What is used is scrolled into view and framed first, the pointer travels instead of jumping, text is
+  typed where you can read it, and when you take the mouse it stops. The same on every screen; `hand pace quick` turns it off.
 - `hand task add script.sh`: a saved task becomes a small app in the menu. Its window asks for this time's values, or takes a
   whole table and does it row by row, with progress and a stop button. It goes on where it stopped, never does a row twice
   by itself, and writes what came of each row into a results table.

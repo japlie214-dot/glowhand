@@ -1,0 +1,46 @@
+#!/bin/bash
+# Work that can be followed: what is used comes into view, the pointer travels, text is typed. tests/virtual.sh tests/follow.sh
+. "$(dirname "$(readlink -f "$0")")/lib.sh"
+unset HAND_PACE; $D begin >/dev/null
+for kit in gtk3 gtk4; do
+  /usr/bin/python3 "$here/follow.py" $kit $kit.log 2>/dev/null & p=$!; W=$($D find --title follow-$kit --timeout 15); $D wait --id "$W" >/dev/null
+  $D fill --id "$W" "Field 2=hello there" > out 2>&1; r=$?
+  ok "$kit: a field is typed in letter by letter"           '[ $r = 0 ] && [ "$(grep -c " text 2 " $kit.log)" -ge 10 ] && grep -q "hello there" $kit.log || { cat out $kit.log; false; }'
+  $D fill --id "$W" "Field 22=far below" > out 2>&1; r=$?
+  ok "$kit: one far below is scrolled to before a letter"   '[ $r = 0 ] && [ "$(grep -m1 " text 22 " $kit.log | awk "{print \$6}")" -gt 100 ] && grep " text 22 " $kit.log | grep -q "far below" || { cat out; tail -3 $kit.log; false; }'
+  $D fill --id "$W" "Field 1=top" "Field 20=low" > out 2>&1
+  ok "$kit: what was scrolled away again is still read back" 'grep -q "FILLED 2" out || { cat out; false; }'
+  $D fill --id "$W" "Field 22=$(printf 'long %.0s' $(seq 80))" > out 2>&1; r=$?
+  ok "$kit: a long text comes at once"                      '[ $r = 0 ] && [ "$(grep -c " text 22 " $kit.log)" -lt 30 ] || { cat out; false; }'
+  $D click --id "$W" --match "Hold me" --hold 6 --until "Unlocked" > out 2>&1; r=$?
+  ok "$kit: a button is held until something comes"         '[ $r = 0 ] && grep -qE "HELD (0\.[89]|[1-3]\.)" out || { cat out; false; }'
+  kill $p; wait $p 2>/dev/null
+done
+python=$(command -v python3); /usr/bin/python3 -c 'import tkinter' 2>/dev/null && python=/usr/bin/python3
+$python "$here/follow.py" tk tk.log & p=$!; W=$($D find --title follow-tk --timeout 15); $D wait --id "$W" >/dev/null
+read -r x y < <($D windows | awk -F'\t' -v w="$W" '$1==w{split($2,a,/[ ,x]/); print a[1], a[2]}')
+moves(){ grep -c motion tk.log; }
+$D click --id "$W" --at 40,40 >/dev/null; : > tk.log; $D click --id "$W" --at 600,400 >/dev/null; sleep 0.2
+ok "the pointer travels to a click, and rests there"        '[ "$(moves)" -ge 10 ] && awk "/motion/{m=\$1} /down/{exit !(\$1-m>=0.1)}" tk.log || { cat tk.log; false; }'
+: > tk.log; $D drag --id "$W" --at 600,400 --by -500,-300 >/dev/null; sleep 0.2
+ok "and it carries a drag along"                            '[ "$(awk "/down/{d=1} /up/{d=0} d&&/motion/{n++} END{print n+0}" tk.log)" -ge 15 ] || { cat tk.log; false; }'
+# the person takes the mouse on the way
+: > tk.log; (sleep 0.05; for _ in $(seq 40); do xdotool mousemove_relative -- 37 5; sleep 0.04; done) & m=$!
+$D click --id "$W" --at 650,450 > out 2>&1; r=$?; wait $m
+ok "the person moves the mouse: nothing is pressed"         '[ $r != 0 ] && grep -q POINTER_MOVED out && ! grep -q down tk.log || { cat out tk.log; false; }'
+$D click --id "$W" --at 40,40 >/dev/null; : > tk.log; HAND_PACE=quick $D click --id "$W" --at 600,400 >/dev/null; sleep 0.2
+ok "quick: straight there"                                  '[ "$(moves)" -le 3 ] && grep -q down tk.log || { cat tk.log; false; }'
+$D pace quick >/dev/null; a=$($D pace); $D pace calm >/dev/null; b=$($D pace); out=$($D pace fast 2>&1)
+ok "the pace is kept"                                       '[ "$a" = "PACE quick" ] && [ "$b" = "PACE calm" ] && [[ $out == *PACE_USAGE* ]]'
+kill $p; wait $p 2>/dev/null
+for b in helium chromium google-chrome brave-browser microsoft-edge vivaldi; do real=$(command -v $b) && break; done
+if [ -n "$real" ]; then
+  cat > far.html <<'H'
+<!doctype html><title>start</title><body><label>Top <input id=a></label><div style="height:3000px"></div><label>Deep <input id=b></label><div style="height:900px"></div>
+<script>let s=0,k=0;addEventListener('scroll',()=>s++);b.oninput=()=>{k++;document.title=`typed ${k} steps ${s} seen ${b.getBoundingClientRect().top>0&&b.getBoundingClientRect().bottom<innerHeight} ${b.value}.`}</script>
+H
+  $D browser "file://$PWD/far.html" >/dev/null 2>&1; for _ in $(seq 40); do $D page 2>/dev/null | grep -q Deep && break; sleep 0.3; done
+  $D page --into Deep --type "hello deep" > out 2>&1; sleep 0.5; t=$($D windows | grep -o "typed .*\." )
+  ok "a web page scrolls to the field, and is typed in"     '[[ $t =~ typed\ 10\ steps\ ([0-9]+)\ seen\ true\ hello\ deep ]] && [ "${BASH_REMATCH[1]}" -ge 4 ] || { cat out; echo "$t"; false; }'
+else echo "SKIP  a web page (no Chromium-based browser is installed)"; fi
+echo "$pass passed, $fail failed"; [ $fail = 0 ]

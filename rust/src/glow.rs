@@ -50,6 +50,16 @@ pub fn ripple(x: i32, y: i32) {
     let tmp = dir().join(format!("ripple.{}", std::process::id()));
     if fs::write(&tmp, format!("{x} {y}")).is_ok() { let _ = fs::rename(tmp, dir().join("ripple")); }
 }
+/// Frames what is about to be used. False when no glow is on, so that nobody is shown anything.
+pub fn frame(r: &crate::x::Rect) -> bool {
+    if !running("until") && !held() { return false }
+    let tmp = dir().join(format!("frame.{}", std::process::id()));
+    fs::write(&tmp, format!("{} {} {} {}", r.x, r.y, r.w, r.h)).and_then(|_| fs::rename(tmp, dir().join("frame"))).is_ok()
+}
+/// Takes the frame away again: once something is pressed it would only cover what comes of it.
+pub fn unframe() { let _ = fs::remove_file(dir().join("frame")); }
+/// A frame stays no longer than this, whatever becomes of the command that asked for it.
+const FRAME_MS: u128 = 3000;
 const RIPPLE_MS: f64 = 450.0;
 
 /// One frame of the ripple, `t` from 0 to 1: a ring that grows and fades, round a dot that fades sooner.
@@ -285,7 +295,38 @@ pub fn run() -> R<()> {
     let like = x(c.generate_id(), "drawing the ripple")?;
     x(c.create_pixmap(depth, like, s.root, 1, 1), "drawing the ripple")?;
     x(c.create_gc(gc, like, &CreateGCAux::new()), "drawing the ripple")?;
+    // the frame round what is being used: (window, what was asked, when it began)
+    let mut frame: Option<(Window, String, std::time::Instant)> = None;
+    unframe();
     while now() < deadline() {
+        let asked = fs::read_to_string(dir().join("frame")).unwrap_or_default();
+        if frame.as_ref().is_some_and(|f| f.1 != asked || f.2.elapsed().as_millis() > FRAME_MS) {
+            if let Some((w, was, _)) = frame.take() { let _ = c.destroy_window(w); if was == asked { unframe() } }
+            let _ = c.flush();
+        }
+        else if frame.is_none() && !asked.is_empty() {
+            let place: Vec<i32> = asked.split(' ').filter_map(|n| n.parse().ok()).collect();
+            if let (&[px, py, pw, ph], Ok(win)) = (&place[..], c.generate_id()) {
+                // a little outside, so that nothing of it is covered; cut out by its shape, so it needs no compositor
+                let t = (middle.2 / 700).clamp(2, 5);
+                let (fw, fh) = ((pw + 4 * t).clamp(8, 16000), (ph + 4 * t).clamp(8, 16000));
+                let bar = |x: i32, y: i32, w: i32, h: i32| Rectangle { x: x as i16, y: y as i16, width: w as u16, height: h as u16 };
+                let blue = 0xff00_0000 | (RGB.0 as u32) << 16 | (RGB.1 as u32) << 8 | RGB.2 as u32;
+                let aux = CreateWindowAux::new().override_redirect(1).border_pixel(0).colormap(cmap).background_pixel(blue);
+                let made = c.create_window(depth, win, s.root, (px - 2 * t) as i16, (py - 2 * t) as i16, fw as u16, fh as u16, 0, WindowClass::INPUT_OUTPUT, visual, &aux).is_ok()
+                    && c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, TITLE.as_bytes()).is_ok()
+                    && c.shape_rectangles(shape::SO::SET, shape::SK::BOUNDING, ClipOrdering::UNSORTED, win, 0, 0, &[bar(0, 0, fw, t), bar(0, fh - t, fw, t), bar(0, 0, t, fh), bar(fw - t, 0, t, fh)]).is_ok()
+                    && c.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, &[]).is_ok();
+                if made { frame = Some((win, asked, std::time::Instant::now())) }
+            } else { unframe() }
+        }
+        if let Some((w, _, _)) = &frame {
+            if let Some(_capture) = capture_lock(false) {
+                let _ = c.map_window(*w);
+                let _ = c.configure_window(*w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+                let _ = c.get_input_focus().ok().and_then(|c| c.reply().ok());
+            }
+        }
         // a click asked for a ripple; without a compositor it would be a solid square, so there is none
         if let Ok(at) = fs::read_to_string(dir().join("ripple")) {
             let _ = fs::remove_file(dir().join("ripple"));
@@ -354,7 +395,7 @@ pub fn run() -> R<()> {
             }
         }
         let _ = c.flush();
-        sleep(if cooling { 50 } else { 100 });
+        sleep(if cooling || frame.is_some() { 50 } else { 100 });
     }
     Ok(())
 }

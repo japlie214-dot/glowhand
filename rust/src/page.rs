@@ -480,7 +480,10 @@ const FOCUS: &str = r#"((WANT, NTH) => {
   const fit = whole.length ? whole : part.length ? part : want === 'editor' ? (eds => eds.some(e => !e.framed) ? eds.filter(e => !e.framed) : eds)(fields.filter(editor)) : [];
   if (NTH > 0 && NTH <= fit.length) fit.splice(0, fit.length, fit[NTH - 1]);
   if (fit.length !== 1) return JSON.stringify({ found: fit.length, names: (fit.length ? fit : fields).slice(0, 20).map(name) });
-  const e = fit[0]; e.scrollIntoView({ block: 'nearest' }); e.focus();
+  const e = fit[0], r = e.getBoundingClientRect(), away = r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth;
+  // a tab in the background draws nothing, and would never get there
+  if (CALM && away && !e.framed && document.visibilityState === 'visible') { e.scrollIntoView({ block: 'center', behavior: 'smooth' }); e.focus({ preventScroll: true }); return JSON.stringify({ found: 1, moving: true }) }
+  e.scrollIntoView({ block: 'nearest' }); e.focus();
   return JSON.stringify({ found: 1 });
 })"#;
 
@@ -638,7 +641,8 @@ pub fn act(port: u16, tab: Option<usize>, into: Option<&str>, nth: usize, text: 
     // the tab behaves as focused, so focus handlers and the caret work while the window is in the background
     if !firefox { let _ = t.call("Emulation.setFocusEmulationEnabled", r#"{"enabled":true}"#)?; }
     if let Some(want) = into {
-        let r = t.script(&format!("{}({}, {nth})", FOCUS.replace("NAME", NAME), quote(want)))?;
+        let r = t.script(&format!("{}({}, {nth})", FOCUS.replace("NAME", NAME).replace("CALM", if crate::follow::calm() { "true" } else { "false" }), quote(want)))?;
+        if matches!(r.get("moving"), Some(J::Bool(true))) { std::thread::sleep(Duration::from_millis(900)) }
         let names = r.get("names").and_then(J::arr).unwrap_or_default().iter().filter_map(J::str).map(|n| format!("{n:?}")).collect::<Vec<_>>().join(", ");
         match r.get("found") {
             Some(J::Num(n)) if *n == 1.0 => {}
@@ -663,7 +667,14 @@ pub fn act(port: u16, tab: Option<usize>, into: Option<&str>, nth: usize, text: 
     if let Some(text) = text {
         if text.contains('\n') && !f.lines { return Err(Fail::new("ONE_LINE_FIELD", format!("the focused {} holds one line, and the text has more, so nothing was typed", f.what)).next("type one line, and press enter with --keys if that is wanted")) }
         if firefox { t.firefox_keys(&text_actions(text))?.map_err(|e| failed(e).next("the field may have changed"))? }
-        else { t.call("Input.insertText", &format!(r#"{{"text":{}}}"#, quote(text)))?.map_err(|e| failed(e).next("the field may have changed"))?; }
+        else {
+            // letter by letter where it can be followed; a long text, or one with letters made of several signs, at once
+            let letters: Vec<String> = if crate::follow::calm() && text.is_ascii() && text.len() <= crate::follow::TYPED { text.chars().map(String::from).collect() } else { vec![text.to_string()] };
+            for l in &letters {
+                t.call("Input.insertText", &format!(r#"{{"text":{}}}"#, quote(l)))?.map_err(|e| failed(e).next("the field may have changed"))?;
+                if letters.len() > 1 { std::thread::sleep(Duration::from_millis(crate::follow::letter_ms(letters.len()))) }
+            }
+        }
         let n = text.chars().count();
         let typed = format!("TYPED {n} character{} into the {}", if n == 1 { "" } else { "s" }, f.what);
         if f.kind != "field" {

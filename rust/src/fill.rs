@@ -1,7 +1,7 @@
 //! `fill`: a whole form in one call. Each field is found by its name and written the way its kind needs, through the
 //! app's own controls or, where it reports none, by the words beside a box on the picture.
 use crate::error::{Fail, R};
-use crate::{a11y, access, access_drawn, dispatch, silently, kind_of, look, ocr, sleep, spots, view_of, Args};
+use crate::{a11y, access, access_drawn, hidden_too, follow, dispatch, silently, kind_of, look, ocr, sleep, spots, view_of, Args};
 use crate::x::{Rect, X};
 
 fn command(cmd: &str, w: u32, opt: &[(&str, &str)]) -> Args {
@@ -45,13 +45,15 @@ fn tell<'a>(s: &X, w: u32, all: &[(&'a str, &str)], unsure: &mut Vec<&'a str>) -
     let Ok((ax, nodes)) = access(s, w) else { return true };
     let bare = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let mut right = true;
+    // a field that was written first may have been scrolled away for a later one
+    let hidden = if !by_sight(&nodes) && all.iter().any(|(name, _)| field(&nodes, name).is_empty()) { hidden_too(s, w, &ax) } else { vec![] };
     for (name, value) in all {
         // one that the app does not report was read off the picture already, or it went away
-        let Some(n) = field(&nodes, name).first().copied() else { if !unsure.contains(name) && !by_sight(&nodes) { unsure.push(name) } continue };
+        let Some(n) = field(&nodes, name).first().or(field(&hidden, name).first()).copied() else { if !unsure.contains(name) && !by_sight(&nodes) { unsure.push(name) } continue };
         let (kind, holds) = match kind_of(&n.role).unwrap_or("") {
             k @ ("check" | "toggle" | "radio") => (k, if ax.has_state(n.obj, a11y::CHECKED) { "on".to_string() } else { "off".into() }),
             k @ ("slider" | "spin") => (k, format!("{}", (ax.number(n) * 100.0).round() / 100.0)),
-            k => (k, ax.text(n).trim_matches(|c: char| c.is_whitespace() || c == '\u{fffc}').to_string()),
+            k => (k, ax.field_text(n.obj).filter(|_| k != "combo" && n.role != "password text").unwrap_or_else(|| ax.text(n)).trim_matches(|c: char| c.is_whitespace() || c == '\u{fffc}').to_string()),
         };
         let want = match *value { "yes" | "true" | "1" if holds == "on" || holds == "off" => "on", "no" | "false" | "0" if holds == "on" || holds == "off" => "off", v => v };
         // a list may show more than the words it was chosen by, and some lists do not say what they show
@@ -79,7 +81,12 @@ fn field<'a>(nodes: &'a [a11y::Node], name: &str) -> Vec<&'a a11y::Node> {
 /// Writes one field. False when what came of it could not be seen; a field the app reports is read back at the end.
 fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
     refuse_secret(name)?;
-    if let Ok((ax, nodes)) = access_drawn(s, w) {
+    if let Ok((ax, mut nodes)) = access_drawn(s, w) {
+        // out of view: looked for among what is scrolled away, and brought in, so that it is written where it can be seen
+        if !by_sight(&nodes) && !field(&nodes, name).first().is_some_and(|n| s.content(w).is_ok_and(|c| c.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2))) {
+            let all = hidden_too(s, w, &ax);
+            if let [n] = field(&all, name)[..] { if follow::bring(s, w, &ax, n).is_some() { nodes = access_drawn(s, w)?.1 } }
+        }
         let fields = field(&nodes, name);
         if fields.len() > 1 { return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} fields are named {name:?}", fields.len())).next("write that one with `set --match --nth`")) }
         if let Some(n) = fields.first() {
@@ -105,10 +112,18 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
                 // a field in a web page takes no value from outside: click it, select what is there and type, as a person does
                 _ if ax.settable(n).is_none() => {
                     if !ax.has_state(n.obj, a11y::SENSITIVE) || !ax.has_state(n.obj, a11y::EDITABLE) { return Err(Fail::new("CONTROL_DISABLED", format!("{exact:?} cannot be written in")).next("fill in or select whatever it depends on first")) }
-                    go(&command("click", w, to))?;
-                    go(&command("key", w, &[("keys", "ctrl+a")]))?;
-                    if value.is_empty() { go(&command("key", w, &[("keys", "delete")]))? }
-                    else { go(&command(if value.contains('\n') { "paste" } else { "type" }, w, &[("text", value)]))? }
+                    follow::show(s, w, &ax, n);
+                    typed(s, w, to, value)?
+                }
+                // in the open, as a person does it, where the field takes that; else, and for what it makes of it, its value is set
+                _ if follow::calm() && ax.settable(n) == Some(true) && !matches!(role.as_str(), "spin button" | "slider") && ax.has_state(n.obj, a11y::EDITABLE) && ax.has_state(n.obj, a11y::SENSITIVE) => {
+                    follow::show(s, w, &ax, n);
+                    match typed(s, w, to, value) {
+                        Ok(()) if ax.field_text(n.obj).is_some_and(|t| t == value) => {}
+                        // the person has the mouse, the keyboard or another window: it is not ours to go on
+                        Err(e) if matches!(e.code, "POINTER_MOVED" | "FOCUS_LOST_MIDSEND" | "KEYBOARD_CHANGED_MIDSEND" | "PASSWORD_FIELD") => return Err(e),
+                        _ => go(&command("set", w, &[&by[..], &[("value", value)]].concat()))?,
+                    }
                 }
                 _ => go(&command("set", w, &[&by[..], &[("value", value)]].concat()))?,
             }
@@ -120,6 +135,17 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
         }
     }
     by_picture(s, w, name, value)
+}
+
+/// Clicks a field, selects what is there and writes over it.
+fn typed(s: &X, w: u32, to: &[(&str, &str)], value: &str) -> R<()> {
+    go(&command("click", w, to))?;
+    follow::rest(120);
+    // the click may have gone to something else, whose text is not to be written over
+    if s.active() != w { return Err(Fail::new("NOT_FOCUSED", "the click did not bring the window to the front")) }
+    go(&command("key", w, &[("keys", "ctrl+a")]))?;
+    if value.is_empty() { go(&command("key", w, &[("keys", "delete")])) }
+    else { go(&command(if value.contains('\n') || value.chars().count() > follow::TYPED { "paste" } else { "type" }, w, &[("text", value)])) }
 }
 
 /// The box that belongs to a label: the nearest one to its right in the same row, or else right below it.

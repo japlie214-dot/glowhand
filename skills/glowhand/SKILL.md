@@ -90,6 +90,14 @@ A person uses both. Run `hand shortcuts` for a new app before hunting through it
 step where clicking is three. The list holds only what the app publishes, so a missing entry is not proof there is
 none.
 
+## Pace
+The user watches, and has to see what you are at. So by itself each action brings its control into view, frames it, lets the
+pointer travel there, and types text letter by letter (up to 200 characters; longer text is pasted). You need not do
+any of this yourself: prefer `click`, `fill` and `type`, which can be followed, to `set`, `press` and `--direct`.
+- `POINTER_MOVED` means that the person took the mouse: stop, wait, and ask before you go on.
+- `click --hold 5` keeps the button down for 5 s; with `--until Done` until that word is in the window.
+- `HAND_PACE=quick` before a command skips it once, `hand pace quick` for good. That is the user's choice, not yours.
+
 ## Loop
 `begin` lists the windows and the front one's controls, with points and #numbers: start from those.
 `windows` > `tree --compact` > act > `wait` > check with `--changes`, `tree --match` or `shot`. Read the full `tree`

@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.21.0)
+# glowhand: summary and to-do (at 0.22.0)
 
 ## Summary
 
@@ -27,6 +27,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.19.1 | `scroll --to` jumps in windows with a side bar too: only the part of the window that moved counts as the list |
 | 0.20.0 | BUSY instead of NO_CHANGE while an app, or the page in a browser with a DevTools port, does not answer after an input, and `wait` calls only what answers settled; `wait --notification`; `fill` without `--field` before each, and an error that names the option a bare word was meant for; a killed `page` no longer leaves Firefox held; the build keeps the home path out of the program |
 | 0.21.0 | `page` reads tabs in the background and pages that are still opening; marks crossed-out prices and words that are not on the screen; keeps the columns of tables, the language of code and links that are only an icon; names error pages, empty pages and checks for robots; a page cannot pretend to be glowhand. `wait` says when an app cannot be asked |
+| 0.22.0 | Work that can be followed, on every screen: what is used is scrolled into view and framed, the pointer travels, text is typed, and the person's hand on the mouse stops it (`hand pace`); saved tasks as small apps with a window, a menu entry and whole tables (`hand task`); `click --hold --until`; clicks by name land right in GTK 4 windows with padding |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -34,6 +35,10 @@ Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts sid
 ## To do
 
 Ideas:
+- [ ] `hand task`: read .xlsx and .ods tables as well, not only CSV; a schedule from the window; two rows at a time for work that
+      needs no screen.
+- [ ] Collect from many pages: a list of addresses, or a site map, into one table, with what was read kept so that a second run only
+      asks for what is new. `hand page` reads one page; the table part of `hand task` could carry it.
 - [ ] `watch` a page: keep its text, read it again by a timer, and tell the user when it changed in a way that matters (a price, "in
       stock", a new date). `hand page` gives the text; what is missing is the store, the comparison and leaving out noise.
 - [ ] `page --lines`: numbered lines, so that an answer can quote the page exactly.
@@ -50,7 +55,12 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
-Done in 0.21.0:
+Done in 0.22.0:
+- [x] Follow the work: `follow.rs`. Nothing in it is random: it is there to be watched, not to pass for a person. The pointer goes
+      round the corner over an open menu, as the straight way opens other menus. No wheel to bring a field into view: lists
+      and number fields that pass under the pointer would take it. Scroll bars, in steps, and else the focus.
+- [x] Small apps: `tasks.rs` and `task_window.py`. A row is written down before it begins, so one that was cut off is known, and is
+      never done again by itself. One run at a time for the whole computer (`run.lock`), a run inside a run belongs to it.
 - [x] GTK 4 adds up where a control is without the padding of the boxes round it (seen with 4.22: up to 33 dots off in a zenity form,
       so a click by name hit the field above). `places.rs` finds the frame of just that size in the picture; children of one box
       move together, no further than the boxes have room for. `fill` sets such lists too, and a list keeps the name of its label.
@@ -62,6 +72,8 @@ Done in 0.21.0:
   words, the site's error number, checks for robots (left to the user), a page that is just opening.
 - Words in a page that are not on the screen are marked `⟦unseen: …⟧`, and the page's text ends at a word it cannot know, so that a page
   can neither whisper to the agent nor pretend to be glowhand. Colour counts only when nothing may lie behind the words.
+
+Done in 0.21.0:
 
 Verified on the real desktop since 0.14.0:
 - [x] Shutting the computer down: `launch -- xfce4-session-logout`, then `click --match "Shut Down"` (2026-12-19).

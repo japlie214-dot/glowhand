@@ -481,6 +481,7 @@ impl X {
     fn type_each(&self, w: Window, text: &str, map: &(u8, u8, Vec<u32>), group: u8, spares: &[u8], used: &mut std::collections::HashMap<u32, u8>, typed: &dyn Fn(usize)) -> R<usize> {
         let shift = Self::lookup(map, 0xffe1, group).map(|k| k.0).unwrap_or(50);
         let total = text.chars().count();
+        let pace = crate::follow::letter_ms(total);
         for (n, ch) in text.chars().enumerate() {
             if self.active() != w {
                 return Err(Fail::new("FOCUS_LOST_MIDSEND", format!("focus moved after {n} of {total} characters; typing stopped"))
@@ -514,7 +515,7 @@ impl X {
             if shifted { self.fake(KEY_PRESS_EVENT, shift, 0, 0)?; }
             self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
             if shifted { self.fake(KEY_RELEASE_EVENT, shift, 0, 0)?; }
-            sleep(8);
+            sleep(pace);
             typed(n);
         }
         Ok(total)

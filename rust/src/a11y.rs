@@ -36,7 +36,7 @@ pub struct A11y {
     relations: unsafe extern "C" fn(O, E) -> *mut GArray,
     rel_type: unsafe extern "C" fn(O) -> c_int,
     rel_target: unsafe extern "C" fn(O, c_int) -> O,
-    scroll_to: unsafe extern "C" fn(O, c_int, E) -> c_int,
+    scroll_to: unsafe extern "C" fn(O, c_int, E) -> c_int, grab_focus: unsafe extern "C" fn(O, E) -> c_int,
     parent: unsafe extern "C" fn(O, E) -> O,
     max_value: unsafe extern "C" fn(O, E) -> f64,
     min_value: unsafe extern "C" fn(O, E) -> f64,
@@ -126,7 +126,7 @@ impl A11y {
                 value_iface: f!(b"atspi_accessible_get_value_iface"), set_value: f!(b"atspi_value_set_current_value"),
                 get_value: f!(b"atspi_value_get_current_value"),
                 relations: f!(b"atspi_accessible_get_relation_set"), rel_type: f!(b"atspi_relation_get_relation_type"),
-                rel_target: f!(b"atspi_relation_get_target"), scroll_to: f!(b"atspi_component_scroll_to"),
+                rel_target: f!(b"atspi_relation_get_target"), scroll_to: f!(b"atspi_component_scroll_to"), grab_focus: f!(b"atspi_component_grab_focus"),
                 parent: f!(b"atspi_accessible_get_parent"), max_value: f!(b"atspi_value_get_maximum_value"),
                 min_value: f!(b"atspi_value_get_minimum_value"), listener_new: f!(b"atspi_event_listener_new"),
                 listen: f!(b"atspi_event_listener_register"), iterate: f!(b"g_main_context_iteration"),
@@ -274,6 +274,10 @@ impl A11y {
         parts.retain(|p| !p.is_empty());
         if parts.is_empty() { own } else { parts.join(" ") }
     }
+    /// Gives a control the focus, which most toolkits bring into view for it.
+    pub fn focus(&self, n: &Node) -> bool {
+        unsafe { let c = (self.component)(n.obj); !c.is_null() && { crate::held::mark_sent(); (self.grab_focus)(c, std::ptr::null_mut()) != 0 } }
+    }
     /// Ask for a control to be scrolled into view: the toolkit's own request first, else its scroll bars.
     pub fn reveal(&self, n: &Node, view: (i32, i32, i32, i32)) {
         unsafe {
@@ -296,17 +300,24 @@ impl A11y {
                     if to >= max { break }
                     to = (to + span as f64 / 4.0).min(max);
                 }
-                // then centre it
-                let r = self.rect(n.obj);
+                // then centre it; a place that is added up counts from the window, not from the screen
+                let inside = self.added_up.get();
+                let r = self.extents_in(n.obj, i32::from(inside) as c_int);
                 let (at, size) = if axis == 1 { (r.1, r.3) } else { (r.0, r.2) };
                 if at <= -1_000_000 { continue }
                 let k = (n.rect.2.max(1) / r.2.max(1)).max(1);
-                let middle = if axis == 1 { view.1 + view.3 / 2 } else { view.0 + view.2 / 2 };
+                let middle = if axis == 1 { view.3 / 2 + if inside { 0 } else { view.1 } } else { view.2 / 2 + if inside { 0 } else { view.0 } };
                 let off = at * k + size * k / 2 - middle;
                 if off.abs() > span / 3 {
                     let now = (self.get_value)(value, std::ptr::null_mut());
                     crate::held::mark_sent();
-                    (self.set_value)(value, (now + (off / k) as f64).clamp(min, max), std::ptr::null_mut());
+                    let to = (now + (off / k) as f64).clamp(min, max);
+                    // in steps that can be followed
+                    let steps = if crate::follow::calm() { 15 } else { 1 };
+                    for i in 1..=steps {
+                        (self.set_value)(value, now + (to - now) * crate::follow::eased(f64::from(i) / f64::from(steps)), std::ptr::null_mut());
+                        if i < steps { crate::x::sleep(25); }
+                    }
                 }
             }
         }

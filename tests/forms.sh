@@ -56,7 +56,7 @@ out=$($D fill --id $W --field "Card number=4111" 2>&1); sleep 0.2; ok "a card nu
 list=$($D tree --id $W --compact)
 ok "a switch and a field without a name go by the label beside or above" 'grep -q "toggle \"Night light\"" <<<"$list" && grep -q "input \"Street\"" <<<"$list"'
 $D fill --id $W --field "Night light=on" --field "Street=Main 4" >/dev/null 2>&1; $D click --id $W --match "High Contrast" >/dev/null 2>&1; sleep 0.2
-ok "and are filled in by it; a name of two lines is clicked by its first" '[ "$(tail -3 keys.log | paste -sd" ")" = "night 1 street Main 4 two" ]'
+ok "and are filled in by it; a name of two lines is clicked by its first" '[ "$(grep -A99 "^night 1" keys.log | grep -v "^street" | paste -sd" ")" = "night 1 two" ] && [ "$(grep "^street" keys.log | tail -1)" = "street Main 4" ] || { cat keys.log; false; }'
 $D click --id $W --seen Store >/dev/null 2>&1; sleep 0.2; ok "a label the app reports elsewhere does not stand in a button's way" '[ "$(tail -1 keys.log)" = store ]'
 out=$($D fill --id $W --field "Street=Side 9" --field "Night light=off" 2>&1); ok "fill says what each field holds now" '[ "$out" = "$(printf "input \"Street\" = \"Side 9\"\ntoggle \"Night light\" = \"off\"\nFILLED 2 fields")" ] || { echo "$out"; false; }'
 ok "several fields in sight: \`fill\` is named, but not in a saved script" '$D tree --id $W --compact | grep -q "NOTE a form" && ! HAND_RUN=/dev/null $D tree --id $W --compact | grep -q "NOTE a form"'

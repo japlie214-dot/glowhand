@@ -3,6 +3,7 @@ mod clip;
 mod unseen;
 mod error;
 mod fill;
+mod follow;
 mod glow;
 mod held;
 mod json;
@@ -85,12 +86,16 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
                                        by row, and the same command goes on where it stopped
   record  start [--name N] | wait | stop | list | show [ID] | draft [ID] [--out F] | forget ID|all
                                        watch the user do a task once, then draft a script that does it
+  pace    [calm | quick]               calm (as it comes): what is used is scrolled into view and framed, the pointer travels
+                                       and text is typed, so that the user can follow; quick leaves that out. HAND_PACE=quick
+                                       before a command does so once
   runs | report [--id RUN | --name N]  past runs; an HTML report of one
   (also: click --mod ctrl+shift --triple, scroll --mod ctrl, key --hold SECONDS, shot --region x,y,w,h)
   click   --id ID (--x N --y N | --match NAME [--role R]) [--button 3] [--double]
           --timeout S waits for the control; --nth N takes the Nth of several alike; --role R alone also works;
           --want on|off leaves a check box alone that is already so; --ocr \"Words\" clicks what is written there;
           --at X,Y counts from the window's corner; --pic X,Y is a point as you see it on the last `shot` of it
+          --hold S keeps the button down that long, or with --until WORDS until they are in the window
           --button 1-9: 2 middle, 3 right, 8 back, 9 forward
   drag    --id ID (--x N --y N --x2 N --y2 N | --at X,Y --by DX,DY | --pic X,Y --by DX,DY) [--button N]
   scroll  --id ID --amount N [--x N --y N]     positive = up
@@ -109,7 +114,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["port", "tab", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
-    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
+    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
     ("move", &["id", "title", "x", "y", "width", "height"]), ("focus", &["id", "title"]),
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
@@ -396,6 +401,16 @@ fn access_drawn(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
     Ok((ax, nodes))
 }
 
+/// Every control of a window, those that are scrolled out of view as well.
+fn hidden_too(s: &X, w: u32, ax: &A11y) -> Vec<a11y::Node> {
+    let Ok(view) = s.content(w) else { return vec![] };
+    ax.include_hidden.set(true);
+    let root = ax.root(&s.title(w), s.pid(w), (view.x, view.y, view.w, view.h)).ok().flatten();
+    let all = root.map(|r| quietly(|| { let mut n = ax.nodes(r, (view.x, view.y, view.w)); borrow_names(&mut n); n })).unwrap_or_default();
+    ax.include_hidden.set(false);
+    all
+}
+
 fn root_of(s: &X, w: u32) -> R<(A11y, *mut std::os::raw::c_void)> {
     let a = A11y::load()?;
     let g = s.content(w)?;
@@ -672,6 +687,25 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     Ok(n)
 }
 
+/// Keeps the button down for `longest` seconds or until these words are in the window, for what wants to be held.
+fn hold_down(s: &X, w: u32, b: u8, at: (i32, i32), longest: u64, until: Option<&str>) -> R<()> {
+    s.button(b, true)?;
+    let start = std::time::Instant::now();
+    let there = |t: &str| access(s, w).is_ok_and(|(ax, nodes)| nodes.iter().any(|n| n.name.to_lowercase().contains(t) || ax.text(n).to_lowercase().contains(t)));
+    let (want, mut came, mut moved) = (until.map(str::to_lowercase), false, false);
+    while start.elapsed().as_secs() < longest && !came && !moved {
+        sleep(60);
+        came = want.as_deref().is_some_and(there);
+        moved = s.pointer_at().is_some_and(|p| (p.0 - at.0).abs() > 3 || (p.1 - at.1).abs() > 3);
+    }
+    s.button(b, false)?;
+    let held = start.elapsed().as_secs_f64();
+    if moved { return Err(Fail::new("POINTER_MOVED", format!("the mouse was moved after {held:.1} s, so the button was let go")).next("the person is probably using the mouse: wait, or ask them")) }
+    if let (Some(t), false) = (until, came) { return Err(Fail::new("NOT_SEEN", format!("the button was held for {held:.1} s and {t:?} did not come; it is let go")).next("look with `tree` or `shot` for what holding it did")) }
+    println!("HELD {held:.1} s");
+    Ok(())
+}
+
 fn press(s: &X, w: u32, a: &Args) -> R<()> {
     refuse_claude(s, w)?;
     let (ax, nodes) = access(s, w)?;
@@ -686,6 +720,8 @@ fn press(s: &X, w: u32, a: &Args) -> R<()> {
             .found(format!("its actions: {}", actions.join(", "))).next("use one of those, or leave out --action"))?,
     };
     glow::acquire()?;
+    follow::show(s, w, &ax, &n);
+    glow::unframe();
     if !ax.do_action(&n, index) {
         let (x, y, wd, h) = n.rect;
         return Err(Fail::new("PRESS_UNCONFIRMED", "the app did not confirm the press; it may have declined it, or still be acting on it")
@@ -732,14 +768,11 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
             Ok(n) if inside(&n) => n,
             first => {
                 // not on screen: look among the controls scrolled out of view and bring it in
-                ax.include_hidden.set(true);
-                let root = ax.root(&s.title(w), s.pid(w), (view.x, view.y, view.w, view.h)).ok().flatten();
-                let all = root.map(|r| quietly(|| ax.nodes(r, (view.x, view.y, view.w)))).unwrap_or_default();
+                let all = hidden_too(s, w, &ax);
                 match find(s, w, &ax, all, a, &|_| true) {
                     Ok(n) if !revealed => {
-                        quietly(|| ax.reveal(&n, (view.x, view.y, view.w, view.h)));
+                        follow::bring(s, w, &ax, &n);
                         revealed = true;
-                        sleep(300);
                         continue;
                     }
                     other => first.and(other)?,
@@ -749,7 +782,7 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         // standing still? Asking the one control is much quicker than reading the window again
         let before = ax.place(&n);
         sleep(80);
-        if ax.place(&n) == before && s.content(w).is_ok_and(|v| (v.x, v.y) == (view.x, view.y)) { return Ok((n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)) }
+        if ax.place(&n) == before && s.content(w).is_ok_and(|v| (v.x, v.y) == (view.x, view.y)) { follow::point_out(&Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }); return Ok((n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)) }
     }
     Err(Fail::new("CONTROL_MOVING", "the control keeps moving; nothing was clicked").next(format!("wait --id {w}, then try again")))
 }
@@ -1404,10 +1437,12 @@ fn set(s: &X, w: u32, a: &Args) -> R<()> {
         return Err(Fail::new("READ_ONLY", format!("the {} {:?} is read-only; nothing was written", n.role, n.name)).next("check with `tree` which field takes input"));
     }
     glow::acquire()?;
+    follow::show(s, w, &ax, &n);
     let done = if text_field { ax.set_text(&n, value) } else {
         let v: f64 = value.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or(()).map_err(|_| Fail::new("NOT_A_NUMBER", format!("{:?} takes a number, got {value:?}", n.name)))?;
         ax.set_number(&n, v)
     };
+    glow::unframe();
     // some toolkits apply the value a moment later
     let (mut got, mut same) = (String::new(), false);
     for pause in [5, 25, 70, 150, 150, 200] {
@@ -2141,6 +2176,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             on_target(s, w, px, py)?;
             let b = button(a)?;
             let mods = modifiers(a)?;
+            let hold = if a.get("hold").is_some() { Some(a.num("hold")?.clamp(1, 60) as u64) } else { None };
             // GTK takes a click within half a second of a menu opening for the second half of a double-click, and
             // drops it without a word
             let last = glow::dir().join("clicked");
@@ -2149,7 +2185,9 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
                 sleep(MENU_REST_MS.saturating_sub(ago));
             }
             s.hold(&mods, true)?;
-            let done: R<()> = (|| { s.pointer(px, py)?; sleep(40); s.still_over(w, px, py)?; s.click(b)?;
+            let done: R<()> = (|| { follow::glide(s, w, px, py)?; sleep(40); follow::rest(140); s.still_over(w, px, py)?; glow::unframe();
+            if let Some(longest) = hold { return hold_down(s, w, b, (px, py), longest, a.get("until")) }
+            s.click(b)?;
             if a.get("double").is_some() { sleep(80); s.click(b)?; }
             if a.get("triple").is_some() { for _ in 0..2 { sleep(80); s.click(b)?; } }
             Ok(()) })();
@@ -2161,7 +2199,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
         "hover" => {
             s.focus(w)?;
             let (px, py) = spot(s, w, a)?;
-            on_target(s, w, px, py)?; s.pointer(px, py)?; sleep(600);   // long enough for a tooltip
+            on_target(s, w, px, py)?; follow::glide(s, w, px, py)?; glow::unframe(); sleep(600);   // long enough for a tooltip
             println!("HOVERING {px} {py} (shot to read a tooltip)");
         }
         "scroll" => {
@@ -2169,7 +2207,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             let g = s.geometry(w)?;
             let px = if a.get("x").is_some() { a.num("x")? } else { g.x + g.w / 2 };
             let py = if a.get("y").is_some() { a.num("y")? } else { g.y + g.h / 2 };
-            on_target(s, w, px, py)?; s.pointer(px, py)?;
+            on_target(s, w, px, py)?; follow::glide(s, w, px, py)?;
             if let Some(words) = a.get("to") { return scroll_to(s, w, px, py, words) }
             let n = a.num("amount")?;
             let mods = modifiers(a)?;
@@ -2178,7 +2216,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             s.hold(&mods, true)?;
             let done: R<()> = (0..steps).try_for_each(|i| {
                 if i > 0 && i % 5 == 0 { on_target(s, w, px, py)?; } // a popup may have opened under the pointer
-                s.wheel(button)?; sleep(20); Ok(())
+                s.wheel(button)?; sleep(if follow::calm() { (1500 / steps.max(1) as u64).clamp(20, 70) } else { 20 }); Ok(())
             });
             s.hold(&mods, false)?; done?;
             println!("SCROLLED {}{}", steps * n.signum(), if steps < n.abs() { " (capped at 100 per command)" } else { "" });
@@ -2189,9 +2227,9 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
                 else { (a.num("x")?, a.num("y")?, a.num("x2")?, a.num("y2")?) };
             s.focus(w)?; on_target(s, w, x1, y1)?; // the drop point may be elsewhere
             let b = button(a)?;
-            s.pointer(x1, y1)?; sleep(40); s.still_over(w, x1, y1)?; s.button(b, true)?;
+            follow::glide(s, w, x1, y1)?; sleep(40); follow::rest(140); s.still_over(w, x1, y1)?; glow::unframe(); s.button(b, true)?;
             // conux measured that GTK follows a drag of 20 moves, 30 ms apart
-            let moved: R<()> = (1..=20).try_for_each(|i| { sleep(30); s.pointer(x1 + (x2 - x1) * i / 20, y1 + (y2 - y1) * i / 20) });
+            let moved = follow::carry(s, (x1, y1), (x2, y2));
             sleep(100);
             if s.atom("XdndSelection").map(|x| s.owner(x) != 0).unwrap_or(false) { sleep(450); }
             s.button(b, false)?; moved?;
@@ -2322,6 +2360,7 @@ fn main() {
         Some("record") => record::command(&v[1..]),
         Some("__record") => record::watch(&v[1..]),
         Some("task") => match tasks::command(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
+        Some("pace") => follow::command(&v[1..]),
         Some("report") => run::report(&v[1..]),
         Some("runs") => run::list(),
         Some("__notify") => { run::notify(&v[1..]); return }

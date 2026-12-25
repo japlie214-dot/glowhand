@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Variables of the person's session that must not reach the private screen, or the other way round.
-const KEPT: &[&str] = &["PATH", "LANG", "LC_ALL", "TERM", "HAND_MCP", "HAND_SHOTS_FILE", "HAND_CWD_FILE", "HAND_RUN", "GLOWHAND_BROWSER", "XDG_DATA_DIRS"];
+const KEPT: &[&str] = &["PATH", "LANG", "LC_ALL", "TERM", "HAND_MCP", "HAND_SHOTS_FILE", "HAND_CWD_FILE", "HAND_RUN", "HAND_PACE", "GLOWHAND_BROWSER", "XDG_DATA_DIRS"];
 /// What makes programs look on the second screen as they do on the first.
 const LOOKS: &[&str] = &["PATH", "LANG", "LC_ALL", "XDG_DATA_DIRS", "GDK_SCALE", "GDK_DPI_SCALE", "QT_SCALE_FACTOR", "QT_QPA_PLATFORMTHEME", "GTK_THEME", "XCURSOR_SIZE", "XCURSOR_THEME"];
 
@@ -35,7 +35,7 @@ exec dbus-run-session -- bash -c '
 
 pub fn private() -> bool { std::env::var_os("GLOWHAND_PRIVATE").is_some() }
 /// The person's own home, also from inside the private screen.
-fn real_home() -> String { std::env::var("GLOWHAND_HOME").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| "/".into()) }
+pub fn real_home() -> String { std::env::var("GLOWHAND_HOME").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| "/".into()) }
 fn config_home() -> PathBuf { std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(real_home()).join(".config")) }
 fn data() -> PathBuf { PathBuf::from(real_home()).join(".local/share/glowhand") }
 fn runtime() -> PathBuf {
