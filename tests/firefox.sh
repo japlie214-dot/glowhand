@@ -37,4 +37,11 @@ done
 ok "a call that is killed does not leave Firefox held" '[[ $out == PAGE* ]] || { echo "$out"; false; }'
 ok "nor a process behind"                 '[ -z "$(mine "page --port $port")" ]'
 ok "the focus stayed on the other window" '[[ $(xprop -root _NET_ACTIVE_WINDOW) == *$(printf "%x" "$W")* ]]'
+# the same pages as in page.sh, in a Firefox of their own
+stop_fox; for _ in $(seq 40); do ss -ltn | grep -q "127.0.0.1:$port " || break; sleep 0.3; done
+. "$here/page_checks.sh"; web=$((20000 + RANDOM % 9000)); u=http://127.0.0.1:$web; /usr/bin/python3 "$here/page.py" $web & s=$!
+mkdir -p "$prof"; HOME=$real_home DBUS_SESSION_BUS_ADDRESS=unix:path=$run/bus XDG_RUNTIME_DIR=$run systemd-run --user --scope --quiet --unit=glowhand-fox-$$-2 -E DISPLAY="$DISPLAY" \
+  firefox --headless --profile "$prof" --no-remote --remote-debugging-port $port $u/late $u/kinds $u/hidden $u/plain $u/robot $u/empty >/dev/null 2>&1 &
+for _ in $(seq 60); do [ "$($D page --port $port 2>/dev/null | grep -c "$u")" = 6 ] && break; sleep 0.5; done
+page_checks Firefox $port; kill $s
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

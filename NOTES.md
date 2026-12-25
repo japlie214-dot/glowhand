@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.20.0)
+# glowhand: summary and to-do (at 0.21.0)
 
 ## Summary
 
@@ -26,6 +26,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.19.0 | `look`: everything clickable in any app as one numbered list, from its controls, the picture and the words; `click --seen`; icons keep the names they are given; `fill` a form in one call; `notes` on an app; `wait --text` in apps that report nothing; buttons without a name are listed; STUCK notice; `begin` lists what is on the screen; fields and switches go by the label beside them; a row by its first line; `scroll --to WORDS`; recorded icons are found by their looks (`--like`); reading no longer chokes a busy computer; typing waits for editors that open slowly; empty cells of a sheet are one `grid`; `fill` in web pages and from the picture alone, every kind of field; `scroll --to` reads while it scrolls on, also in lists that load more, and jumps through sorted ones; says what a copy copied and which file a save wrote; `--pic X,Y`, a point as it is on the last picture; windows that do not say their process are no longer taken for one app; a command read through a pipe no longer hangs |
 | 0.19.1 | `scroll --to` jumps in windows with a side bar too: only the part of the window that moved counts as the list |
 | 0.20.0 | BUSY instead of NO_CHANGE while an app, or the page in a browser with a DevTools port, does not answer after an input, and `wait` calls only what answers settled; `wait --notification`; `fill` without `--field` before each, and an error that names the option a bare word was meant for; a killed `page` no longer leaves Firefox held; the build keeps the home path out of the program |
+| 0.21.0 | `page` reads tabs in the background and pages that are still opening; marks crossed-out prices and words that are not on the screen; keeps the columns of tables, the language of code and links that are only an icon; names error pages, empty pages and checks for robots; a page cannot pretend to be glowhand. `wait` says when an app cannot be asked |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -33,9 +34,25 @@ Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts sid
 ## To do
 
 Ideas:
-- [ ] The busy check for a page in Firefox: over WebDriver BiDi it would need the one session Firefox allows, for each key.
-- [ ] `wait --notification` hears only what comes while it waits. Apps that draw their own messages, and possibly some sandboxed
-      apps that go through the desktop portal, are not heard; which ones was not tried.
+- [ ] `watch` a page: keep its text, read it again by a timer, and tell the user when it changed in a way that matters (a price, "in
+      stock", a new date). `hand page` gives the text; what is missing is the store, the comparison and leaving out noise.
+- [ ] `page --lines`: numbered lines, so that an answer can quote the page exactly.
+- [ ] `text` of a PDF that is open in a window: `pdftotext` on its file is exact, reading the picture is not.
+
+Decided against:
+- The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
+- Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
+  are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.21.0:
+- `wait` says so when an app takes no questions (Tk, old X apps), so that nobody knows whether it is still at work.
+- `hand page`. Ten real sites in ten
+  tabs: 0.20.0 failed on five after 10 s each, as it waited with the page's own clock, which browsers slow down in a tab that is not
+  in front. Now glowhand waits itself: all ten in 0.5 to 2.5 s. Also: cells over several columns, the language of code,
+  crossed-out prices, raised figures, formulas once, links that are only an icon, frames of the same site, pictures without
+  words, the site's error number, checks for robots (left to the user), a page that is just opening.
+- Words in a page that are not on the screen are marked `⟦unseen: …⟧`, and the page's text ends at a word it cannot know, so that a page
+  can neither whisper to the agent nor pretend to be glowhand. Colour counts only when nothing may lie behind the words.
 
 Verified on the real desktop since 0.14.0:
 - [x] Shutting the computer down: `launch -- xfce4-session-logout`, then `click --match "Shut Down"` (2026-12-19).

@@ -18,6 +18,8 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   browser tab or a tmux pane included. A fast blink first warns you; at the end it fades out with a countdown.
   Each click leaves a short blue ripple where it landed, so you can follow along.
   Only reading the screen and working on the second screen leave it off.
+- `hand page`: a tab as Markdown, also one in the background. Crossed-out prices are marked, and so are words in the page that
+  you cannot see, so a page cannot whisper to the agent.
 - `hand page --into Search --type "words" --keys enter`: types into a tab of the shared browser through DevTools,
   or of Firefox through WebDriver BiDi, without the pointer or keyboard. It types first, then presses the keys. It
   reads each field back, rich editors too (ProseMirror, CodeMirror, Quill, Lexical, Monaco); Google Docs takes the text
