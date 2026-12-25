@@ -487,6 +487,31 @@ const FOCUS: &str = r#"((WANT, NTH) => {
   return JSON.stringify({ found: 1 });
 })"#;
 
+/// Where the focused field shows in the page, in dots from the lower right corner of what the page shows, and how big that is.
+const PLACE: &str = r#"(() => {
+  let e = document.activeElement;
+  for (let i = 0; i < 32 && e && e.shadowRoot && e.shadowRoot.activeElement; i++) e = e.shadowRoot.activeElement;
+  if (!e || e === document.body || document.visibilityState !== 'visible') return JSON.stringify({});
+  const r = e.getBoundingClientRect(), d = devicePixelRatio, n = v => Math.round(v * d);
+  return JSON.stringify({ title: document.title, right: n(innerWidth - r.left), up: n(innerHeight - r.top), w: n(r.width), h: n(r.height), wide: n(innerWidth), high: n(innerHeight) });
+})()"#;
+
+/// Frames the field on the person's screen, when its tab is the one in sight. The page fills its window to the lower right corner;
+/// where it does not (a side bar, tools of the developer), its place is not known and nothing is framed.
+fn point_out(t: &mut Tab) {
+    if !crate::follow::calm() || crate::screen::private() { return }
+    let (Ok(s), Ok(p)) = (crate::x::X::open(), t.script(PLACE)) else { return };
+    let n = |k: &str| match p.get(k) { Some(J::Num(n)) => Some(*n as i32), _ => None };
+    let (Some(title), Some(right), Some(up), Some(w), Some(h), Some(wide), Some(high)) = (p.get("title").and_then(J::str), n("right"), n("up"), n("w"), n("h"), n("wide"), n("high")) else { return };
+    let fits = |o: &u32| { let c = s.content(*o).ok()?; ((0..=c.w / 40).contains(&(c.w - wide)) && c.h >= high && c.h - high < c.h / 3).then_some((*o, c)) };
+    let mine: Vec<_> = s.windows().into_iter().filter(|o| !title.trim().is_empty() && s.title(*o).starts_with(title.trim())).filter_map(|o| fits(&o)).collect();
+    let [(o, c)] = mine[..] else { return };
+    // some browsers draw a thin edge round the page, as wide on each side
+    let edge = (c.w - wide) / 2;
+    let area = crate::x::Rect { x: c.x + c.w - edge - right, y: c.y + c.h - edge - up, w, h };
+    if w > 1 && h > 1 && c.has(area.x + w / 2, area.y + h / 2) && s.covered_by(o).is_none() { crate::follow::point_out(&area) }
+}
+
 /// The focused element, through shadow roots and frames of the same site.
 const FOCUSED: &str = r#"(() => {
   NAME
@@ -654,6 +679,7 @@ pub fn act(port: u16, tab: Option<usize>, into: Option<&str>, nth: usize, text: 
     }
     let f = Focus::read(&mut t)?;
     if into.is_some() { println!("FOCUSED {}", f.what) }
+    if !f.secret { point_out(&mut t) }
     if text.is_some() || presses.iter().any(|p| p.2) {
         if f.secret { return Err(Fail::new("PASSWORD_FIELD", format!("the focused {} is for a password, card number or one-time code, so nothing was typed", f.what)).next("ask the user to type it")) }
     }

@@ -51,10 +51,12 @@ pub fn ripple(x: i32, y: i32) {
     if fs::write(&tmp, format!("{x} {y}")).is_ok() { let _ = fs::rename(tmp, dir().join("ripple")); }
 }
 /// Frames what is about to be used. False when no glow is on, so that nobody is shown anything.
-pub fn frame(r: &crate::x::Rect) -> bool {
+pub fn frame(r: &crate::x::Rect) -> bool { frame_for(r, FRAME_MS) }
+/// The same for a set time: with a key press, which is not held up for it.
+pub fn frame_for(r: &crate::x::Rect, ms: u128) -> bool {
     if !running("until") && !held() { return false }
     let tmp = dir().join(format!("frame.{}", std::process::id()));
-    fs::write(&tmp, format!("{} {} {} {}", r.x, r.y, r.w, r.h)).and_then(|_| fs::rename(tmp, dir().join("frame"))).is_ok()
+    fs::write(&tmp, format!("{} {} {} {} {ms}", r.x, r.y, r.w, r.h)).and_then(|_| fs::rename(tmp, dir().join("frame"))).is_ok()
 }
 /// Takes the frame away again: once something is pressed it would only cover what comes of it.
 pub fn unframe() { let _ = fs::remove_file(dir().join("frame")); }
@@ -300,13 +302,13 @@ pub fn run() -> R<()> {
     unframe();
     while now() < deadline() {
         let asked = fs::read_to_string(dir().join("frame")).unwrap_or_default();
-        if frame.as_ref().is_some_and(|f| f.1 != asked || f.2.elapsed().as_millis() > FRAME_MS) {
+        if frame.as_ref().is_some_and(|f| f.1 != asked || f.2.elapsed().as_millis() > f.1.rsplit(' ').next().and_then(|v| v.parse().ok()).unwrap_or(FRAME_MS)) {
             if let Some((w, was, _)) = frame.take() { let _ = c.destroy_window(w); if was == asked { unframe() } }
             let _ = c.flush();
         }
         else if frame.is_none() && !asked.is_empty() {
             let place: Vec<i32> = asked.split(' ').filter_map(|n| n.parse().ok()).collect();
-            if let (&[px, py, pw, ph], Ok(win)) = (&place[..], c.generate_id()) {
+            if let (&[px, py, pw, ph, _ms], Ok(win)) = (&place[..], c.generate_id()) {
                 // a little outside, so that nothing of it is covered; cut out by its shape, so it needs no compositor
                 let t = (middle.2 / 700).clamp(2, 5);
                 let (fw, fh) = ((pw + 4 * t).clamp(8, 16000), (ph + 4 * t).clamp(8, 16000));

@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.22.0)
+# glowhand: summary and to-do (at 0.22.1)
 
 ## Summary
 
@@ -28,6 +28,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.20.0 | BUSY instead of NO_CHANGE while an app, or the page in a browser with a DevTools port, does not answer after an input, and `wait` calls only what answers settled; `wait --notification`; `fill` without `--field` before each, and an error that names the option a bare word was meant for; a killed `page` no longer leaves Firefox held; the build keeps the home path out of the program |
 | 0.21.0 | `page` reads tabs in the background and pages that are still opening; marks crossed-out prices and words that are not on the screen; keeps the columns of tables, the language of code and links that are only an icon; names error pages, empty pages and checks for robots; a page cannot pretend to be glowhand. `wait` says when an app cannot be asked |
 | 0.22.0 | Work that can be followed, on every screen: what is used is scrolled into view and framed, the pointer travels, text is typed, and the person's hand on the mouse stops it (`hand pace`); saved tasks as small apps with a window, a menu entry and whole tables (`hand task`); `click --hold --until`; clicks by name land right in GTK 4 windows with padding |
+| 0.22.1 | Everything that is used is framed, also what is only seen on the picture, typed into or pressed with a key; `press`, `set` and `fill` find what is scrolled out of view in GTK 3 windows |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -39,6 +40,8 @@ Ideas:
       needs no screen.
 - [ ] The guide is long for a first read, and a tool that cuts its output hides the end: the ten most used commands first, the rest on
       demand (said by the newcomer of 25 Dec 2026).
+- [ ] `hand run --limit`: 0 is taken and ends the script at once, and when the limit ends a run nothing says that it was the limit
+      (found by an audit).
 - [ ] Collect from many pages: a list of addresses, or a site map, into one table, with what was read kept so that a second run only
       asks for what is new. `hand page` reads one page; the table part of `hand task` could carry it.
 - [ ] `watch` a page: keep its text, read it again by a timer, and tell the user when it changed in a way that matters (a price, "in
@@ -56,6 +59,12 @@ Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.22.1:
+- [x] Everything that is used is framed, not only what is found by name: words, icons and numbers from `look`, a bare point (a small
+      frame round it), the field that is typed or pasted into, what a plain key acts on, what `scroll --to` found, and the field of a
+      web page that is typed into from the background. A shortcut acts on the app and has no frame; the caption names it.
+- [x] `press`, `set` and `fill` find what is scrolled out of view in GTK 3 windows as well, as `click` did (`find_anywhere`).
 
 Done in 0.22.0:
 - [x] Follow the work: `follow.rs`. Nothing in it is random: it is there to be watched, not to pass for a person. The pointer goes

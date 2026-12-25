@@ -93,7 +93,14 @@ pub fn rest(ms: u64) { if calm() { sleep(ms) } }
 /// Frames what is being worked on, and gives the eye time to find it.
 pub fn point_out(area: &Rect) { if calm() && glow::frame(area) { sleep(FIND_MS / 2) } }
 
+/// The same for a point of which only the place is known: a small frame round it.
+pub fn point_at(s: &X, px: i32, py: i32) {
+    let half = (s.screen_size().1 / 60).clamp(14, 40);
+    point_out(&Rect { x: px - half, y: py - half, w: 2 * half, h: 2 * half });
+}
+
 /// Before a control is changed without the pointer: into view with it, and framed. What cannot be shown is still done.
+/// When it cannot be warned of, it is not done.
 pub fn show(s: &X, w: u32, ax: &a11y::A11y, n: &a11y::Node) -> R<()> {
     if calm() { if let Some(at) = bring(s, w, ax, n)? { point_out(&at) } }
     Ok(())

@@ -706,10 +706,18 @@ fn hold_down(s: &X, w: u32, b: u8, at: (i32, i32), longest: u64, until: Option<&
     Ok(())
 }
 
+/// The control that is meant, also when it is scrolled out of view: GTK 3 tells of those only when asked for them.
+fn find_anywhere(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn Fn(&a11y::Node) -> bool) -> R<a11y::Node> {
+    match find(s, w, ax, nodes, a, usable) {
+        Err(e) if e.code == "CONTROL_NOT_FOUND" && a.get("index").is_none() => find(s, w, ax, hidden_too(s, w, ax), a, usable).map_err(|hidden| if hidden.code == "CONTROL_NOT_FOUND" { e } else { hidden }),
+        other => other,
+    }
+}
+
 fn press(s: &X, w: u32, a: &Args) -> R<()> {
     refuse_claude(s, w)?;
-    let (ax, nodes) = access(s, w)?;
-    let n = find(s, w, &ax, nodes, a, &|n| ax.actionable(n))?;
+    let (ax, nodes) = access_drawn(s, w)?;
+    let mut n = find_anywhere(s, w, &ax, nodes, a, &|n| ax.actionable(n))?;
     let actions = ax.actions(&n);
     let index = match a.get("action") {
         None if matches!(n.role.as_str(), "text" | "entry") => actions.iter().position(|x| !x.eq_ignore_ascii_case("activate")).ok_or_else(||
@@ -723,6 +731,8 @@ fn press(s: &X, w: u32, a: &Args) -> R<()> {
     follow::show(s, w, &ax, &n)?;
     glow::unframe();
     if !ax.do_action(&n, index) {
+        // it may have been scrolled into view, and is somewhere else now
+        if let Some(now) = access_drawn(s, w).ok().and_then(|(_, all)| all.into_iter().find(|m| m.obj == n.obj)) { n = now }
         let (x, y, wd, h) = n.rect;
         return Err(Fail::new("PRESS_UNCONFIRMED", "the app did not confirm the press; it may have declined it, or still be acting on it")
             .next(format!("look first (tree or shot): only if nothing happened, click --id {w} --x {} --y {}", x + wd / 2, y + h / 2)));
@@ -802,13 +812,14 @@ fn spot_now(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     if let Some(at) = a.get("at") {
         let (x, y) = pair(at)?;
         let g = s.content(w)?;
+        follow::point_at(s, g.x + x, g.y + y);
         return Ok((g.x + x, g.y + y));
     }
-    if let Some(p) = a.get("pic") { return on_picture(s, w, p) }
+    if let Some(p) = a.get("pic") { let p = on_picture(s, w, p)?; follow::point_at(s, p.0, p.1); return Ok(p) }
     if let Some(looks) = a.get("like") { return like(s, w, looks, a) }
     if a.get("seen").is_some() { return seen(s, w, a) }
     if let Some(words) = a.get("ocr") { return written(s, w, words) }
-    if !named(a) { return Ok((a.num("x")?, a.num("y")?)) }
+    if !named(a) { let p = (a.num("x")?, a.num("y")?); follow::point_at(s, p.0, p.1); return Ok(p) }
     match locate(s, w, a) {
         Err(e) if matches!(e.code, "CONTROL_NOT_FOUND" | "NO_ACCESSIBILITY") => {
             // a context menu is a window of its own, with its own controls
@@ -824,6 +835,12 @@ fn pair(v: &str) -> R<(i32, i32)> {
         .ok_or_else(|| Fail::new("NOT_A_POINT", format!("{v:?} is not a pair of whole numbers like 120,40")))
 }
 
+/// Something found on a picture taken at `at`: framed on the screen, and its middle to click.
+fn found_at(at: &Rect, r: &Rect) -> (i32, i32) {
+    follow::point_out(&Rect { x: at.x + r.x, y: at.y + r.y, w: r.w, h: r.h });
+    (at.x + r.x + r.w / 2, at.y + r.y + r.h / 2)
+}
+
 /// Where these words are written in the window: they must be there once.
 fn written(s: &X, w: u32, words: &str) -> R<(i32, i32)> {
     let (at, pic) = s.picture(s.content(w)?, None)?;
@@ -834,7 +851,7 @@ fn written(s: &X, w: u32, words: &str) -> R<(i32, i32)> {
     let mut hits = look(ocr::read(&pic, "eng")?);
     if hits.is_empty() { hits = look(ocr::read_closely(&pic, "eng")?); }
     match hits[..] {
-        [r] => Ok((at.x + r.x + r.w / 2, at.y + r.y + r.h / 2)),
+        [r] => Ok(found_at(&at, &r)),
         [] => Err(Fail::new("WORDS_NOT_SEEN", format!("{words:?} could not be read anywhere in the window")).next("see what is read with `text --id`")),
         _ => Err(Fail::new("AMBIGUOUS_WORDS", format!("{words:?} is written in {} places", hits.len())).next("use more of the line, or a point from `text --match`")),
     }
@@ -869,7 +886,7 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
             match hits[..] {
                 // a button of that name may have a tab of the same name beside it that is only found by reading
                 [t] if !read && !matches!(t.kind.as_str(), "icon" | "box") && ocr::installed() => continue,
-                [t] => return Ok((v.at.x + t.area.x + t.area.w / 2, v.at.y + t.area.y + t.area.h / 2)),
+                [t] => return Ok(found_at(&v.at, &t.area)),
                 [] if !read && ocr::installed() => continue,
                 [] => return Err(Fail::new("CONTROL_NOT_FOUND", format!("nothing seen in the window is called {asked:?}")).next(format!("`look --id {w}` lists what is; give an icon a name with `look --id {w} --name N={asked}`"))),
                 _ => {
@@ -901,9 +918,10 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     if let Some(which) = a.get("cell") {
         let (col, row) = pair(which)?;
         let (x, y) = look::cell(&thing, col, row).ok_or_else(|| Fail::new("NO_SUCH_CELL", if thing.kind == "grid" { format!("the grid is {}: there is no column {col}, row {row}", thing.name) } else { format!("#{n} is no grid") }).next("columns and rows count from 1"))?;
+        follow::point_at(s, c.x + x, c.y + y);
         return Ok((c.x + x, c.y + y));
     }
-    Ok((c.x + thing.area.x + thing.area.w / 2, c.y + thing.area.y + thing.area.h / 2))
+    Ok(found_at(&c, &thing.area))
 }
 
 /// What an app is called, to remember its icons by: the class of its window, which stays the same from run to run, or
@@ -922,14 +940,14 @@ fn like(s: &X, w: u32, looks: &str, a: &Args) -> R<(i32, i32)> {
         let rows: Vec<Rect> = lines.iter().filter_map(|l| ocr::matching(l, words).map(ocr::around)).collect();
         let hits: Vec<&Rect> = all.iter().filter(|r| rows.iter().any(|l| { let y = l.y + l.h / 2; y >= r.y - 4 && y <= r.y + r.h + 4 })).collect();
         return match hits[..] {
-            [one] => Ok(middle(one)),
+            [one] => Ok(found_at(&at, one)),
             [] => Err(Fail::new("CONTROL_NOT_FOUND", format!("{} in sight that look{} like that, and none is in a row with {words:?}", if all.len() == 1 { "one icon".into() } else { format!("{} icons", all.len()) }, if all.len() == 1 { "s" } else { "" })).next(format!("`scroll --id {w} --to {words:?}` may bring it up"))),
             _ => Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} icons look like that in rows with {words:?}", hits.len())).next(format!("take the right one from `look --id {w}`"))),
         };
     }
-    if let [one] = &all[..] { return Ok(middle(one)) }
+    if let [one] = &all[..] { return Ok(found_at(&at, one)) }
     let near = pair(a.need("near").map_err(|_| Fail::new("AMBIGUOUS_CONTROL", format!("{} icons look like that, where there was one", all.len())).next("add --beside WORDS, what is written in its row"))?)?;
-    Ok(all.iter().map(middle).min_by_key(|m| (m.0 - c.x - near.0).pow(2) + (m.1 - c.y - near.1).pow(2)).unwrap_or((0, 0)))
+    all.iter().min_by_key(|r| { let m = middle(r); (m.0 - c.x - near.0).pow(2) + (m.1 - c.y - near.1).pow(2) }).map(|r| found_at(&at, r)).ok_or_else(|| Fail::new("CONTROL_NOT_FOUND", "nothing in the window looks like that icon now"))
 }
 
 /// Where the last pictures were taken, so that a point read off one needs no arithmetic: one note for each window, and
@@ -987,7 +1005,7 @@ fn scroll_to(s: &X, w: u32, px: i32, py: i32, words: &str) -> R<()> {
     a11y::CUT_SAID.store(true, std::sync::atomic::Ordering::Relaxed);
     let want = words.trim().to_lowercase();
     let c = s.content(w)?;
-    let said = |p: Named, how: String| { println!("FOUND {:?} at {},{} {how}", p.0, p.1, p.2); Ok(()) };
+    let said = |p: Named, how: String| { follow::point_at(s, p.1, p.2); println!("FOUND {:?} at {},{} {how}", p.0, p.1, p.2); Ok(()) };
     let named = |nodes: &[a11y::Node]| -> Vec<Named> { nodes.iter().filter(|n| n.rect.2 > 1 && n.rect.3 > 1 && answers(&n.name, &want).is_some()).map(|n| (n.name.replace('\n', " "), n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).filter(|f| c.has(f.1, f.2)).collect() };
     if let Ok((ax, nodes)) = access(s, w) {
         let here = meant(&named(&nodes), &want);
@@ -1422,9 +1440,9 @@ fn find_window(s: &X, a: &Args) -> R<u32> {
 fn set(s: &X, w: u32, a: &Args) -> R<()> {
     refuse_claude(s, w)?;
     let value = a.need("value")?;
-    let (ax, nodes) = access(s, w)?;
+    let (ax, nodes) = access_drawn(s, w)?;
     let n = if named(a) {
-        find(s, w, &ax, nodes, a, &|n| ax.settable(n).is_some())?
+        find_anywhere(s, w, &ax, nodes, a, &|n| ax.settable(n).is_some())?
     } else {
         nodes.into_iter().find(|n| ax.has_state(n.obj, a11y::FOCUSED) && ax.settable(n).is_some()).ok_or_else(|| Fail::new("NO_FOCUSED_FIELD", "no settable field has the focus")
             .next("click the field first, or name it with --match (see `tree --compact`)"))?
@@ -1485,7 +1503,7 @@ fn type_patiently(s: &X, w: u32, text: &str) -> R<usize> {
 }
 
 fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
-    let Ok((ax, nodes)) = access(s, w) else {
+    let Ok((ax, nodes)) = access_drawn(s, w) else {
         // only an agent on MCP is warned: it can look first, a saved script cannot
         if std::env::var_os("HAND_MCP").is_some() {
             println!("WARNING this app's controls cannot be read, so a password box would not be noticed. Look with `shot`; if the text is going into one, stop and ask the user to type it.");
@@ -1502,6 +1520,19 @@ fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
         break;
     }
     Ok(found.and_then(|n| quietly(|| ax.field_text(n.obj)).map(|before| (ax, n, before))))
+}
+
+/// Frames the control that a plain key, such as space, enter or an arrow, acts on. A shortcut acts on the app, and the caption names
+/// it. What cannot be told is left out: the key is sent all the same.
+fn acts_on(s: &X, w: u32, keys: &str) {
+    let plain = keys.split_whitespace().next().is_some_and(|k| !["ctrl", "control", "alt", "super", "meta", "win"].iter().any(|m| k.to_lowercase().split('+').any(|p| p == *m)));
+    if !plain || !follow::calm() || screen::private() { return }
+    let Some((ax, nodes)) = quietly(|| access_drawn(s, w).ok()) else { return };
+    // the innermost one comes last; a whole window that has the focus tells nothing
+    let held = |n: &&a11y::Node| ax.has_state(n.obj, a11y::FOCUSED) && n.rect.2 > 1 && n.rect.3 > 1 && !matches!(n.role.as_str(), "frame" | "window" | "dialog" | "application" | "document web");
+    let Some(n) = nodes.iter().rev().find(held) else { return };
+    let c = match s.content(w) { Ok(c) => c, Err(_) => return };
+    if c.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2) { glow::frame_for(&Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }, 700); }
 }
 
 /// Straight into the field where that is safe: faster, and no layout, held key or clipboard can garble it.
@@ -2123,11 +2154,13 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
         "type" => {
             s.focus(w)?;
             let field = focused_field(s, w)?;
+            if let Some((ax, n, _)) = &field { follow::show(s, w, ax, n)? }
             let text = a.need("text")?;
             // straight into the field where that is safe: faster, and no keyboard layout or held key can garble it
             let direct = a.get("direct").is_some() && !text.contains('\t') && put_directly(s, w, &field, text);
             let n = if direct { text.chars().count() } else if field.is_some() { s.type_text(w, text, &|_| ())? } else { type_patiently(s, w, text)? };
             let check = read_back(field, text)?;
+            glow::unframe();
             println!("TYPED {n} chars{}, {check} (no Enter sent)", if direct { " directly" } else { "" })
         }
         "paste" => {
@@ -2139,13 +2172,16 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             };
             s.focus(w)?;
             let field = focused_field(s, w)?;
+            if let Some((ax, n, _)) = &field { follow::show(s, w, ax, n)? }
             let direct = a.get("direct").is_some() && put_directly(s, w, &field, &text);
             if !direct { paste(s, w, &text, a.get("keys"))?; }
             let check = read_back(field, &text)?;
+            glow::unframe();
             if direct { println!("PASTED {} chars directly, {check} (no Enter sent)", text.chars().count()) } else { println!("{check}") }
         }
         "key" => {
             s.focus(w)?;
+            acts_on(s, w, a.need("keys")?);
             for combo in a.need("keys")?.split_whitespace() {
                 s.focus(w).ok();
                 let syms = parts(combo).into_iter().map(keysym).collect::<R<Vec<_>>>()?;

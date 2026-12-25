@@ -46,7 +46,7 @@ fn tell<'a>(s: &X, w: u32, all: &[(&'a str, &str)], unsure: &mut Vec<&'a str>) -
     let bare = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let mut right = true;
     // a field that was written first may have been scrolled away for a later one
-    let hidden = if !by_sight(&nodes) && all.iter().any(|(name, _)| field(&nodes, name).is_empty()) { hidden_too(s, w, &ax) } else { vec![] };
+    let hidden = if all.iter().any(|(name, _)| field(&nodes, name).is_empty()) { hidden_too(s, w, &ax) } else { vec![] };
     for (name, value) in all {
         // one that the app does not report was read off the picture already, or it went away
         let Some(n) = field(&nodes, name).first().or(field(&hidden, name).first()).copied() else { if !unsure.contains(name) && !by_sight(&nodes) { unsure.push(name) } continue };
@@ -90,7 +90,8 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
     refuse_secret(name)?;
     if let Ok((ax, mut nodes)) = access_drawn(s, w) {
         // out of view: looked for among what is scrolled away, and brought in, so that it is written where it can be seen
-        if !by_sight(&nodes) && !field(&nodes, name).first().is_some_and(|n| s.content(w).is_ok_and(|c| c.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2))) {
+        // what shows may hold no field with a name at all, while the one that is asked for has one
+        if !field(&nodes, name).first().is_some_and(|n| s.content(w).is_ok_and(|c| c.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2))) {
             let mut all = hidden_too(s, w, &ax);
             if field(&all, name).len() == 1 {
                 if warned()? { all = hidden_too(s, w, &ax) }
