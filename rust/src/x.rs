@@ -127,6 +127,10 @@ impl X {
         let all = self.c.randr_get_monitors(self.root, true).ok()?.reply().ok()?.monitors;
         all.iter().map(|m| Rect { x: m.x.into(), y: m.y.into(), w: m.width.into(), h: m.height.into() }).find(|m| m.has(px, py))
     }
+    /// The windows from the lowest to the one on top.
+    pub fn stacked(&self) -> Vec<Window> { self.prop32(self.root, "_NET_CLIENT_LIST_STACKING") }
+    /// What a program calls this window among its own, where it says so.
+    pub fn role(&self, w: Window) -> String { self.atom("WM_WINDOW_ROLE").map(|a| String::from_utf8_lossy(&self.prop_bytes(w, a)).into_owned()).unwrap_or_default() }
     pub fn screen_size(&self) -> (i32, i32) {
         let s = &self.c.setup().roots[self.screen];
         match self.c.get_geometry(self.root).ok().and_then(|c| c.reply().ok()) {

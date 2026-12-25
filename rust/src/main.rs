@@ -26,6 +26,7 @@ mod spots;
 mod tasks;
 mod term;
 mod view;
+mod visit;
 mod x;
 
 use a11y::A11y;
@@ -844,7 +845,7 @@ fn spot_now(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     if let Some(looks) = a.get("like") { return like(s, w, looks, a) }
     if a.get("seen").is_some() { return seen(s, w, a) }
     if let Some(words) = a.get("ocr") { return written(s, w, words) }
-    if !named(a) { let p = (a.num("x")?, a.num("y")?); follow::point_at(s, p.0, p.1); return Ok(p) }
+    if !named(a) { let p = (a.num("x")?, a.num("y")?); if a.get("framed").is_none() { follow::point_at(s, p.0, p.1) } return Ok(p) }
     match locate(s, w, a) {
         Err(e) if matches!(e.code, "CONTROL_NOT_FOUND" | "NO_ACCESSIBILITY") => {
             // a context menu is a window of its own, with its own controls
@@ -2441,7 +2442,7 @@ fn main() {
         Some("mcp") => { tasks::refresh_if_used(); mcp::run(); return }
         Some("screen") => match screen::run(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
         Some("firefox") => screen::firefox_command(&v[1..]).and_then(|a| match a { Some(a) => { glow::doing("open Firefox"); launch(&a) } None => Ok(()) }),
-        Some("browser") => screen::browser_command(&v[1..]).and_then(|a| match a { Some(a) => { glow::doing("open the shared browser"); launch(&a) } None => Ok(()) }),
+        Some("browser") => { acting = true; visit::browser(&v[1..]) }
         Some("__reap") => { mcp::reap(v.get(1).map(String::as_str)); return }
         Some("__glow") => glow::run(),
         Some("__view") => view::run(v.get(1).map_or("", String::as_str), std::path::Path::new(v.get(2).map_or("", String::as_str))),

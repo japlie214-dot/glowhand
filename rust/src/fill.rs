@@ -4,7 +4,7 @@ use crate::error::{Fail, R};
 use crate::{a11y, glow, access, access_drawn, hidden_too, follow, dispatch, silently, kind_of, look, ocr, sleep, spots, view_of, Args};
 use crate::x::{Rect, X};
 
-fn command(cmd: &str, w: u32, opt: &[(&str, &str)]) -> Args {
+pub fn command(cmd: &str, w: u32, opt: &[(&str, &str)]) -> Args {
     Args { cmd: cmd.into(), opt: opt.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([("id".to_string(), w.to_string())]).collect() }
 }
 

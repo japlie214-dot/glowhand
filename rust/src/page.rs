@@ -265,14 +265,31 @@ fn frame(id: u32, method: &str, params: &str) -> Vec<u8> {
     frame
 }
 
+/// The DevTools port a program was started with.
+pub fn port_of(pid: u32) -> Option<u16> {
+    let started = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    String::from_utf8_lossy(&started).split_once("--remote-debugging-port=")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok().filter(|p| *p != 0)
+}
+/// Open tabs of the browser on this port as (title, address, what it is known by), titles as the window has them.
+pub fn open_tabs(port: u16) -> R<Vec<(String, String, String)>> {
+    check_owner(port)?;
+    let plain = |t: String| t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+    Ok(tabs(port)?.into_iter().map(|(title, url, id)| (plain(title), url, id)).collect())
+}
+
+/// The address of the page in a tab, once that has been read to its end.
+pub fn arrived(port: u16, tab: &str) -> Option<String> {
+    let mut t = Tab::open(port, tab).ok()?;
+    t.s.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
+    t.script("JSON.stringify(document.readyState === 'loading' ? '' : location.href)").ok()?.str().filter(|a| !a.is_empty()).map(String::from)
+}
+
 /// A question to the page a window shows, which it can only answer when it is not busy. As with a window's ping, only its
 /// silence says something. For any browser or Electron app that was started with a DevTools port, and only that one.
 pub struct Question(Vec<TcpStream>);
 impl Question {
     pub fn ask(pid: u32, window_title: &str) -> Option<Question> {
-        let started = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-        let started = String::from_utf8_lossy(&started);
-        let port: u16 = started.split_once("--remote-debugging-port=")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok().filter(|p| *p != 0)?;
+        let port = port_of(pid)?;
         if check_owner(port).ok()? != Some(pid) { return None }
         // several tabs may have the title in the window: they are all asked, and all have to be silent
         let asked: Vec<TcpStream> = tabs(port).ok()?.iter().filter(|(title, _, _)| !title.is_empty() && window_title.starts_with(title.as_str())).take(5).filter_map(|(_, _, path)| {
@@ -501,15 +518,82 @@ const PLACE: &str = r#"(() => {
 fn point_out(t: &mut Tab) {
     if !crate::follow::calm() || crate::screen::private() { return }
     let (Ok(s), Ok(p)) = (crate::x::X::open(), t.script(PLACE)) else { return };
+    if let Some((_, area)) = on_screen(&s, &p) { crate::follow::point_out(&area); }
+}
+
+/// The window and the place on the screen of something a page told the place of, as `PLACE` does.
+fn on_screen(s: &crate::x::X, p: &J) -> Option<(u32, crate::x::Rect)> {
     let n = |k: &str| match p.get(k) { Some(J::Num(n)) => Some(*n as i32), _ => None };
-    let (Some(title), Some(right), Some(up), Some(w), Some(h), Some(wide), Some(high)) = (p.get("title").and_then(J::str), n("right"), n("up"), n("w"), n("h"), n("wide"), n("high")) else { return };
+    let (Some(title), Some(right), Some(up), Some(w), Some(h), Some(wide), Some(high)) = (p.get("title").and_then(J::str), n("right"), n("up"), n("w"), n("h"), n("wide"), n("high")) else { return None };
     let fits = |o: &u32| { let c = s.content(*o).ok()?; ((0..=c.w / 40).contains(&(c.w - wide)) && c.h >= high && c.h - high < c.h / 3).then_some((*o, c)) };
     let mine: Vec<_> = s.windows().into_iter().filter(|o| !title.trim().is_empty() && s.title(*o).starts_with(title.trim())).filter_map(|o| fits(&o)).collect();
-    let [(o, c)] = mine[..] else { return };
+    let [(o, c)] = mine[..] else { return None };
     // some browsers draw a thin edge round the page, as wide on each side
     let edge = (c.w - wide) / 2;
     let area = crate::x::Rect { x: c.x + c.w - edge - right, y: c.y + c.h - edge - up, w, h };
-    if w > 1 && h > 1 && c.has(area.x + w / 2, area.y + h / 2) && s.covered_by(o).is_none() { crate::follow::point_out(&area) }
+    (w > 1 && h > 1 && c.has(area.x + w / 2, area.y + h / 2) && s.covered_by(o).is_none()).then_some((o, area))
+}
+
+/// Looks for a link to an address in the page in front, and says where the first line of it shows. One further down is scrolled
+/// to when MOVE says so; one that something else lies over is not taken.
+const LINK: &str = r#"((WANT, MOVE) => {
+  if (document.visibilityState !== 'visible') return JSON.stringify({});
+  const bare = u => u.replace(/^https?:\/\//, '').replace(/\/$/, ''), whole = /^[a-z]+:\/\//i.test(WANT);
+  let goal; try { goal = new URL(whole ? WANT : 'https://' + WANT).href } catch (_) { return JSON.stringify({}) }
+  const same = a => { const h = String(a.href); return whole ? h === goal || h === goal + '/' || h + '/' === goal : bare(h) === bare(goal) };
+  const line = a => [a, ...a.querySelectorAll('*')].flatMap(e => [...e.getClientRects()]).find(r => r.width > 8 && r.height > 8);
+  const all = [...document.querySelectorAll('a[href]')].filter(a => same(a) && !a.hasAttribute('download') && line(a) && getComputedStyle(a).visibility === 'visible');
+  const free = a => { const r = line(a); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight
+    && [.3, .5, .7].every(f => { const e = document.elementFromPoint(r.left + r.width * f, r.top + r.height / 2); return !!e && e.closest('a') === a }) };
+  const a = all.find(free);
+  if (!a) { if (!all.length || !MOVE) return JSON.stringify({});
+    const at = { x: scrollX, y: scrollY }; all[0].scrollIntoView({ block: 'center', behavior: MOVE }); return JSON.stringify({ moving: true, ...at }) }
+  const r = line(a), d = devicePixelRatio, n = v => Math.round(v * d);
+  return JSON.stringify({ title: document.title, under: a.matches(':hover'), right: n(innerWidth - r.left), up: n(innerHeight - r.top), w: n(r.width), h: n(r.height), wide: n(innerWidth), high: n(innerHeight) });
+})"#;
+
+/// A link in the page that a window shows.
+pub struct Link { pub area: crate::x::Rect, port: u16, tab: String, want: String, from: Option<(f64, f64)> }
+
+fn look_for(t: &mut Tab, want: &str, how: Option<&str>) -> R<J> { t.script(&format!("{LINK}({}, {})", quote(want), quote(how.unwrap_or_default()))) }
+
+/// The link to `want` in the page that window `w` shows, scrolled to when it is further down. None when there is none that can be
+/// clicked, or when it cannot be told.
+pub fn link(port: u16, s: &crate::x::X, w: u32, want: &str) -> Option<Link> {
+    let title = s.title(w);
+    for (_, _, tab) in open_tabs(port).ok()?.into_iter().filter(|t| !t.0.trim().is_empty() && title.starts_with(t.0.trim())).take(5) {
+        let Ok(mut t) = Tab::open(port, &tab) else { continue };
+        let _ = t.s.set_read_timeout(Some(Duration::from_secs(2)));
+        let Ok(mut p) = look_for(&mut t, want, Some("smooth")) else { continue };
+        let mut from = None;
+        if p.get("moving").is_some() {
+            let n = |k: &str| match p.get(k) { Some(J::Num(n)) => *n, _ => 0.0 };
+            from = Some((n("x"), n("y")));
+            let mut last = J::Null;
+            for _ in 0..12 {
+                std::thread::sleep(Duration::from_millis(200));
+                p = look_for(&mut t, want, None).ok()?;
+                if p.get("w").is_some() && p == last { break }
+                last = p.clone();
+            }
+        }
+        let l = |area| Link { area, port, tab: tab.clone(), want: want.into(), from };
+        match on_screen(s, &p) {
+            Some((o, area)) if o == w => return Some(l(area)),
+            _ => l(crate::x::Rect { x: 0, y: 0, w: 0, h: 0 }).back(),
+        }
+    }
+    None
+}
+impl Link {
+    pub fn under_pointer(&self) -> bool {
+        Tab::open(self.port, &self.tab).and_then(|mut t| look_for(&mut t, &self.want, None)).is_ok_and(|p| p.get("under") == Some(&J::Bool(true)))
+    }
+    /// The page back where it was, when it was scrolled to come to the link.
+    pub fn back(&self) {
+        let Some((x, y)) = self.from else { return };
+        if let Ok(mut t) = Tab::open(self.port, &self.tab) { let _ = t.script(&format!("(scrollTo({{ left: {x}, top: {y}, behavior: 'instant' }}), '1')")); }
+    }
 }
 
 /// The focused element, through shadow roots and frames of the same site.

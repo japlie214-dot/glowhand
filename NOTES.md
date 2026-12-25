@@ -65,6 +65,9 @@ Done, not released yet:
 - [x] A button or menu item is pressed near its middle, seldom exactly there, and never where another control lies in it. Everything
       else is pressed in the middle, as the spot means something there: sliders, texts, rows, links over two lines, and the words
       beside a check box, which some toolkits do not take. What is only seen on the picture as well: its edges are a guess.
+- [x] `hand browser ADDRESS` (`visit.rs`): the link on the page in front, else the address bar. The page is asked whether the pointer is
+      on the link before it is pressed, as the place is worked out from the window's edges. No origin is ever made up: a site is
+      told where the visit came from only when a link was clicked. Not for `hand firefox`: its controls cannot be read as a Snap.
 
 Done in 0.22.2:
 - [x] Boxes that are not ours to write in are known by what they are, not only by their name: `fill`, `set`, `type`, `paste` and

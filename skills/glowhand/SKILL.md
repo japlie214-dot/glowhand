@@ -43,6 +43,9 @@ watch. It is view only and does not take their focus.
 `hand browser` is the Chromium browser you share with the user: one profile, on either screen, one at a time. On first
 use it makes the browser's menu icon open that profile too, and prints a note: pass it on. The user signs in there
 themselves. Use it, not `launch`, for that browser.
+`hand browser ADDRESS` opens it as a person would, in a tab of its own: when the page in front has a link to it, it clicks
+that link; else it types the address. Words in quotes are searched for. You need no option for it, and it says which tab it is:
+`OPENED tab 1 …`.
 
 ## Commands (target a window with `--id` from `windows`, or `--title`)
 | Task | Command |

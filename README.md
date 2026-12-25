@@ -75,6 +75,9 @@ Needs `xvfb dbus-x11`. `hand screen view` opens a window on your screen that sho
 `~/.config/glowhand/browser` names) with a profile that you and the agent share. On first use it copies your existing
 profile of that browser and adds a menu entry of your own, so that its icon opens the shared profile too.
 
+`hand browser ADDRESS` opens an address as you would: it clicks the link to it when the page in front has one, else it types it
+into the address bar, always in a tab of its own.
+
 **It listens on DevTools port 9222**, so any program of your user can control it and everything it is signed in to,
 and its cookies use Chromium's basic password store. Use another browser for accounts that must be kept apart.
 `hand browser --unshare` puts the menu back.

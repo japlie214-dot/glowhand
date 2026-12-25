@@ -297,6 +297,16 @@ fn which(program: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(program)).find(|f| f.is_file()))
 }
 
+/// The browser that has this profile open.
+fn holder(profile: &std::path::Path) -> Option<u32> {
+    let pid = std::fs::read_link(profile.join("SingletonLock")).ok()?.to_string_lossy().rsplit('-').next()?.parse::<u32>().ok()?;
+    PathBuf::from(format!("/proc/{pid}")).exists().then_some(pid)
+}
+/// The shared browser, when it is open.
+pub fn browser_pid() -> Option<u32> { holder(&profile_of(&browser().ok()?)) }
+/// Whether a Chromium has had the shared profile open before: it leaves this file there.
+pub fn browser_known() -> bool { browser().is_ok_and(|b| profile_of(&b).join("Local State").is_file()) }
+
 /// The arguments that start the browser with the shared profile; nothing when there was only setup to do.
 pub fn browser_command(args: &[String]) -> R<Option<Vec<String>>> {
     let program = browser()?;
@@ -305,8 +315,7 @@ pub fn browser_command(args: &[String]) -> R<Option<Vec<String>>> {
     share(&program, &profile);
     std::fs::create_dir_all(&profile).map_err(|e| Fail::new("STATE_NOT_WRITABLE", format!("cannot create {}", profile.display())).found(e.to_string()))?;
     // one profile can be open in one place only; a second start would be handed to the first, on its screen
-    let holder = std::fs::read_link(profile.join("SingletonLock")).ok().and_then(|l| l.to_string_lossy().rsplit('-').next()?.parse::<u32>().ok());
-    if let Some(pid) = holder.filter(|p| PathBuf::from(format!("/proc/{p}")).exists()) {
+    if let Some(pid) = holder(&profile) {
         if !on_this_screen(pid) {
             return Err(Fail::new("BROWSER_OPEN_ELSEWHERE", "the browser with this profile is already open on the other screen")
                 .next(if private() { "ask the user to close it there, then try again" } else { "stop it with `hand screen stop`, then try again" }));
