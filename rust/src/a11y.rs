@@ -53,6 +53,8 @@ pub struct A11y {
     iterate: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     /// also walk controls that are not on screen (scrolled out of view)
     pub include_hidden: std::cell::Cell<bool>,
+    /// The places last read were added up from those inside the window, which can be off: see `places`.
+    pub added_up: std::cell::Cell<bool>,
     // never unloaded: GLib types stay registered, and loading it a second time would crash
     _lib: std::mem::ManuallyDrop<libloading::Library>,
 }
@@ -132,7 +134,7 @@ impl A11y {
                 caret: f!(b"atspi_text_get_caret_offset"), set_caret: f!(b"atspi_text_set_caret_offset"),
                 selections: f!(b"atspi_text_get_n_selections"), insert: f!(b"atspi_editable_text_insert_text"),
                 key_binding: f!(b"atspi_action_get_key_binding"), attributes: f!(b"atspi_accessible_get_attributes_as_array"),
-                include_hidden: Default::default(), _lib: std::mem::ManuallyDrop::new(lib),
+                include_hidden: Default::default(), added_up: Default::default(), _lib: std::mem::ManuallyDrop::new(lib),
             };
             if init() > 1 { return Err(missing("atspi_init failed: the accessibility bus is not running".into())) }
             timeout(800, 1500);
@@ -210,6 +212,7 @@ impl A11y {
         let (cx, cy, window_width) = content;
         // GTK4 reports every screen position as 0,0: use window positions and add the origin ourselves
         let relative = !self.any_screen_position(root);
+        self.added_up.set(relative);
         let (kind, ox, oy) = if relative { (1, cx, cy) } else { (0, 0, 0) };
         let wide = self.extents_in(root, kind).2;
         let k = if wide > 0 { ((window_width as f64 / wide as f64).round() as i32).max(1) } else { 1 };
@@ -251,8 +254,9 @@ impl A11y {
     /// The control's own name, else the text of the label that points at it.
     unsafe fn label(&self, n: O) -> String {
         let own = take((self.name)(n, std::ptr::null_mut()));
-        if !own.is_empty() { return own }
         let role = take((self.role)(n, std::ptr::null_mut()));
+        // a list to choose from may go by what is chosen: then its label is its name, and `text` tells the choice
+        if !own.is_empty() && role != "combo box" { return own }
         // a button that is only an icon often has its tooltip as its description
         if matches!(role.as_str(), "button" | "push button" | "toggle button" | "check box" | "radio button" | "link") { return take((self.describe)(n, std::ptr::null_mut())).trim().to_string() }
         if !matches!(role.as_str(), "text" | "entry" | "spin button" | "combo box" | "slider" | "list" | "table") { return own }
@@ -268,7 +272,7 @@ impl A11y {
             }
         }
         parts.retain(|p| !p.is_empty());
-        parts.join(" ")
+        if parts.is_empty() { own } else { parts.join(" ") }
     }
     /// Ask for a control to be scrolled into view: the toolkit's own request first, else its scroll bars.
     pub fn reveal(&self, n: &Node, view: (i32, i32, i32, i32)) {
@@ -374,11 +378,24 @@ impl A11y {
     pub fn description(&self, n: &Node) -> String {
         unsafe { take((self.describe)(n.obj, std::ptr::null_mut())) }.replace(['\u{fffc}', '\n'], " ").trim().to_string()
     }
+    /// What a list to choose from shows: its own name, or the first words in it, whichever the toolkit uses.
+    unsafe fn chosen(&self, n: &Node) -> String {
+        let own = take((self.name)(n.obj, std::ptr::null_mut()));
+        if !own.is_empty() && own != n.name { return own }
+        let mut inside = std::collections::VecDeque::from(self.children(n.obj));
+        for _ in 0..12 {
+            let Some(c) = inside.pop_front() else { break };
+            let name = take((self.name)(c, std::ptr::null_mut()));
+            if take((self.role)(c, std::ptr::null_mut())) == "label" && self.has_state(c, SHOWING) && !name.is_empty() { return name }
+            inside.extend(self.children(c));
+        }
+        String::new()
+    }
     pub fn text(&self, n: &Node) -> String {
         if n.role == "password text" { return "<hidden>".into() }
         unsafe {
             let i = (self.text_iface)(n.obj);
-            if i.is_null() { return String::new() }
+            if i.is_null() { return if n.role == "combo box" { self.chosen(n) } else { String::new() } }
             let all = (self.chars)(i, std::ptr::null_mut());
             let len = all.clamp(0, 200);
             if len == 0 { return String::new() }

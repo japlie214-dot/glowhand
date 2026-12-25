@@ -1,7 +1,7 @@
 //! `fill`: a whole form in one call. Each field is found by its name and written the way its kind needs, through the
 //! app's own controls or, where it reports none, by the words beside a box on the picture.
 use crate::error::{Fail, R};
-use crate::{a11y, access, dispatch, silently, kind_of, look, ocr, sleep, spots, view_of, Args};
+use crate::{a11y, access, access_drawn, dispatch, silently, kind_of, look, ocr, sleep, spots, view_of, Args};
 use crate::x::{Rect, X};
 
 fn command(cmd: &str, w: u32, opt: &[(&str, &str)]) -> Args {
@@ -79,7 +79,7 @@ fn field<'a>(nodes: &'a [a11y::Node], name: &str) -> Vec<&'a a11y::Node> {
 /// Writes one field. False when what came of it could not be seen; a field the app reports is read back at the end.
 fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
     refuse_secret(name)?;
-    if let Ok((ax, nodes)) = access(s, w) {
+    if let Ok((ax, nodes)) = access_drawn(s, w) {
         let fields = field(&nodes, name);
         if fields.len() > 1 { return Err(Fail::new("AMBIGUOUS_CONTROL", format!("{} fields are named {name:?}", fields.len())).next("write that one with `set --match --nth`")) }
         if let Some(n) = fields.first() {

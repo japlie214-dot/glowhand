@@ -16,6 +16,7 @@ mod ocr;
 mod page;
 mod draft;
 mod record;
+mod places;
 mod run;
 mod screen;
 mod session;
@@ -382,6 +383,15 @@ fn access(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
     quietly(|| read_access(s, w))
 }
 
+/// As `access`, with the controls where the picture shows them, for toolkits that only add up where they are.
+fn access_drawn(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
+    let (ax, mut nodes) = access(s, w)?;
+    if ax.added_up.get() {
+        if let Ok((at, pic)) = s.content(w).and_then(|c| s.picture(c, None)) { places::correct(&pic, (at.x, at.y), &mut nodes, |r| kind_of(r).is_some()) }
+    }
+    Ok((ax, nodes))
+}
+
 fn root_of(s: &X, w: u32) -> R<(A11y, *mut std::os::raw::c_void)> {
     let a = A11y::load()?;
     let g = s.content(w)?;
@@ -436,7 +446,7 @@ const CONTROLS: &[&str] = &["text", "password text", "entry", "button", "push bu
     "radio button", "combo box", "spin button", "slider", "link", "menu item", "page tab"];
 
 fn tree(s: &X, w: u32, a: &Args) -> R<()> {
-    let (ax, nodes) = access(s, w)?;
+    let (ax, nodes) = access_drawn(s, w)?;
     let want = a.get("match").map(|m| m.to_lowercase());
     if a.get("compact").is_some() { return compact(s, w, a, &ax, &nodes, want) }
     let max = if a.get("max").is_some() { a.num("max")? as usize } else { 200 };
@@ -711,7 +721,7 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         let view = s.content(w)?;
         // an open menu belongs to the window too, and may reach beyond it
         let menus: Vec<Rect> = s.menus_of(w).into_iter().filter_map(|m| s.geometry(m).ok()).collect();
-        let (ax, nodes) = access(s, w)?;
+        let (ax, nodes) = access_drawn(s, w)?;
         let usable = |n: &a11y::Node| n.rect.2 > 1 && n.rect.3 > 1;
         let inside = |n: &a11y::Node| std::iter::once(&view).chain(&menus).any(|v| v.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2));
         let n = match find(s, w, &ax, nodes, a, &usable) {
@@ -1220,7 +1230,7 @@ fn view_of(s: &X, w: u32, read: bool) -> R<View> {
 /// What the app itself reports: its controls and labels, and the labels' places again, which are nothing to click.
 fn reported(s: &X, w: u32, area: &Rect, at: &Rect) -> (Vec<look::Thing>, Vec<Rect>) {
     let (mut out, mut plain): (Vec<look::Thing>, _) = (vec![], vec![]);
-    let Ok((ax, nodes)) = access(s, w) else { return (out, plain) };
+    let Ok((ax, nodes)) = access_drawn(s, w) else { return (out, plain) };
     let within = |r: (i32, i32, i32, i32)| Rect { x: r.0 - at.x, y: r.1 - at.y, w: r.2, h: r.3 };
     let leaves: Vec<_> = nodes.iter().filter(|n| kind_of(&n.role).is_some()).map(|n| n.rect).collect();
     for n in &nodes {
@@ -1981,7 +1991,7 @@ fn marks(s: &X, w: u32, a: &Args) -> R<Vec<mark::Mark>> {
             mark::Asked::At(m) => out.push(m),
             mark::Asked::Control(name, label) => {
                 if w == 0 { return Err(Fail::new("NO_TARGET", "marking a control by name needs --id or --title")) }
-                let (ax, nodes) = access(s, w)?;
+                let (ax, nodes) = access_drawn(s, w)?;
                 let (found, _) = controls(&ax, &nodes, s.geometry(w)?);
                 let wanted = name.to_lowercase();
                 let rects: Vec<_> = found.iter().filter(|c| c.2.to_lowercase() == wanted).map(|c| nodes[c.0].rect).collect();

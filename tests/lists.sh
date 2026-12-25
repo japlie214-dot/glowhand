@@ -7,6 +7,8 @@ for kit in gtk3 gtk4; do
   out=$($D fill --id "$W" "Name=Ann" "Plan=Pro" 2>&1); sleep 0.3
   ok "$kit: a list is chosen from, along with a field"      'grep -qx "name Ann" $kit.log && [ "$(grep "^plan" $kit.log | tail -1)" = "plan Pro" ] || { echo "$out"; cat $kit.log; $D tree --id "$W" --compact; false; }'
   ok "$kit: only what was read back is called filled"       '[[ $out == *"FILLED 2 fields"* || $out == *"FILLED 1 field"*"NOT_VERIFIED \"Plan\""* ]] || { echo "$out"; false; }'
+  out=$($D fill --id "$W" "Plan=Team" 2>&1); sleep 0.3
+  ok "$kit: and once more, by the same name"                '[[ $out == *"FILLED 1"* ]] && [ "$(grep "^plan" $kit.log | tail -1)" = "plan Team" ] || { echo "$out"; $D tree --id "$W" --compact; false; }'
   kill $p; wait $p 2>/dev/null
 done
 /usr/bin/python3 "$here/lists.py" tk tk.log & p=$!; W=$($D find --title lists-tk --timeout 15); $D wait --id "$W" >/dev/null

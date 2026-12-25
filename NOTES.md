@@ -51,6 +51,9 @@ Decided against:
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
 Done in 0.21.0:
+- [x] GTK 4 adds up where a control is without the padding of the boxes round it (seen with 4.22: up to 33 dots off in a zenity form,
+      so a click by name hit the field above). `places.rs` finds the frame of just that size in the picture; children of one box
+      move together, no further than the boxes have room for. `fill` sets such lists too, and a list keeps the name of its label.
 - `wait` says so when an app takes no questions (Tk, old X apps), so that nobody knows whether it is still at work.
 - `hand page`. Ten real sites in ten
   tabs: 0.20.0 failed on five after 10 s each, as it waited with the page's own clock, which browsers slow down in a tab that is not
