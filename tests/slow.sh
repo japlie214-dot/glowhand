@@ -16,14 +16,21 @@ done
 start gtk3 8; out=$($D key --id "$W" --keys a 2>&1)
 ok "one that hangs is called busy, not unchanged"         '[[ $out == *BUSY* && $out != *NO_CHANGE* ]] || { echo "$out"; false; }'
 out=$($D wait --id "$W" 2>&1); now=$($D tree --id "$W" --match done 2>&1)
-ok "waiting then ends when it is done, not before"        '[[ $out == *SETTLED* && $now == *done* ]] || { echo "$out"; echo "$now"; false; }'
+ok "waiting then ends when it is done, not before"        '[[ $out == *SETTLED* && $out != *"cannot be asked"* && $now == *done* ]] || { echo "$out"; echo "$now"; false; }'
 $D key --id "$W" --keys a >/dev/null; out=$($D wait --id "$W" --timeout 2 2>&1)
 ok "still frozen at the end of the time: that is said"    '[[ $out == *WAIT_TIMEOUT*"does not answer"* && $out != *SETTLED* ]] || { echo "$out"; false; }'
 kill $p; wait $p 2>/dev/null
 # Tk takes no questions: nothing is claimed about it, and it does not cost more time than before
 start tk 2; t=$(ms); out=$($D key --id "$W" --keys a 2>&1); t=$(($(ms) - t))
 ok "one that takes no questions is not called busy"       '[[ $out == *"NO_CHANGE seen so far"* && $out != *BUSY* && $t -lt 2500 ]] || { echo "$t ms: $out"; false; }'
+out=$($D wait --id "$W" 2>&1)
+ok "waiting for it does not claim that it is done"        '[[ $out == *SETTLED*"cannot be asked"* ]] || { echo "$out"; false; }'
 kill $p; wait $p 2>/dev/null
+if command -v xedit >/dev/null; then
+  xedit >/dev/null 2>&1 & p=$!; W=$($D find --title xedit --timeout 10); out=$($D wait --id "$W" 2>&1)
+  ok "nor for an old X app"                               '[[ $out == *SETTLED*"cannot be asked"* ]] || { echo "$out"; false; }'
+  kill $p; wait $p 2>/dev/null
+fi
 # a terminal answers for itself, whatever the program inside it does: its answer must not be taken for "done"
 if command -v kitty >/dev/null; then
   kitty --title slow-term bash -c 'read -rsn1; sleep 2; echo done; sleep 60' >/dev/null 2>&1 & p=$!

@@ -29,6 +29,8 @@ for kit in gtk3 gtk4; do
   line=$($D type it\'s --id $W two words 2>&1 | sed -n "s/.*say what it is: hand //p"); eval "$D $line" >/dev/null 2>&1; sleep 0.3
   want="it's two words"
   ok "$kit: so does one for several words"                 '[ "$(sed -n "s/^name //p" $log | tail -1)" = "$want" ] || { echo "$line"; tail -2 $log; false; }'
+  $D key --id $W --keys ctrl+a >/dev/null; line=$($D type two  "words, first" --id $W 2>&1 | sed -n "s/.*say what it is: hand //p"); eval "$D $line" >/dev/null 2>&1; sleep 0.3
+  ok "$kit: and one with the words before the option"      '[ "$(sed -n "s/^name //p" $log | tail -1)" = "two words, first" ] || { echo "$line"; tail -2 $log; false; }'
   line=$($D key --id $W ctrl+a delete 2>&1 | sed -n "s/.*say what it is: hand //p"); eval "$D $line" >/dev/null 2>&1; sleep 0.3
   ok "$kit: and one for several keys"                      '[ -z "$(sed -n "s/^name *//p" $log | tail -1)" ] || { echo "$line"; tail -2 $log; false; }'
   kill $p; wait $p 2>/dev/null

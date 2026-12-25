@@ -1688,7 +1688,7 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
     let watcher = quietly(|| A11y::load().ok());
     if let Some(ax) = &watcher { quietly(|| ax.watch(s.pid(w))); }
     let mut seen = 0;
-    let (mut last, mut same, mut changed) = (first, 0, false);
+    let (mut last, mut same, mut changed, mut asks) = (first, 0, false, true);
     let mut sight = look(s, w);
     while start.elapsed().as_secs() < limit {
         if let Some(t) = text.as_ref().or(gone.as_ref()) {
@@ -1710,6 +1710,7 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
             // a frozen window does not move either: at rest is only one that answers
             if same >= 4 {
                 let (mut ping, page, asked) = (s.ping(w), page::Question::ask(s.pid(w), &s.title(w)), std::time::Instant::now());
+                asks = ping.is_some();
                 let mut busy = || (ping.as_mut().is_some_and(|p| p.silent()), page.as_ref().is_some_and(|q| q.silent()));
                 while busy() != (false, false) && asked.elapsed().as_millis() < 100 { sleep(5) }
                 if busy() != (false, false) {
@@ -1723,7 +1724,10 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
                     return Ok(());
                 }
             }
-            if same >= 4 { println!("SETTLED after {} ms ({})", start.elapsed().as_millis(), if changed { "it changed, then stopped" } else { "nothing moved" }); say_changed(s, w, before); return Ok(()) }
+            if same >= 4 { println!("SETTLED after {} ms ({})", start.elapsed().as_millis(), if changed { "it changed, then stopped" } else { "nothing moved" });
+                // toolkits such as Tk take no questions, and a frozen window looks the same as one at rest
+                if !asks { println!("NOTE this app cannot be asked whether it is still at work: if you expect more, `hand wait --id {w} --text WORD`") }
+                say_changed(s, w, before); return Ok(()) }
         }
     }
     let what = match (&text, &gone) { (Some(t), _) => format!("{t:?} did not appear"), (_, Some(t)) => format!("{t:?} did not go away"), _ => "the window never stopped changing".into() };
