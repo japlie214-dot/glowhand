@@ -85,7 +85,6 @@ fn wrong(a: &Ask, v: &str) -> Option<String> {
     let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
     let month = |v: &str| v.split_once('-').is_some_and(|(y, m)| digits(y, 4) && digits(m, 2) && (1..=12).contains(&m.parse().unwrap_or(0)));
     if v.is_empty() { return (!a.optional).then(|| "is missing".into()) }
-    if v == sheets::NO_VALUE { return Some("is a formula, and its result is not in the file: open it in the spreadsheet program and save it there".into()) }
     if v.contains('\0') { return Some("has a character that cannot be passed on".into()) }
     match &a.kind {
         Kind::Text => None,
@@ -144,12 +143,8 @@ fn cells(text: &str) -> Vec<Vec<String>> {
     rows
 }
 
-/// What a cell shows when its formula went wrong. Nobody means that as an answer.
-fn went_wrong(v: &str) -> bool { matches!(v, "#N/A" | "#REF!" | "#VALUE!" | "#DIV/0!" | "#NAME?" | "#NUM!" | "#NULL!" | "#SPILL!" | "#CALC!") || v.strip_prefix("Err:").is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit())) }
-
 /// A cell of a table that opens rightly everywhere. A spreadsheet would run a text that begins like a formula; a number is left alone.
 fn cell(v: &str) -> String {
-    let v = if v == sheets::NO_VALUE { "" } else { v };
     let v = if v.starts_with(['=', '+', '-', '@', '\t', '\r']) && v.parse::<f64>().is_err() { format!("'{v}") } else { v.to_string() };
     if v.contains([',', '"', '\n', '\r', ';', '\t']) { format!("\"{}\"", v.replace('"', "\"\"")) } else { v }
 }
@@ -331,11 +326,13 @@ fn plan(t: &Task, given: &[(String, String)], table: Option<&Path>) -> R<Plan> {
         return Err(Fail::new("NO_SUCH_QUESTION", format!("the task does not ask for {n:?}")).found(format!("it asks for: {}", t.asks.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "))))
     }
     let fixed: Vec<String> = t.asks.iter().map(|a| tidy(a, given.iter().rev().find(|(n, _)| is(a, n)).map(|g| g.1.as_str()).unwrap_or(&a.default))).collect();
-    let (head, rows, sheet, hidden) = match table {
-        None => (vec![], vec![vec![]], None, 0),
+    // only in a spreadsheet can a formula stand; in a CSV file "#N/A" is a word like any other
+    let (head, mut rows, sheet, hidden, book) = match table {
+        None => (vec![], vec![vec![]], None, 0, false),
         Some(p) => {
             let raw = std::fs::read(p).map_err(|e| Fail::new("NO_SUCH_FILE", format!("cannot read {}", p.display())).found(e.to_string()))?;
-            let mut all = if sheets::is_one(&raw) { sheets::read(&raw)? } else {
+            let book = sheets::is_one(&raw);
+            let mut all = if book { sheets::read(&raw)? } else {
                 vec![sheets::Sheet { name: String::new(), rows: cells(&decode(&raw)).into_iter().map(|cells| sheets::Row { cells, hidden: false }).collect() }]
             };
             // the line with the names may stand under a title, and the sheet behind others: where most columns are named like questions
@@ -349,7 +346,8 @@ fn plan(t: &Task, given: &[(String, String)], table: Option<&Path>) -> R<Plan> {
             one.rows.drain(..line);
             if one.rows.len() < 2 { return Err(Fail::new("BAD_TABLE", "the table needs a first line with names, and rows under it")) }
             let head = one.rows.remove(0).cells.iter().map(|h| h.trim().to_string()).collect();
-            (head, one.rows.iter().map(|r| r.cells.clone()).collect(), several.then_some(one.name), one.rows.iter().filter(|r| r.hidden).count())
+            let hidden = one.rows.iter().filter(|r| r.hidden).count();
+            (head, one.rows.into_iter().map(|r| r.cells).collect::<Vec<_>>(), several.then_some(one.name), hidden, book)
         }
     };
     let column: Vec<Option<usize>> = t.asks.iter().map(|a| head.iter().position(|h| is(a, h))).collect();
@@ -360,7 +358,11 @@ fn plan(t: &Task, given: &[(String, String)], table: Option<&Path>) -> R<Plan> {
     let mut problems: Vec<String> = vec![];
     for (n, row) in answers.iter().enumerate() {
         for (i, a) in t.asks.iter().enumerate() {
-            let why = wrong(a, &row[i]).or_else(|| (table.is_some() && column[i].is_some() && went_wrong(&row[i])).then(|| format!("is {}: its formula went wrong", row[i])));
+            let why = match row[i].strip_prefix(sheets::NO_VALUE).filter(|_| book) {
+                Some("") => Some("is a formula, and its result is not in the file: open it in the spreadsheet program and save it there".into()),
+                Some(shows) => Some(format!("is {shows}: its formula went wrong")),
+                None => wrong(a, &row[i]),
+            };
             let Some(why) = why else { continue };
             // the same for every row: said once
             let line = if table.is_some() && column[i].is_some() { format!("row {}: {} {why}", n + 1, a.label) } else { format!("{} {why}", a.label) };
@@ -373,6 +375,8 @@ fn plan(t: &Task, given: &[(String, String)], table: Option<&Path>) -> R<Plan> {
         for p in problems.into_iter().take(20) { f = f.found(p) }
         return Err(if more > 0 { f.found(format!("and {more} more")) } else { f });
     }
+    // in the results such a cell shows what it shows in the table
+    if book { for c in rows.iter_mut().flatten() { if let Some(shows) = c.strip_prefix(sheets::NO_VALUE) { *c = shows.into() } } }
     let split = |with: bool| t.asks.iter().zip(&column).filter(|(_, c)| c.is_some() == with).map(|(a, _)| a.name.clone()).collect();
     Ok(Plan { sheet, hidden, rows, answers, from: split(true), asked: split(false), head })
 }

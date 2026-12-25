@@ -4,12 +4,23 @@ use crate::error::{Fail, R};
 use std::collections::HashMap;
 use std::io::Read;
 
-/// Stands for a cell with a formula whose result is not in the file. No text from a file can be this, as XML has no such letter.
+/// Begins what is no value: alone it is a formula whose result is not in the file, and before "#REF!" and its like a formula that
+/// went wrong. No text in a file begins with it, as XML has no such letter.
 pub const NO_VALUE: &str = "\0";
 /// Of one part of the file once it is unpacked, and rows and columns of a sheet: more than any table worked through a row at a time.
 const MOST: u64 = 200_000_000;
 const ROWS: usize = 200_000;
 const COLUMNS: usize = 16_384;
+
+/// What all sheets together may take, in cells and in bytes of text. A small file can say that a cell stands there a billion times, so
+/// everything is counted before it is written out, and nothing more is read once it is used up.
+struct Room { cells: usize, bytes: usize, full: bool }
+impl Room {
+    fn new() -> Room { Room { cells: 3_000_000, bytes: 150_000_000, full: false } }
+    fn take(&mut self, cells: usize, bytes: usize) -> bool {
+        match (self.cells.checked_sub(cells), self.bytes.checked_sub(bytes)) { (Some(c), Some(b)) if !self.full => { (self.cells, self.bytes) = (c, b); true } _ => { self.full = true; false } }
+    }
+}
 
 pub struct Sheet { pub name: String, pub rows: Vec<Row> }
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -25,8 +36,9 @@ pub fn read(raw: &[u8]) -> R<Vec<Sheet>> {
     if raw.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) { return Err(bad("this spreadsheet has the old .xls form or a password, and cannot be read")) }
     let z = Zip::open(raw).ok_or_else(|| bad("this spreadsheet file is damaged or cut off"))?;
     if z.text("META-INF/manifest.xml").is_some_and(|m| m.contains("encryption-data")) { return Err(bad("this spreadsheet has a password, and cannot be read")) }
-    let sheets = if let Some(c) = z.text("content.xml") { ods(&c) } else { xlsx(&z) }.ok_or_else(|| bad("this is not a spreadsheet that can be read: .xlsx, .ods and CSV can"))?;
-    if sheets.iter().any(|s| s.rows.len() >= ROWS) { return Err(bad(format!("a sheet has more than {ROWS} rows"))) }
+    let mut room = Room::new();
+    let sheets = if let Some(c) = z.text("content.xml") { ods(&c, &mut room) } else { xlsx(&z, &mut room) }.ok_or_else(|| bad("this is not a spreadsheet that can be read: .xlsx, .ods and CSV can"))?;
+    if room.full || sheets.iter().any(|s| s.rows.len() >= ROWS) { return Err(Fail::new("BAD_TABLE", format!("the sheets hold more than can be worked through: {ROWS} rows, or 3 million cells")).next("make a table of its own with the rows and columns that are needed")) }
     Ok(sheets)
 }
 
@@ -61,7 +73,7 @@ impl<'a> Zip<'a> {
         }
         if out.len() as u64 > MOST { return None }
         if let [0xff, 0xfe, rest @ ..] = &out[..] { return Some(String::from_utf16_lossy(&rest.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>())) }
-        Some(String::from_utf8_lossy(&out).into_owned())
+        Some(String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
     }
 }
 
@@ -185,7 +197,7 @@ fn links(z: &Zip, of: &str) -> Vec<(String, String, String)> {
     bits(&list).filter_map(|b| match b { Bit::Open("Relationship", a, _) => Some((attr(a, "Id")?, local(attr(a, "Type")?.rsplit('/').next()?).to_string(), beside(of, &attr(a, "Target")?))), _ => None }).collect()
 }
 
-fn xlsx(z: &Zip) -> Option<Vec<Sheet>> {
+fn xlsx(z: &Zip, room: &mut Room) -> Option<Vec<Sheet>> {
     let book = links(z, "").into_iter().find(|l| l.1 == "officeDocument").map_or_else(|| "xl/workbook.xml".into(), |l| l.2);
     let (index, to) = (z.text(&book)?, links(z, &book));
     let part = |kind: &str| to.iter().find(|l| l.1 == kind).and_then(|l| z.text(&l.2)).unwrap_or_default();
@@ -208,7 +220,7 @@ fn xlsx(z: &Zip) -> Option<Vec<Sheet>> {
             let id = attr(a, "r:id").or_else(|| a.split_whitespace().find_map(|w| w.split_once('=').filter(|w| w.0.ends_with(":id"))).and_then(|w| attr(a, w.0)))?;
             // a sheet that is only a chart has no cells
             let Some(l) = to.iter().find(|l| l.0 == id && l.1 == "worksheet") else { continue };
-            sheets.push(Sheet { name: attr(a, "name").unwrap_or_default(), rows: cells(&z.text(&l.2)?, &words, &looks, from_1904) });
+            sheets.push(Sheet { name: attr(a, "name").unwrap_or_default(), rows: cells(&z.text(&l.2)?, &words, &looks, from_1904, room) });
         }
         _ => {}
     } }
@@ -230,13 +242,14 @@ fn shared(x: &str) -> Vec<String> {
 /// B7 is column 1.
 fn column(at: &str) -> Option<usize> { at.bytes().take_while(u8::is_ascii_alphabetic).try_fold(0usize, |n, b| n.checked_mul(26)?.checked_add((b.to_ascii_uppercase() - b'A') as usize + 1))?.checked_sub(1).filter(|c| *c < COLUMNS) }
 
-fn cells(x: &str, words: &[String], looks: &[Look], from_1904: bool) -> Vec<Row> {
+fn cells(x: &str, words: &[String], looks: &[Look], from_1904: bool, room: &mut Room) -> Vec<Row> {
     let (mut rows, mut row, mut at, mut kind, mut look) = (vec![], Row::default(), 0, String::new(), Look::Plain);
     // the text so far, whether the reader is in it, in a reading aid; whether there is a formula, a value
     let (mut text, mut on, mut reading, mut formula, mut value, mut data) = (String::new(), false, false, false, false, false);
     for b in bits(x) { match b {
         Bit::Open("sheetData", _, alone) => data = !alone,
         Bit::Close("sheetData") => break,
+        _ if room.full => break,
         _ if !data => {}
         Bit::Open("row", a, alone) => { row = Row { cells: vec![], hidden: attr(a, "hidden").is_some_and(|h| matches!(h.as_str(), "1" | "true")) }; at = 0; if alone { row = Row::default() } }
         Bit::Close("row") => { if rows.len() >= ROWS { break } if !row.cells.is_empty() { rows.push(std::mem::take(&mut row)) } }
@@ -253,24 +266,26 @@ fn cells(x: &str, words: &[String], looks: &[Look], from_1904: bool) -> Vec<Row>
         Bit::Close("v" | "t") => on = false,
         Bit::Text(t) if on && !reading => text += &t,
         Bit::Close("c") => {
+            let word = text.trim().parse::<usize>().ok().and_then(|i| words.get(i)).filter(|_| kind == "s");
             let v = match kind.as_str() {
-                "s" => text.trim().parse::<usize>().ok().and_then(|i| words.get(i)).cloned().unwrap_or_default(),
+                "s" => word.filter(|w| room.take(0, w.len())).cloned().unwrap_or_default(),
                 "b" => if text.trim() == "1" { "TRUE" } else { "FALSE" }.into(),
                 "d" => iso(&text),
-                "str" | "inlineStr" | "e" => text.clone(),
+                "str" | "inlineStr" => std::mem::take(&mut text),
+                "e" => format!("{NO_VALUE}{text}"),
                 _ if formula && (!value || text.trim().is_empty()) => NO_VALUE.into(),
                 _ if text.trim().is_empty() => String::new(),
                 _ => shown(&text, look, from_1904),
             };
             // carriage returns are written out as this
-            put(&mut row.cells, at, v.replace("_x000D_", ""));
+            put(&mut row.cells, at, v.replace("_x000D_", ""), room);
             at += 1;
         }
         _ => {}
     } }
     rows
 }
-fn put(row: &mut Vec<String>, at: usize, v: String) { if !v.is_empty() && at < COLUMNS { if row.len() < at { row.resize(at, String::new()) } if row.len() == at { row.push(v) } else { row[at] = v } } }
+fn put(row: &mut Vec<String>, at: usize, v: String, room: &mut Room) { if !v.is_empty() && at < COLUMNS && room.take((at + 1).saturating_sub(row.len()), 0) { if row.len() < at { row.resize(at, String::new()) } if row.len() == at { row.push(v) } else { row[at] = v } } }
 /// 2026-12-31T14:30:00 as a person writes it; midnight is just the day.
 fn iso(v: &str) -> String {
     let v = v.trim().trim_end_matches('Z');
@@ -279,14 +294,17 @@ fn iso(v: &str) -> String {
 
 // ---- .ods
 
-fn ods(x: &str) -> Option<Vec<Sheet>> {
+fn ods(x: &str, room: &mut Room) -> Option<Vec<Sheet>> {
     if !x.contains("spreadsheet") { return None }
     // tables are hidden by their style
     let (mut unseen, mut style) = (vec![], String::new());
     let (mut sheets, mut skip): (Vec<Sheet>, bool) = (vec![], false);
     let (mut row, mut times, mut at) = (Row::default(), 1, 0);
-    let (mut cell, mut wide, mut text, mut para, mut paras, mut note) = (None::<Option<String>>, 1, String::new(), false, 0, false);
+    let (mut cell, mut wide, mut text, mut para, mut paras, mut note, mut formula) = (None::<Option<String>>, 1, String::new(), false, 0, false, false);
+    // the same in WIDE cells
+    let fill = |row: &mut Vec<String>, at: usize, wide: usize, v: &str, room: &mut Room| { let wide = wide.min(COLUMNS); if !v.is_empty() && room.take(0, v.len().saturating_mul(wide)) { for i in 0..wide { put(row, at + i, v.into(), room) } } };
     for b in bits(x) { match b {
+        _ if room.full => break,
         // what somebody noted on a cell is not in it
         Bit::Open("annotation", _, alone) => note = !alone, Bit::Close("annotation") => note = false,
         _ if note => {}
@@ -296,12 +314,17 @@ fn ods(x: &str) -> Option<Vec<Sheet>> {
         Bit::Open("table-row", a, alone) => { row = Row { cells: vec![], hidden: attr(a, "visibility").is_some_and(|v| v != "visible") }; times = count(a, "number-rows-repeated"); at = 0; if alone { row = Row::default() } }
         Bit::Close("table-row") => {
             let done = std::mem::take(&mut row);
-            if let Some(s) = sheets.last_mut().filter(|_| !skip && !done.cells.is_empty()) { for _ in 0..times.min(ROWS.saturating_sub(s.rows.len())) { s.rows.push(done.clone()) } }
+            if let Some(s) = sheets.last_mut().filter(|_| !skip && !done.cells.is_empty()) {
+                let more = times.min(ROWS.saturating_sub(s.rows.len())).saturating_sub(1);
+                if room.take(more.saturating_mul(done.cells.len()), more.saturating_mul(done.cells.iter().map(String::len).sum())) { for _ in 0..more { s.rows.push(done.clone()) } s.rows.push(done) }
+            }
         }
         Bit::Open("table-cell" | "covered-table-cell", a, alone) => {
             wide = count(a, "number-columns-repeated");
             (text, para, paras) = (String::new(), false, 0);
             let kind = attr(a, "calcext:value-type").filter(|t| t == "error").or_else(|| attr(a, "office:value-type")).unwrap_or_default();
+            // some programs give an error the kind and value of a number, and only its text tells
+            formula = kind == "error" || attr(a, "formula").is_some();
             let known = match kind.as_str() {
                 "date" => attr(a, "date-value").map(|v| iso(&v)),
                 "time" => attr(a, "time-value").map(|v| hours(&v)),
@@ -311,18 +334,18 @@ fn ods(x: &str) -> Option<Vec<Sheet>> {
                 "string" => attr(a, "string-value"),
                 _ => None,
             };
-            if alone { for i in 0..wide.min(COLUMNS) { put(&mut row.cells, at + i, known.clone().unwrap_or_default()) } at += wide; cell = None } else { cell = Some(known) }
+            if alone { fill(&mut row.cells, at, wide, &known.unwrap_or_default(), room); at += wide; cell = None } else { cell = Some(known) }
         }
         Bit::Close("table-cell" | "covered-table-cell") => {
             let known = cell.take().flatten();
             // a number shown with zeros before it, such as a post code, is told by them
-            let v = match known { Some(k) if !(text.len() > 1 && text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()) && text.trim_start_matches('0') == k.trim_start_matches('0')) => k, _ => std::mem::take(&mut text) };
-            for i in 0..wide.min(COLUMNS) { put(&mut row.cells, at + i, v.clone()) }
+            let v = match known { _ if formula && went_wrong(&text) => format!("{NO_VALUE}{text}"), Some(k) if !(text.len() > 1 && text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()) && text.trim_start_matches('0') == k.trim_start_matches('0')) => k, _ => std::mem::take(&mut text) };
+            fill(&mut row.cells, at, wide, &v, room);
             at += wide;
         }
         Bit::Open("p", _, alone) if cell.is_some() => { if paras > 0 { text.push('\n') } paras += 1; para = !alone }
         Bit::Close("p") => para = false,
-        Bit::Open("s", a, _) if para => text += &" ".repeat(count(a, "c").min(1000)),
+        Bit::Open("s", a, _) if para => { let n = count(a, "c").min(1000); if room.take(0, n) { text += &" ".repeat(n) } }
         Bit::Open("tab", ..) if para => text.push('\t'),
         Bit::Open("line-break", ..) if para => text.push('\n'),
         Bit::Text(t) if para => text += &t,
@@ -330,6 +353,8 @@ fn ods(x: &str) -> Option<Vec<Sheet>> {
     } }
     Some(sheets)
 }
+/// What a cell shows when its formula went wrong.
+fn went_wrong(v: &str) -> bool { matches!(v, "#N/A" | "#REF!" | "#VALUE!" | "#DIV/0!" | "#NAME?" | "#NUM!" | "#NULL!" | "#SPILL!" | "#CALC!") || v.strip_prefix("Err:").is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit())) }
 /// PT14H30M00S is 14:30.
 fn hours(v: &str) -> String {
     let (mut n, mut all) = (String::new(), [0u64; 3]);
@@ -366,13 +391,25 @@ mod tests {
     #[test]
     fn cells_keep_their_places() {
         let x = r#"<x:sheetData><x:row r="1"><x:c r="B1" t="inlineStr"><x:is><x:t>a &gt; &#66;</x:t></x:is></x:c><x:c t="b"><x:v>1</x:v></x:c></x:row><x:row r="3" hidden="1"><x:c r="A3"><x:f>1+1</x:f></x:c></x:row><x:row r="4"/></x:sheetData>"#;
-        let rows = cells(x, &[], &[], false);
+        let rows = cells(x, &[], &[], false, &mut Room::new());
         assert_eq!(rows, vec![Row { cells: vec!["".into(), "a > B".into(), "TRUE".into()], hidden: false }, Row { cells: vec![NO_VALUE.into()], hidden: true }]);
         assert_eq!(column("AB12"), Some(27));
     }
     #[test]
     fn texts_leave_out_how_they_are_read() {
         assert_eq!(shared("<sst><si><r><t>東</t></r><r><t xml:space=\"preserve\">京 </t></r><rPh sb=\"0\"><t>トウキョウ</t></rPh></si><si/><si><t/></si></sst>"), ["東京 ", "", ""]);
+    }
+    #[test]
+    fn an_error_in_an_ods_file_is_told_from_a_word() {
+        let c = |attrs: &str, text: &str| format!("<table:table-cell {attrs}><text:p>{text}</text:p></table:table-cell>");
+        let x = format!("spreadsheet<table:table><table:table-row>{}{}{}{}</table:table-row></table:table>", c("office:value-type=\"string\"", "#N/A"), c("table:formula=\"of:=1/0\" office:value-type=\"float\" office:value=\"0\"", "#DIV/0!"),
+            c("office:value-type=\"string\" calcext:value-type=\"error\"", "Err:502"), c("table:formula=\"of:=A1\" office:value-type=\"string\"", "#BETA"));
+        assert_eq!(ods(&x, &mut Room::new()).unwrap()[0].rows[0].cells, ["#N/A", "\0#DIV/0!", "\0Err:502", "#BETA"]);
+    }
+    #[test]
+    fn what_unfolds_is_counted_first() {
+        let mut room = Room { cells: 10, bytes: 10, full: false };
+        assert!(room.take(4, 4) && !room.take(7, 0) && room.full && !room.take(1, 1));
     }
     #[test]
     fn damaged_files_are_refused() {

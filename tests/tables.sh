@@ -36,6 +36,12 @@ for f in "locked.ods password" "cut.xlsx damaged" "old.xls old" "letter.docx spr
     out=$($D task run table-cards --table "${f% *}" 2>&1)
     ok "${f% *} is refused, with what to do"         '[[ $out == *BAD_TABLE*"${f#* }"*CSV* ]] && [ ! -e calls ] || { echo "$out"; false; }'
 done
+for f in huge-rows.ods huge-spaces.ods huge-text.ods huge-right.xlsx huge-words.xlsx; do
+    out=$(ulimit -v 3000000; timeout 20 $D task run table-cards --table "$f" --plan 2>&1)
+    ok "$f, $(($(stat -c %s "$f") / 1000)) kB that claim to be huge: refused" '[[ $out == *BAD_TABLE*"more than"* ]] || { echo "$out" | head -5; false; }'
+done
+rm -f calls; printf 'Name;Post code\nN/A;1\n#N/A;2\nErr:501;#REF!\n' > words.csv; out=$($D task run table-cards --table words.csv 2>&1); r=$?
+ok "in a CSV file #N/A is a word like any other"     '[ $r = 0 ] && [ "$(cut -d"|" -f1,3 calls | tr "\n" " ")" = "N/A|1 #N/A|2 Err:501|#REF! " ] || { echo "$out"; cat calls; false; }'
 (~/.local/share/glowhand/hand task open table-cards > win.log 2>&1) & W=$($D find --title "Table cards" --timeout 20)
 $D click --id "$W" --match "Do it for a whole table…" >/dev/null 2>&1; F=$($D find --title "A table, a row for each time" --timeout 10)
 $D key --id "$F" --keys ctrl+l >/dev/null 2>&1; $D type --id "$F" --text "$work/office.xlsx" >/dev/null 2>&1; $D key --id "$F" --keys enter >/dev/null 2>&1; $D wait --id "$F" --closed --timeout 3 >/dev/null 2>&1 || $D click --id "$F" --match "Use it" >/dev/null 2>&1

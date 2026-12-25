@@ -55,3 +55,12 @@ pack("locked.ods", {"mimetype": "application/vnd.oasis.opendocument.spreadsheet"
 pack("letter.docx", {"[Content_Types].xml": "<Types/>", "word/document.xml": "<document/>"})
 open(f"{to}/cut.xlsx", "wb").write(open(f"{to}/office.xlsx", "rb").read()[:700])
 open(f"{to}/old.xls", "wb").write(bytes([0xd0, 0xcf, 0x11, 0xe0]) + bytes(600))
+
+# small files that claim to be huge: rows and cells that repeat, spaces that are counted, cells far to the right, one long text in many cells
+def one(rows): return f'<?xml version="1.0"?><office:document-content {O}><office:body><office:spreadsheet><table:table table:name="A"><table:table-row>' + t("Name") + f'</table:table-row>{rows}</table:table></office:spreadsheet></office:body></office:document-content>'
+wide = '<table:table-cell table:number-columns-repeated="16384" office:value-type="string"><text:p>x</text:p></table:table-cell>'
+for name, rows in {"huge-rows.ods": f'<table:table-row table:number-rows-repeated="199000">{wide}</table:table-row>', "huge-spaces.ods": "<table:table-row>" + t('<text:s text:c="1000"/>' * 3000000) + "</table:table-row>",
+    "huge-text.ods": f'<table:table-row>{wide.replace(">x<", ">" + "x" * 1000000 + "<")}</table:table-row>'}.items(): pack(name, {"mimetype": "application/vnd.oasis.opendocument.spreadsheet", "content.xml": one(rows)})
+head = '<row r="1"><c r="A1" t="s"><v>0</v></c></row>'
+book("huge-right.xlsx", [("S", "", head + "".join(f'<row r="{i}"><c r="XFD{i}"><v>1</v></c></row>' for i in range(2, 150000)))], ["Name"])
+book("huge-words.xlsx", [("S", "", head + "".join(f'<row r="{i}"><c r="A{i}" t="s"><v>1</v></c></row>' for i in range(2, 20000)))], ["Name", "y" * 1000000])

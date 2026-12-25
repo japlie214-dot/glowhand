@@ -62,7 +62,8 @@ Decided against:
 Done in 0.24.0:
 - [x] Tables from .xlsx, .xlsm and .ods (`sheets.rs`, no new library: the unpacking was in the program for pictures). Checked with files
       made up the way an office program, a small library and LibreOffice write them, and with a real one saved by GridCraft. The sheet and the line with the names are found by the questions;
-      hidden rows count and are told; a formula without its result, or one that went wrong, is asked for and never made up.
+      hidden rows count and are told. What a file unfolds into is counted before it is written out (`Room`: 500 bytes can say
+      three billion cells); a formula without its result, or one that went wrong, is asked for and never made up.
 - [x] `page ADDRESS`: read in a tab out of sight (DevTools `hidden`), which the browser closes when the connection ends, also after a
       kill. It has the size of a window, as without one a page shows its form for a phone or nothing. Downloads are stopped inside that
       tab: the browser's own switch for it stopped the person's downloads too, for as long as it was set.
