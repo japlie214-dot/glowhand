@@ -39,14 +39,13 @@ ok "quick: straight there"                                  '[ "$(moves)" -le 3 
 $D pace quick >/dev/null; a=$($D pace); $D pace calm >/dev/null; b=$($D pace); out=$($D pace fast 2>&1)
 ok "the pace is kept"                                       '[ "$a" = "PACE quick" ] && [ "$b" = "PACE calm" ] && [[ $out == *PACE_USAGE* ]]'
 kill $p; wait $p 2>/dev/null
-for b in helium chromium google-chrome brave-browser microsoft-edge vivaldi; do real=$(command -v $b) && break; done
-if [ -n "$real" ]; then
+if own_browser; then
   cat > far.html <<'H'
 <!doctype html><title>start</title><body><label>Top <input id=a></label><div style="height:3000px"></div><label>Deep <input id=b></label><div style="height:900px"></div>
 <script>let s=0,k=0;addEventListener('scroll',()=>s++);b.oninput=()=>{k++;document.title=`typed ${k} steps ${s} seen ${b.getBoundingClientRect().top>0&&b.getBoundingClientRect().bottom<innerHeight} ${b.value}.`}</script>
 H
-  $D browser "file://$PWD/far.html" >/dev/null 2>&1; for _ in $(seq 40); do $D page 2>/dev/null | grep -q Deep && break; sleep 0.3; done
-  $D page --into Deep --type "hello deep" > out 2>&1; sleep 0.5; t=$($D windows | grep -o "typed .*\." )
+  $D browser "file://$PWD/far.html" >/dev/null 2>&1; for _ in $(seq 40); do $D page --port $port 2>/dev/null | grep -q Deep && break; sleep 0.3; done
+  $D page --port $port --into Deep --type "hello deep" > out 2>&1; sleep 0.5; t=$($D windows | grep -o "typed .*\." )
   ok "a web page scrolls to the field, and is typed in"     '[[ $t =~ typed\ 10\ steps\ ([0-9]+)\ seen\ true\ hello\ deep ]] && [ "${BASH_REMATCH[1]}" -ge 4 ] || { cat out; echo "$t"; false; }'
 else echo "SKIP  a web page (no Chromium-based browser is installed)"; fi
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

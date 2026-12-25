@@ -10,7 +10,7 @@ framed(){ rm -f "$f"; : > seen; "$@" > out 2>&1 & local p=$! now was=; while kil
 fits(){ read -r fx fy fw fh _ < <(tail -1 seen); [ -n "$fh" ] || { echo "no frame: $(cat out)"; return 1; }
   read -r x y < <(grep -oE '(CLICKED|HOVERING) [0-9]+ [0-9]+' out | tail -1 | cut -d' ' -f2-); x=${x:-$((fx + fw / 2))}; y=${y:-$((fy + fh / 2))}
   [ $x -ge $fx ] && [ $x -le $((fx + fw)) ] && [ $y -ge $fy ] && [ $y -le $((fy + fh)) ] && [ $((fw * fh)) -lt $((ww * wh / 2)) ] && [ $y -ge $wy ] && [ $y -le $((wy + wh)) ] || { echo "frame $fx,$fy ${fw}x$fh, clicked $x,$y, window $wx,$wy ${ww}x$wh: $(cat out)"; return 1; }; }
-# where the window is. Without one it says so and that part is left out: `xwininfo` with no id would wait for a click for ever
+# where the window is. Without one that counts as failed, and the rest of that part is left out: `xwininfo` with no id would wait for a click for ever
 place(){ [ -n "$W" ] || { ok "$1: the window opens" false; return 1; }; $D wait --id "$W" >/dev/null
   read -r wx wy ww wh < <(xwininfo -id "$W" | awk '/Absolute.*X/{x=$4} /Absolute.*Y/{y=$4} /Width/{w=$2} /Height/{h=$2} END{print x,y,w,h}'); }
 for kit in gtk3 gtk4; do
@@ -41,15 +41,14 @@ $D hover --id "$W" --seen "$n" >/dev/null & sleep 0.1; up=; for _ in $(seq 60); 
 ok "the glow draws it"                                    '[ -n "$up" ]'
 fi; kill $p 2>/dev/null; wait $p 2>/dev/null
 fi
-[[ $parts == *" web "* ]] && for b in helium chromium google-chrome brave-browser microsoft-edge vivaldi; do real=$(command -v $b) && break; done
-if [[ $parts != *" web "* ]]; then :; elif [ -n "$real" ]; then
+if [[ $parts != *" web "* ]]; then :; elif own_browser; then
   cat > web.html <<'H'
 <!doctype html><title>framed web</title><body style="margin:0"><button style="margin:40px">Send it</button><p><a href="#x">A link</a><div style="height:2500px"></div><label>Deep <input id=d></label><p><input type=checkbox id=k><label for=k>Agree</label><div style="height:900px"></div>
 H
-  $D browser "file://$PWD/web.html" >/dev/null 2>&1; for _ in $(seq 40); do $D page 2>/dev/null | grep -q Deep && break; sleep 0.3; done
+  $D browser "file://$PWD/web.html" >/dev/null 2>&1; for _ in $(seq 40); do $D page --port $port 2>/dev/null | grep -q Deep && break; sleep 0.3; done
   W=$($D find --title "framed web" --timeout 45)
   if place web; then
-  framed $D page --into Deep --type "hi"; sleep 0.4
+  framed $D page --port $port --into Deep --type "hi"; sleep 0.4
   read -r l t bw bh < <($D tree --id "$W" --match Deep | grep -E "entry|text" | tail -1 | sed -E 's/.*@(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+).*/\1 \2 \3 \4/')
   ok "web: a field typed in from the background is framed where it is" 'fits && dx=$((fx - l)) && dy=$((fy - t)) && [ ${dx#-} -le 6 ] && [ ${dy#-} -le 6 ] && [ $((fw - bw)) -le 4 ] && [ $((bw - fw)) -le 4 ] || { cat seen; echo "the browser says $l,$t ${bw}x$bh; window $wx,$wy ${ww}x$wh"; false; }'
   framed $D click --id "$W" --match Agree; ok "web: a box to tick"                   fits

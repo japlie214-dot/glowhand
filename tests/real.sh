@@ -38,12 +38,7 @@ if command -v mousepad >/dev/null; then
 else echo "SKIP  Mousepad is not installed"; fi
 
 # a real Chromium browser, with an empty profile and a port of its own
-for b in helium chromium google-chrome brave-browser microsoft-edge vivaldi; do real=$(command -v $b) && break; done
-if [ -n "$real" ]; then
-  port=$(/usr/bin/python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-  # `hand browser` always asks for 9222, which the browser in daily use may have
-  printf '#!/bin/bash\nargs=(); for a in "$@"; do [[ $a == --remote-debugging-port=* ]] && a=--remote-debugging-port=%s; args+=("$a"); done\nexec %s "${args[@]}"\n' "$port" "$real" > realbrowser; chmod +x realbrowser
-  export GLOWHAND_BROWSER=$tmp/realbrowser
+if own_browser; then
   echo '<title>One</title><h1>First page</h1><button>Press me</button>' > one.html; echo '<title>Two</title><h1>Other page</h1>' > two.html
   $D browser "file://$tmp/one.html" >/dev/null; for _ in $(seq 40); do $D page --port "$port" >/dev/null 2>&1 && break; sleep 0.25; done
   ok "a real browser's page is read on its screen" '[[ $($D page --port $port) == *"# First page"*"button \"Press me\""* ]]'
