@@ -1,4 +1,9 @@
 # Shared by run.sh and more.sh; sourced, not run.
+# The tests write to the home folder, ~/Projects included. In a real one they would mix with the user's files, and whoever
+# tidies up afterwards deletes those too: it happened on 25 Dec 2026.
+if [ "$(readlink -f "${HOME:-/}")" = "$(readlink -f "$(getent passwd "$(id -u)" | cut -d: -f6)")" ]; then
+  echo "STOP: this test writes to the home folder and must not run in your real one. Run: tests/virtual.sh $0" >&2; exit 1
+fi
 here=$(dirname "$(readlink -f "$0")")
 D=$here/../skills/glowhand/bin/hand; A=$here/app.py
 export HAND=$D   # drafts and saved scripts run the program that is tested, not the one on the PATH
