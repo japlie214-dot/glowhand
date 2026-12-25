@@ -267,13 +267,6 @@ impl X {
         let img = x(x(self.c.get_image(ImageFormat::Z_PIXMAP, self.root, px as i16, py as i16, wd as u16, h as u16, !0), "watching the window")?.reply(), "watching the window")?;
         Ok((img.data.len() >= wd as usize * h as usize * 4).then(|| (Rect { x: px, y: py, w: wd, h }, img.data)))
     }
-    pub fn pixels(&self, w: Window) -> R<u64> {
-        let Some((_, data)) = self.image(w)? else { return Ok(0) };
-        use std::hash::{Hash, Hasher};
-        let mut s = std::collections::hash_map::DefaultHasher::new();
-        data.hash(&mut s);
-        Ok(s.finish())
-    }
     /// Where the shown windows of this title are.
     pub fn windows_titled(&self, title: &str) -> Vec<Rect> {
         let children = self.c.query_tree(self.root).ok().and_then(|c| c.reply().ok()).map(|t| t.children).unwrap_or_default();

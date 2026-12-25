@@ -25,4 +25,11 @@ want="Remarks 'all new'"; ok "a box of several lines is written over as a whole"
 out=$($D fill --id "$W" "Home town=1" 2>&1); r=$?
 ok "one thin letter is not taken for nothing"               '[ $r = 0 ] && [ "$(tail -1 tk.log)" = "Home town 1" ] || { echo "$out"; false; }'
 kill $p; wait $p 2>/dev/null
+# a cursor that fades in and out is a window at rest; a thin line that grows is not
+for at in 101 102 103; do
+  /usr/bin/python3 "$here/caret.py" no $at & p=$!; W=$($D find --title caret --timeout 15); out=$($D wait --id "$W" --timeout 5 2>&1)
+  ok "a text cursor that fades is not waited for ($at)"  '[[ $out == *"SETTLED after"* ]] || { echo "$out"; false; }'; kill $p; wait $p 2>/dev/null; sleep 0.3
+done
+/usr/bin/python3 "$here/caret.py" more & p=$!; W=$($D find --title caret --timeout 15); out=$($D wait --id "$W" --timeout 3 2>&1); kill $p; wait $p 2>/dev/null
+ok "work that shows only as a thin line still counts"    '[[ $out == *WAIT_TIMEOUT* ]] || { echo "$out"; false; }'
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

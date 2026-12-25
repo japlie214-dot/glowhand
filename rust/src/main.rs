@@ -1718,6 +1718,19 @@ fn is_read() -> bool {
     std::fs::metadata("/proc/self/fd/1").map(|m| Some(m.rdev()) != null).unwrap_or(true)
 }
 
+/// The box round all that differs between two pictures of a window; None when nothing does.
+fn differs(a: &Option<(Rect, Vec<u8>)>, b: &Option<(Rect, Vec<u8>)>) -> Option<Rect> {
+    let (Some((at, a)), Some((to, b))) = (a, b) else { return a.as_ref().or(b.as_ref()).map(|p| p.0) };
+    if at.text() != to.text() || a.len() != b.len() { return Some(*to) }
+    let row = at.w as usize * 4;
+    let mut found: Option<(usize, usize, usize, usize)> = None;
+    for (y, (p, q)) in a.chunks_exact(row).zip(b.chunks_exact(row)).enumerate().filter(|(_, (p, q))| p != q) {
+        let other = |x: &usize| p[x * 4..x * 4 + 3] != q[x * 4..x * 4 + 3];
+        let (Some(l), Some(r)) = ((0..at.w as usize).find(other), (0..at.w as usize).rev().find(other)) else { continue };
+        found = Some(found.map_or((l, y, r, y), |f| (f.0.min(l), f.1, f.2.max(r), y)));
+    }
+    found.map(|(l, t, r, b)| Rect { x: at.x + l as i32, y: at.y + t as i32, w: (r - l + 1) as i32, h: (b - t + 1) as i32 })
+}
 /// A text cursor blinking, rather than the effect of anything.
 fn is_caret(r: &x::Rect) -> bool { r.w <= 2 * STEP && r.h <= 100 && r.h >= 2 * r.w }
 
@@ -1829,14 +1842,13 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
     // the agent is still in control: keep the glow solid, or its blinking looks like the window changing
     glow::stamp("until", limit as f64 + glow::LINGER)?;
     sleep(120);
-    let first = s.pixels(w)?;
+    let mut still = s.image(w)?;
     // against the window as it was before the last input, if there was one: the change may already be there
     let before = kept_look(w, true).or_else(|| if text.is_none() && gone.is_none() { look(s, w) } else { None });
     let watcher = quietly(|| A11y::load().ok());
     if let Some(ax) = &watcher { quietly(|| ax.watch(s.pid(w))); }
     let mut seen = 0;
-    let (mut last, mut same, mut changed, mut asks) = (first, 0, false, true);
-    let mut sight = look(s, w);
+    let (mut same, mut changed, mut asks) = (0, false, true);
     while start.elapsed().as_secs() < limit {
         if let Some(t) = text.as_ref().or(gone.as_ref()) {
             let here = match access(s, w) {
@@ -1852,11 +1864,11 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
             sleep(250);
         } else {
             sleep(90);
-            let now = s.pixels(w)?;
+            let now = s.image(w)?;
             let events = watcher.as_ref().map(|ax| quietly(|| ax.events())).unwrap_or(0);
-            // a text cursor blinking is a window at rest
-            let blinks = now != last && events == seen && { let n = look(s, w); let d = match (&sight, &n) { (Some(a), Some(b)) => difference(a, b), _ => vec![] }; sight = n; d.len() == 1 && is_caret(&d[0]) };
-            if (now == last || blinks) && events == seen { same += 1; last = now } else { same = 0; changed = true; last = now; seen = events }
+            // A text cursor that blinks is a window at rest, also one that fades in and out: compared with the last picture that
+            // was really another one, dot by dot, as a cursor is thin and a faint change is one as well.
+            if events == seen && differs(&still, &now).is_none_or(|r| is_caret(&r)) { same += 1 } else { same = 0; changed = true; still = now; seen = events }
             // a frozen window does not move either: at rest is only one that answers
             if same >= 4 {
                 let (mut ping, page, asked) = (s.ping(w), page::Question::ask(s.pid(w), &s.title(w)), std::time::Instant::now());
