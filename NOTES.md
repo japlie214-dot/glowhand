@@ -69,7 +69,8 @@ Done in 0.23.1:
 - [x] Text that is too long is never cut without a word (`brief.rs`). `tree`, `look` and `fill` cut names after 50 or 80 characters and gave
       no sign, and a name given back as it was shown was not found. `tree --match`, `wait --text`, `wait --gone` and `click --until` only
       knew the first 200 characters of a text, so words on the screen "did not appear" or were "gone". Now a … stands where something
-      is left out, in the middle of a name, as the ends differ; the name can be given back so; searches go through all of it;
+      is left out, in the middle of a name, as the ends differ; the name can be given back just so, letter for letter (a … by hand is no pattern:
+      "Preferences…" may be a button that is not there); searches go through all of it;
       `tree|look --full` shows it whole. `--changes` notices a change in the part that is not shown.
 - [x] The same for a note over 300 characters (refused), controls of a web page after the 80th, a tmux pane that has scrolled, lists in
       errors, `runs` after 20, files after the third. Checked and in order: pages over MCP, the guides and descriptions against the

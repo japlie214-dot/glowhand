@@ -482,7 +482,7 @@ fn tree(s: &X, w: u32, a: &Args) -> R<()> {
         if n.name.is_empty() && text.is_empty() && !CONTROLS.contains(&n.role.as_str()) { continue }
         if let Some(m) = &want { if !format!("{} {text}", n.name).to_lowercase().contains(m) { continue } }
         if shown == max { println!("... stopped at {max} lines; narrow with --match or raise --max"); break }
-        let mut line = format!("{}{} {:?}", "  ".repeat(n.depth.min(12)), n.role, brief::text(&n.name, 80, want.as_deref()));
+        let mut line = format!("{}{} {:?}", "  ".repeat(n.depth.min(12)), n.role, if kind_of(&n.role).is_some() { brief::name(&n.name, 80) } else { brief::text(&n.name, 80, want.as_deref()) });
         if !text.is_empty() && text != n.name { line += &format!(" text={:?}", brief::text(&text, 200, want.as_deref())) }
         let (x, y, wd, h) = n.rect;
         line += &format!(" @{x},{y} {wd}x{h}");
@@ -689,7 +689,7 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     let near: Vec<String> = all.iter().filter(|n| !n.name.is_empty() && name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)) && !captions.contains(&n.obj))
         .map(|n| format!("{} {:?}", n.role, brief::name(&n.name, 80))).collect();
     // a long name may be given as it was shown, unless something is really called that
-    let in_part = name.as_ref().is_some_and(|m| brief::is_part(m) && !all.iter().any(|n| short_name(&n.name) == short_name(m)));
+    let in_part = name.as_ref().is_some_and(|m| all.iter().any(|n| brief::means(m, &n.name)) && !all.iter().any(|n| short_name(&n.name) == short_name(m)));
     let fits = |n: &a11y::Node, exact: bool| !captions.contains(&n.obj) && role.map(|r| r == n.role).unwrap_or(true) && name.as_ref().is_none_or(|m| if in_part { brief::means(m, &n.name) } else if exact { n.name.trim().to_lowercase() == *m } else { short_name(&n.name) == short_name(m) });
     // the whole name first; else its first line, as a row in a list may have a second one below it
     let exact = all.iter().any(|n| fits(n, true));
@@ -925,7 +925,7 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         for read in [false, true] {
             let v = view_of(s, w, read)?;
             let same = |t: &look::Thing| t.name.trim().to_lowercase() == asked.trim().to_lowercase();
-            let in_part = brief::is_part(asked) && !v.things.iter().any(same);
+            let in_part = asked.contains('…') && !v.things.iter().any(same);
             let whole = |t: &&look::Thing| if in_part { brief::means(asked, &t.name) } else { same(t) };
             // a control and the label right beside it may have one name; the same words elsewhere are something else
             let mut hits: Vec<_> = v.things.iter().filter(whole).collect();

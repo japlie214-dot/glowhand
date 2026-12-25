@@ -13,7 +13,12 @@ for kit in gtk3 gtk4; do
   ok "$kit: click takes the name as it is shown"                 'says CLICKED && $D wait --id "$W" --text "pressed second part" --timeout 5 >/dev/null'
   shown=$($D look --id "$W" --plain | grep -oP '^btn "\K[^"]*first part'); out=$($D click --id "$W" --seen "$shown" 2>&1)
   ok "$kit: and as look shows it"                                'says CLICKED && $D wait --id "$W" --text "pressed first part" --timeout 5 >/dev/null'
-  out=$($D click --id "$W" --match "Report about…part" 2>&1);    ok "$kit: what fits two is not guessed" 'says AMBIGUOUS_CONTROL "nothing was sent"'
+  # only what glowhand itself shows of a name stands for it: "Preferences…" may be a button that is not there
+  out=$($D click --id "$W" --match "Preferences…" 2>&1);         ok "$kit: click: a name that only begins so is not taken" 'says CONTROL_NOT_FOUND "nothing was sent"'
+  out=$($D click --id "$W" --seen "Preferences…" 2>&1);          ok "$kit: nor by --seen"  'says CONTROL_NOT_FOUND "nothing was sent"'
+  out=$($D fill --id "$W" "Favourite…=x" 2>&1);                  ok "$kit: nor by fill"    'says CONTROL_NOT_FOUND'
+  out=$($D click --id "$W" --match "Report about…part" 2>&1);    ok "$kit: nor a name cut by hand" 'says CONTROL_NOT_FOUND "nothing was sent"'
+  ok "$kit: and nothing was pressed or written"                  '[[ $($D tree --id "$W") != *"pressed preferences"* && $($D tree --id "$W") != *"wrote lake"* ]]'
   out=$($D tree --id "$W" --match otter);                        ok "$kit: words at the end of a long text are found and shown" 'says "the otter came" "…" NOTE'
   out=$($D tree --id "$W" --match otter --full);                 ok "$kit: --full shows it whole" 'says "Report about the ducks of the northern lakes and what they eat in the winter months, as counted by the people who live there, and then the otter" && not NOTE'
   out=$($D tree --id "$W" --match "the heron");                  ok "$kit: tree finds words far into a field"    'says "stands the heron"'
@@ -42,13 +47,14 @@ fi
 if own_browser; then
   /usr/bin/python3 - > long.html <<'P'
 long = "What the people who live near the northern lakes have to say about the birds, in their own words, "
-print("<!doctype html><title>long page</title>" + "".join(f"<p><label>{long}{e}<br><input id=i{i}></label>" for i, e in enumerate(["part one", "part two"])) + "".join(f"<button>B{i}</button> " for i in range(100)) + "<p>word " * 3000 + "THE END")
+print("<!doctype html><title>long page</title>" + "".join(f"<p><label>{long}{e}<br><input id=i{i}></label>" for i, e in enumerate(["part one", "part two"])) + "".join(f"<button>B{i}</button> " for i in range(100)) + "<p><label>Favourite lake <input id=f></label>" + "<p>word " * 3000 + "THE END")
 P
   $D browser "file://$PWD/long.html" >/dev/null 2>&1; for _ in $(seq 40); do $D page --port $port 2>/dev/null | grep -q northern && break; sleep 0.3; done
   out=$($D page --port $port);                                   ok "web: a cut page says how long it is, and what is left of the controls" '[[ $out =~ "cut at 8000 of "([0-9]+) ]] && says "more controls" "part two\""'
   n=$(grep -oE -- '--max [0-9]+' <<<"$out"); shown=$(grep -oP '^input:text "\K[^"]*part two' <<<"$out")
   out=$($D page --port $port $n --full);                         ok "web: and all of it can be had"              'says "THE END" "button \"B99\"" && not "more controls"'
   out=$($D page --port $port --into "$shown" --type here 2>&1);  ok "web: a field is found by its name as shown" '$D page --port $port | grep -q "part two.*=\"here\""'
+  out=$($D page --port $port --into "Favourite…" --type x 2>&1); ok "web: a field that only begins so is not taken" 'says NO_SUCH_FIELD "nothing was sent"'
   out=$($D page --port $port --into "in their own words, part one" --type there 2>&1); ok "web: and by the end of a long name" '$D page --port $port | grep -q "part one.*=\"there\"" || { echo "$out"; false; }'
 else echo "SKIP  a web page (no Chromium-based browser is installed)"; fi
 $D end >/dev/null; echo "$pass passed, $fail failed"; [ $fail = 0 ]

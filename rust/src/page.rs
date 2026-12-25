@@ -109,7 +109,7 @@ const READ: &str = r#"((MAIN) => {
   const shown = e => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden' };
   const secret = e => e.type === 'password' || /cc-|password|one-time/.test(e.autocomplete || '');
   const name = e => (e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.innerText || e.placeholder || e.name || e.title || '').trim().replace(/\s+/g, ' ');
-  const brief = (t, n) => { const c = [...t]; return c.length > n ? c.slice(0, n - 20).join('').trimEnd() + '…' + c.slice(-19).join('').trimStart() : t };
+  const brief = (t, n) => { const c = [...t]; return c.length > n ? c.slice(0, n - n / 3 - 1).join('').trimEnd() + '…' + c.slice(-n / 3).join('').trimStart() : t };
   // links are in the text already
   const controls = [...document.querySelectorAll('button,input:not([type=hidden]),select,textarea,[role=button]')].filter(shown)
     .map(e => { const kind = e.tagName === 'INPUT' ? 'input:' + e.type : e.tagName.toLowerCase();
@@ -501,9 +501,9 @@ const FOCUS: &str = r#"((WANT, NTH) => {
     .filter(e => e.getAttribute('aria-hidden') !== 'true' && !(e.readOnly && e.tabIndex < 0) && !(e.parentElement && e.parentElement.closest('[contenteditable]:not([contenteditable=false])')));
   const want = WANT.toLowerCase(), named = e => name(e).toLowerCase();
   const whole = fields.filter(e => named(e) === want);
-  // a long name may be given as it is shown, with its middle left out
-  const [start, end] = want.split('…'), shownSo = end !== undefined && start.trim().length >= 8 && !whole.length;
-  const part = fields.filter(e => shownSo ? named(e).length >= want.length - 1 && named(e).startsWith(start.trimEnd()) && named(e).endsWith(end.trimStart()) : named(e).includes(want));
+  // a long name may be given as it is shown, 60 letters of it with its middle left out: just that, letter for letter
+  const asShown = e => { const c = [...name(e)]; return c.length > 60 && (c.slice(0, 39).join('').trimEnd() + '…' + c.slice(-20).join('').trimStart()).toLowerCase() === want };
+  const part = fields.filter(e => named(e).includes(want) || asShown(e));
   // "editor" also finds an editor named by its placeholder
   const fit = whole.length ? whole : part.length ? part : want === 'editor' ? (eds => eds.some(e => !e.framed) ? eds.filter(e => !e.framed) : eds)(fields.filter(editor)) : [];
   if (NTH > 0 && NTH <= fit.length) fit.splice(0, fit.length, fit[NTH - 1]);

@@ -12,6 +12,9 @@ def build(w):
     for end in ("first part", "second part"):
         b = Gtk.Button(label=long + end); b.connect("clicked", lambda b, e=end: said.set_text("pressed " + e)); add(b)
     add(said)
+    # names that begin like others that are not there: "Preferences…" is an ordinary name for a button
+    b = Gtk.Button(label="Preferences for birds"); b.connect("clicked", lambda *_: said.set_text("pressed preferences")); add(b)
+    m = Gtk.Label(label="Favourite lake", xalign=0); add(m); me = Gtk.Entry(); m.set_mnemonic_widget(me); add(me); me.connect("changed", lambda *_: said.set_text("wrote lake"))
     l = Gtk.Label(label="Story", xalign=0); add(l)
     t = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD); l.set_mnemonic_widget(t)
     t.get_buffer().set_text("A line that says little. " * 40 + "Here stands the heron.\n")

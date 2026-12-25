@@ -15,6 +15,9 @@ fn whole(t: &str, most: usize) -> bool { whole_wanted() || t.chars().count() <= 
 pub fn name(t: &str, most: usize) -> String {
     if whole(t, most) { return t.to_string() }
     CUT.store(true, Ordering::Relaxed);
+    shortened(t, most)
+}
+fn shortened(t: &str, most: usize) -> String {
     let (all, end) = (t.chars().count(), most / 3);
     let start: String = t.chars().take(most - end - 1).collect();
     format!("{}…{}", start.trim_end(), t.chars().skip(all - end).collect::<String>().trim_start())
@@ -32,13 +35,17 @@ pub fn text(t: &str, most: usize, want: Option<&str>) -> String {
     format!("{}{part}{}", if from > 0 { "…" } else { "" }, if from + most < low.len() { "…" } else { "" })
 }
 
-/// Whether a name was given as it is shown, with its middle or its end left out.
-pub fn is_part(asked: &str) -> bool { asked.split_once('…').is_some_and(|(start, _)| start.trim().chars().count() >= 8) }
-/// Whether this is the name that was given in part.
+/// How long names are shown at most, wherever they are.
+pub const LENGTHS: [usize; 3] = [50, 60, 80];
+/// Whether what was given is just what is shown of this long name, letter for letter. Anything else with a … is a name of its own:
+/// "Preferences…" may be a button that is not there, and is not "Preferences for birds".
 pub fn means(asked: &str, name: &str) -> bool {
-    let bare = |t: &str| t.replace('\u{fffc}', " ").split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    let (asked, name) = (bare(asked), bare(name));
-    asked.split_once('…').is_some_and(|(start, end)| name.len() >= start.len() + end.len() && name.starts_with(start.trim_end()) && name.ends_with(end.trim_start()))
+    if !asked.contains('…') { return false }
+    let bare = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let asked = bare(asked);
+    // a picture in a name is shown as a space or not at all
+    [name.replace(['\u{fffc}', '\n'], " "), name.replace('\u{fffc}', "").replace('\n', " ")].iter().map(|n| n.trim())
+        .any(|n| LENGTHS.iter().any(|&most| n.chars().count() > most && bare(&shortened(n, most)) == asked))
 }
 
 /// The first of a list, and how many more there are.
@@ -53,17 +60,16 @@ mod tests {
     #[test]
     fn what_is_shown_of_a_name_finds_it_again() {
         let long = "Report about the ducks of the northern lakes and what they eat in the winter months, first part";
-        for t in [long, &long.replace(' ', "\n"), &"日本語の長い名前".repeat(20), &format!("{long}: {long}")] { for most in [50, 60, 80] {
+        for t in [long, &long.replace(' ', "\n"), &"日本語の長い名前".repeat(20), &format!("{long}: {long}")] { for most in LENGTHS {
             let shown = name(t, most);
-            assert!(shown.chars().count() <= most && shown.contains('…') && is_part(&shown) && means(&shown, t), "{shown}");
+            assert!(shown.chars().count() <= most && shown.contains('…') && means(&shown, t), "{shown}");
             assert!(!means(&shown, &t.replace(t.chars().next().unwrap(), "x")));
         } }
         assert!(!means(&name(long, 50), &long.replace("first", "other")));
         assert_eq!(name("Save", 50), "Save");
-        // a menu item that is called so is no name in part, and neither is a name without a …
-        assert!(!is_part("Save As…") && !is_part("Save") && !means("Save", "Save"));
-        // the same letters may not count for the start and for the end
-        assert!(!means("abcdefgh…fgh", "abcdefgh"));
+        // nothing but that stands for it: no start, no part made by hand, no name that is not cut
+        for asked in ["Report about…", "Report about the ducks…", "Report about…first part", "…first part", "…", "Report", long] { assert!(!means(asked, long), "{asked}") }
+        for (asked, there) in [("Preferences…", "Preferences for birds"), ("Save As…", "Save As Template"), ("Save", "Save"), ("Save…", "Save")] { assert!(!means(asked, there), "{asked}") }
     }
     #[test]
     fn a_text_is_shown_where_the_words_are() {

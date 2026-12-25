@@ -94,7 +94,7 @@ fn by_sight(nodes: &[a11y::Node]) -> bool { !nodes.iter().any(|n| matches!(n.rol
 fn field<'a>(nodes: &'a [a11y::Node], name: &str) -> Vec<&'a a11y::Node> {
     let bare = |t: &str| t.trim().trim_end_matches(':').replace('_', "").to_lowercase();
     let inside = |i: &a11y::Node, o: &a11y::Node| i.rect.0 >= o.rect.0 && i.rect.1 >= o.rect.1 && i.rect.0 + i.rect.2 <= o.rect.0 + o.rect.2 && i.rect.1 + i.rect.3 <= o.rect.1 + o.rect.3;
-    let in_part = brief::is_part(name) && !nodes.iter().any(|n| bare(&n.name) == bare(name));
+    let in_part = name.contains('…') && !nodes.iter().any(|n| bare(&n.name) == bare(name));
     let all: Vec<&a11y::Node> = nodes.iter().filter(|n| if in_part { brief::means(name, &n.name) } else { bare(&n.name) == bare(name) }).filter(|n| kind_of(&n.role).is_some_and(|k| !matches!(k, "btn" | "row" | "item" | "menu" | "tab" | "link")) && n.rect.2 > 1).collect();
     // what holds another comes before it in the list
     all.iter().enumerate().filter(|(i, n)| !all[..*i].iter().any(|o| inside(n, o))).map(|(_, n)| *n).collect()
