@@ -27,8 +27,10 @@ shows when the agent is in control. One native program written in Rust; no Pytho
 - `hand text` reads light and dark themes alike, greyed-out labels and selected file names included.
 - `hand look` lists everything that can be clicked in any window, also in apps that report nothing, from the picture alone:
   icons get a number, can be given a name, and are found again by their look.
-- `hand fill --field "Name=Ann" --field "Subscribe=on"` fills a whole form in one command, web pages and apps that report
+- `hand fill "Name=Ann" "Subscribe=on"` fills a whole form in one command, web pages and apps that report
   nothing included, and says what each field holds afterwards.
+- It says when an app is too busy to have taken a key or a click yet, instead of "nothing happened".
+- `hand wait --notification "finished"` waits until an app tells the desktop something with that word.
 - `hand scroll --to "Part 117"` goes to a line of a long list, also one that loads more as it is scrolled.
 - After ctrl+c it says what was copied, and after ctrl+s which file was written. So the agent sees the beginning of what it
   copies; what a password manager marks as secret is left out.
@@ -103,7 +105,7 @@ buttons and text directly, which is faster and more accurate.
 3. Log out and back in (apps that are already open do not pick it up)
 
 ## Build
-    cargo build --release --manifest-path rust/Cargo.toml
+    RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --manifest-path rust/Cargo.toml   # keeps your home path out of it
     cp rust/target/release/hand skills/glowhand/bin/hand-$(uname -m)
 
 ## Test

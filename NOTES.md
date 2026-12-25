@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.19.1)
+# glowhand: summary and to-do (at 0.20.0)
 
 ## Summary
 
@@ -25,6 +25,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.18.4 | Varied tests (GTK3, GTK4, Tk, xedit; random theme, scale, screen, keyboard, text); GTK4 buttons by name; small text on dark Tk read; recorder names menu clicks right and files closings after their click on a busy computer |
 | 0.19.0 | `look`: everything clickable in any app as one numbered list, from its controls, the picture and the words; `click --seen`; icons keep the names they are given; `fill` a form in one call; `notes` on an app; `wait --text` in apps that report nothing; buttons without a name are listed; STUCK notice; `begin` lists what is on the screen; fields and switches go by the label beside them; a row by its first line; `scroll --to WORDS`; recorded icons are found by their looks (`--like`); reading no longer chokes a busy computer; typing waits for editors that open slowly; empty cells of a sheet are one `grid`; `fill` in web pages and from the picture alone, every kind of field; `scroll --to` reads while it scrolls on, also in lists that load more, and jumps through sorted ones; says what a copy copied and which file a save wrote; `--pic X,Y`, a point as it is on the last picture; windows that do not say their process are no longer taken for one app; a command read through a pipe no longer hangs |
 | 0.19.1 | `scroll --to` jumps in windows with a side bar too: only the part of the window that moved counts as the list |
+| 0.20.0 | BUSY instead of NO_CHANGE while an app, or the page in a browser with a DevTools port, has not taken the input; `wait --notification`; `fill` without `--field` before each, and an error that names the option a bare word was meant for; a killed `page` no longer leaves Firefox held; the build keeps the home path out of the program |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -32,9 +33,9 @@ Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts sid
 ## To do
 
 Ideas:
-- [ ] A helper process that holds the Firefox BiDi session, so a `hand` call killed with SIGKILL cannot leave Firefox
-      held (Firefox keeps a session whose connection dropped, and refuses to rejoin it). Stopping signals are held back
-      while a session is open, so only SIGKILL or a crash can do it today; the error then says to restart Firefox.
+- [ ] The busy check for a page in Firefox: over WebDriver BiDi it would need the one session Firefox allows, for each key.
+- [ ] `wait --notification` hears only what comes while it waits. Apps that draw their own messages, and possibly some sandboxed
+      apps that go through the desktop portal, are not heard; which ones was not tried.
 
 Verified on the real desktop since 0.14.0:
 - [x] Shutting the computer down: `launch -- xfce4-session-logout`, then `click --match "Shut Down"` (2026-12-19).
@@ -66,6 +67,23 @@ Not verified:
       autostart, but the computer has not been restarted since.
 
 - [ ] Finding the session from a real cron job or MCP client (with an empty environment `hand doctor` does find the real one).
+
+## Busy, notifications and a held Firefox (0.20.0)
+
+**Busy.** A ping (`_NET_WM_PING`) goes behind each input. Only its silence counts: measured on 2026-12-25, frozen GTK3 and GTK4
+windows stay silent until they are done, but Helium and kitty answered within 2 ms while the page or the program inside was
+busy for 1.5 s. So an answer is never taken for "done". Tk, xedit and xcalc take no pings and keep the old way. When nothing
+shows after 0.2 s, the page is asked too (`Runtime.evaluate` of `1`), if the window's own process was started with a DevTools port.
+Only tabs whose title is in the window's title are asked. Waiting ends after 5 s.
+A change does not end the wait while the app is busy, and after a change it is asked once more: on the real screen Helium moved
+something in its own bar while the page was still working, and that was reported as the result. At most 2.5 s are spent on this. Test: `tests/slow.sh`.
+
+**Notifications.** `busctl --user monitor` hands over the `Notify` calls as JSON. It never says when it begins to listen, so a call to
+an interface that nobody has is sent until it shows up. Test: `tests/notices.sh`.
+
+**Firefox.** Before `session.new` a small process is forked that holds the same connection. When `hand` is gone without a word, it
+sends `session.end`. It makes only system calls and has a session of its own, so killing the whole group leaves it alive.
+The test kills `page` three times in the middle of its work; 0.19.1 leaves Firefox held.
 
 ## Seeing without being told (0.19.0)
 

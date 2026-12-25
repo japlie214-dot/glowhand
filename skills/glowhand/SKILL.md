@@ -55,12 +55,13 @@ themselves. Use it, not `launch`, for that browser.
 | Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = window stops changing). It adds `CHANGED x,y,w,h …`, the places where the window differs from before your last input: look at just one with `shot --region` |
 | Screenshot window / screen | `hand shot --id ID` / `hand shot` (`--pointer` shows where the pointer is) |
 | Wait for a window, get its id | `hand find --app mousepad --timeout 10` (`--dialog`, `--not ID`) |
+| Wait for a notification | `hand wait --notification "finished" --timeout 600` (`--app NAME`; `""` = any). It hears only what comes meanwhile: start it in the background first |
 | Let the user show you a task once | `hand record start --name N`, then `hand record wait` (see glowhand-automate) |
 | Read text off the screen | `hand text --id ID` (`--match word`, `--region x,y,w,h`, `--lang`) |
 | See everything clickable, in any app | `hand look --id ID` (`--match word`, `--marks` = its numbers drawn on a picture, `--changes` = what came and went since the last look, `--plain` = faster, no words read) |
 | Click what `look` listed | `hand click --id ID --seen 12`, or by name in one go: `--seen "Reset for free"` |
 | Teach it an icon for good | `hand look --id ID --name 15="Fill"`, then `click --seen Fill` in any later session of that app |
-| Fill a form in one call | `hand fill --id ID --field "Name=Ann" --field "Subscribe=on" --press "Save"` |
+| Fill a form in one call | `hand fill --id ID "Name=Ann" "Subscribe=on" --press "Save"` |
 | Keep what you found out about an app | `hand notes --id ID --add "ctrl+l edits the path"`: `launch` shows it next time (`--forget N`) |
 | Show the user something | `hand shot --id ID --mark 100,200,300,80="Press this" --show` (red box and note) |
 | Terminal in tmux, no focus needed | `hand panes`, `hand panes --pane %1`, `hand send --pane %1 --text "ls"`, `--keys enter` |
@@ -114,7 +115,8 @@ only when you need the text on a window: it can be ten times longer.
 - Start menu: click its taskbar button, then `type` into the menu window `windows` lists.
 - If `launch` prints `ALSO OPENED`, deal with that dialog first.
 - `click`, `press`, `key` and `type` end with what could be seen within half a second: `OPENED` (a window or menu, with its
-  id), `CLOSED`, `CHANGED x,y,w,h`, or `NO_CHANGE`. Use `wait` as well when the app needs longer.
+  id), `CLOSED`, `CHANGED x,y,w,h`, or `NO_CHANGE`. Use `wait` as well when the app needs longer. `BUSY` means the app has not
+  taken the input yet: `wait`, do not send it again.
   After a copy: `COPIED` and what is on the clipboard now. After a save: `WRITTEN` and the file, or a
   `NOTE` when no file was seen or it may be another program's: check then.
 

@@ -19,6 +19,22 @@ impl Rect {
 
 pub struct X { pub c: RustConnection, pub root: Window, pub screen: usize }
 
+/// A question to a window, "are you still there?" (`_NET_WM_PING`), put behind the input just sent.
+/// Silence is proof that its program has not got to that input yet. An answer proves nothing: a browser or a terminal
+/// answers at once while the page or the program inside it is still busy.
+pub struct Ping { c: RustConnection, root: Window, asks: Window, says: [u32; 2], answered: bool }
+impl Ping {
+    pub fn silent(&mut self) -> bool {
+        while let (false, Ok(Some(e))) = (self.answered, self.c.poll_for_event()) {
+            if let Event::ClientMessage(m) = e {
+                let d = m.data.as_data32();
+                self.answered = m.window == self.root && m.format == 32 && d[..2] == self.says && d[2] == self.asks;
+            }
+        }
+        !self.answered
+    }
+}
+
 impl X {
     pub fn open() -> R<X> { X::open_on(None) }
     /// A named display, or the one this command runs on.
@@ -160,6 +176,21 @@ impl X {
     /// A notification bubble: it closes by itself in a few seconds, and while it is up it takes clicks meant for what is under it.
     pub fn is_notification(&self, w: Window) -> bool {
         self.atom("_NET_WM_WINDOW_TYPE_NOTIFICATION").is_ok_and(|n| self.prop32(w, "_NET_WM_WINDOW_TYPE").contains(&n))
+    }
+
+    /// None when the window does not take part, as those of older toolkits.
+    pub fn ping(&self, w: Window) -> Option<Ping> {
+        let (protocols, ping) = (self.atom("WM_PROTOCOLS").ok()?, self.atom("_NET_WM_PING").ok()?);
+        if !self.prop32(w, "WM_PROTOCOLS").contains(&ping) { return None }
+        // the server has taken the input before the question comes, which goes over a connection of its own: no event that
+        // somebody else waits for gets lost
+        self.c.get_input_focus().ok()?.reply().ok()?;
+        let (c, _) = x11rb::connect(None).ok()?;
+        let hear = ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY | EventMask::STRUCTURE_NOTIFY);
+        c.change_window_attributes(self.root, &hear).ok()?.check().ok()?;
+        let number = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u32 | 1;
+        c.send_event(false, w, EventMask::NO_EVENT, ClientMessageEvent::new(32, w, protocols, [ping, number, w, 0, 0])).ok()?.check().ok()?;
+        Some(Ping { c, root: self.root, asks: w, says: [ping, number], answered: false })
     }
 
     fn tell_wm(&self, w: Window, kind: &str, data: [u32; 5]) -> R<()> {

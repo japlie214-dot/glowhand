@@ -19,6 +19,9 @@ for kit in gtk3 gtk4; do
   out=$($D fill --id $W --field "Subscribe=on" 2>&1); ok "$kit: a box that is on already is left on" '[ "$(grep -c "^subscribe" $log)" = 1 ]'
   out=$($D fill --id $W --field "Subscribe=off" --field "Colour=red" 2>&1)
   ok "$kit: a missing field stops it, and it tells what was done" 'grep -q CONTROL_NOT_FOUND <<<"$out" && grep -q "filled before it: \"Subscribe\"" <<<"$out"'
+  out=$($D fill --id $W "Name=Å = b" --press "Save draft" "Subscribe=yes" 2>&1); sleep 0.3
+  ok "$kit: the same without --field before each"          'grep -q "FILLED 2 fields" <<<"$out" && [ "$(tail -1 $log)" = "save Å = b" ] || { echo "$out"; tail -2 $log; false; }'
+  ok "$kit: a bare word is answered with the line to use"  '[[ $($D click --id $W Subscribe 2>&1) == *UNKNOWN_OPTION*"click --match \"Subscribe\""* ]]'
   kill $p; wait $p 2>/dev/null
 done
 /usr/bin/python3 "$F" tk form-tk tk.log & p=$!; W=$(win form-tk); sleep 0.5

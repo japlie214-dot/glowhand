@@ -11,6 +11,7 @@ mod mark;
 mod mcp;
 mod menu;
 mod notes;
+mod notices;
 mod ocr;
 mod page;
 mod draft;
@@ -56,9 +57,10 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
                                        --plain skips reading words, for speed
   wait    --id ID [--text T | --gone T | --closed] [--timeout S]   until text appears/goes, the window closes, or it
                                        stops changing
+  wait    --notification \"WORDS\" [--app A] [--timeout S]   until an app tells the desktop something with these words (\"\" = anything)
   press   --id ID --match NAME [--role R] [--action A]   do a control's action without the pointer
   set     --id ID [--match NAME] --value V   write a field or slider directly (default: the focused one)
-  fill    --id ID --field \"NAME=VALUE\" [--field ...] [--press \"Save\"]
+  fill    --id ID \"NAME=VALUE\" [\"NAME=VALUE\" ...] [--press \"Save\"]
                                        a whole form in one call: text, numbers, check boxes (on/off), choices
   notes   [--app A | --id ID] [--add \"T\"] [--forget N]   what you found out about an app; `launch` shows it next time
   shot    [--id ID] [--out f.png] [--max-width 1280]
@@ -93,12 +95,12 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   focus | maximize | unmaximize | minimize | close  --id ID
   fullscreen --id ID [--off]
   workspace --to N
-After click, press, key and type a line says what it did: OPENED, CLOSED, CHANGED x,y,w,h, or NO_CHANGE.
+After click, press, key and type a line says what it did: OPENED, CLOSED, CHANGED x,y,w,h, NO_CHANGE, or BUSY (not taken yet: wait, do not repeat).
 A window may be given as --title TEXT instead of --id: part of its title, or its app where no title fits.";
 
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes"]), ("tree", &["id", "title", "match", "max", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
-    ("wait", &["id", "title", "text", "gone", "timeout", "closed"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
+    ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["port", "tab", "max", "full", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
@@ -110,7 +112,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
 struct Args { cmd: String, opt: HashMap<String, String> }
 
 impl Args {
-    fn parse(v: Vec<String>) -> R<Args> {
+    fn parse(mut v: Vec<String>) -> R<Args> {
         let usage = |f: Fail| f.next("run with no arguments to see the full usage");
         let cmd = v[0].clone();
         let Some((_, allowed)) = COMMANDS.iter().find(|c| c.0 == cmd) else {
@@ -120,9 +122,15 @@ impl Args {
         let mut opt = HashMap::new();
         let mut i = 1;
         while i < v.len() {
+            // a form's fields need no --field before each
+            if cmd == "fill" && !v[i].starts_with("--") && v[i].contains('=') { v.insert(i, "--field".into()) }
             let Some(k) = v[i].strip_prefix("--").filter(|k| allowed.contains(k)) else {
-                return Err(usage(Fail::new("UNKNOWN_OPTION", format!("{cmd} does not take {:?}", v[i]))
-                    .found(format!("options for {cmd}: {}", allowed.iter().map(|a| format!("--{a}")).collect::<Vec<_>>().join(" ")))));
+                let mut f = Fail::new("UNKNOWN_OPTION", format!("{cmd} does not take {:?}", v[i]));
+                // a bare word: say which option it was probably meant for, as a line that works
+                if let Some(o) = ["match", "text", "keys", "to"].iter().find(|o| !v[i].starts_with('-') && allowed.contains(o) && !v.iter().any(|w| w.strip_prefix("--") == Some(o))) {
+                    f = f.next(format!("say what it is: {cmd} --{o} {:?}", v[i]));
+                }
+                return Err(usage(f.found(format!("options for {cmd}: {}", allowed.iter().map(|a| format!("--{a}")).collect::<Vec<_>>().join(" ")))));
             };
             if k == "double" || k == "compact" || k == "changes" || k == "sideways" || k == "direct" || k == "json" || k == "triple" || k == "show" || k == "full" || k == "off" || k == "pointer" || k == "closed" || k == "marks" || k == "plain" || k == "dialog" { opt.insert(k.into(), String::new()); i += 1; continue }
             let val = v.get(i + 1).ok_or_else(|| usage(Fail::new("MISSING_VALUE", format!("--{k} needs a value"))))?;
@@ -1565,6 +1573,12 @@ fn orient(s: &X) {
     } else { println!("it reports none: `look --id {front} --marks` shows and lists what can be clicked") }
 }
 
+/// How long after an input its effect is looked for, and how long at most when the app is too busy to take it.
+const QUICK_MS: u64 = 400;
+const BUSY_MS: u64 = 5000;
+/// How long an app that shows something but is still busy is waited for.
+const SHOWN_MS: u64 = 2500;
+
 /// What the input just sent did, as far as it shows within 0.4 s, so that a click that did nothing is noticed at once.
 /// Whether anything was seen to happen.
 fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
@@ -1573,12 +1587,34 @@ fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
     let gone = || !s.windows().contains(&w) && !s.is_popup(w);
     let moved = |after: &Look| after.area != before.area;
     let changes = |l: &Look| difference(&before, l).into_iter().filter(|r| !is_caret(r)).collect::<Vec<_>>();
-    for _ in 0..8 {
+    let (mut ping, start) = (s.ping(w), std::time::Instant::now());
+    // the window answers for itself; the page in it is asked only when it matters, as that takes a little longer
+    let mut page: Option<Option<page::Question>> = None;
+    // An app that has not got to the input yet is given longer; one that has shows what it did within 0.4 s. A change does
+    // not end this while the app is still busy: a browser moves something in its own bar long before the page is done.
+    // It is asked twice then: an app may show something first and begin its work a moment later.
+    let (mut until, mut shown, mut again) = (QUICK_MS, None, false);
+    let still_busy = loop {
         sleep(50);
-        if gone() || !opened().is_empty() { break }
-        if look(s, w).is_none_or(|l| moved(&l) || !changes(&l).is_empty()) { break }
-    }
-    sleep(100); // let it finish drawing
+        if gone() || !opened().is_empty() { break false }
+        let Some(now) = look(s, w) else { break false };
+        let ms = start.elapsed().as_millis() as u64;
+        if shown.is_none() && (moved(&now) || !changes(&now).is_empty()) { shown = Some(ms) }
+        let mut busy = ping.as_mut().is_some_and(|p| p.silent());
+        if !busy && (shown.is_some() || ms >= QUICK_MS / 2) { busy = page.get_or_insert_with(|| page::Question::ask(s.pid(w), &s.title(w))).as_ref().is_some_and(|q| q.silent()) }
+        if !busy && shown.is_some() {
+            if again { break false }
+            again = true;
+            sleep(100); // let it finish drawing, too
+            ping = s.ping(w);
+            if page.as_ref().is_some_and(|p| p.is_some()) { page = None }
+            continue
+        }
+        if busy && (ms >= BUSY_MS || shown.is_some_and(|at| ms >= at + SHOWN_MS)) { break true }
+        if busy { until = ms + QUICK_MS }
+        if ms >= until { break false }
+    };
+    if !again { sleep(100) } // let it finish drawing
     let new = opened();
     for (id, g, t) in &new { println!("OPENED {id}  {}  {t:?}", g.text()) }
     if gone() { println!("CLOSED window {w}"); return true }
@@ -1586,7 +1622,9 @@ fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
     let boxes = changes(&after);
     if moved(&after) { println!("CHANGED the window is now at {}", after.area.text()) }
     else if !boxes.is_empty() { say_boxes(&boxes, &after) }
+    else if new.is_empty() && still_busy { println!("BUSY the app{} does not answer after {} s, so it has not got to this input: do not send it again; `wait --id {w}`, then look", if ping.is_some_and(|mut p| p.silent()) { "" } else { ", or the page in it," }, start.elapsed().as_secs()); return true }
     else if new.is_empty() { println!("NO_CHANGE seen so far: a slow app may need `wait`, else look before trying again"); return false }
+    if still_busy { println!("BUSY and it is still at work, so more may change: `wait --id {w}`") }
     true
 }
 
@@ -1818,6 +1856,9 @@ fn dispatch(a: &Args) -> R<()> {
             let r = term::send(pane, a.get("text"), a.get("keys"));
             let _ = glow::stamp("until", glow::LINGER);
             return r;
+        }
+        "wait" if a.get("notification").is_some() => {
+            return notices::wait(a.need("notification")?, a.get("app").unwrap_or(""), if a.get("timeout").is_some() { a.num("timeout")?.clamp(1, 3600) as u64 } else { 60 });
         }
         _ => {}
     }
@@ -2254,7 +2295,7 @@ fn main() {
             // nothing may hang for ever; long texts and long waits get longer
             let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0);
             let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
-            unsafe { libc::alarm(90 + text + extra.min(300)) };
+            unsafe { libc::alarm(90 + text + extra.min(if a.get("notification").is_some() { 3600 } else { 300 })) };
             acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); }

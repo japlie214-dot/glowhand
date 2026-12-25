@@ -29,5 +29,12 @@ ok "an editor is found and read back"     '[[ $($D page --port $port --into edit
 ok "a box in a frame off the screen is typed into" '[[ $($D page --port $port --into "hidden page" --type "in the frame") == *verified* ]]'
 ok "the password box is refused"          '[[ $($D page --port $port --into secret --type x 2>&1) == *PASSWORD_FIELD* ]]'
 ok "each call ends its session, so the next one gets in" '[[ $($D page --port $port 2>&1) == PAGE* ]]'
+# killed outright in the middle of its work, with its whole group: the next one must still get in
+for i in 1 2 3; do
+  setsid bash -c "$D page --port $port --into Notes --type '$(head -c 1500 /dev/zero | tr '\0' x)' >/dev/null 2>&1" & k=$!; sleep 0.$((3 + i)); kill -KILL -$k 2>/dev/null; wait $k 2>/dev/null; sleep 2
+  out=$($D page --port $port 2>&1); [[ $out == PAGE* ]] || break
+done
+ok "a call that is killed does not leave Firefox held" '[[ $out == PAGE* ]] || { echo "$out"; false; }'
+ok "nor a process behind"                 '[ -z "$(mine "page --port $port")" ]'
 ok "the focus stayed on the other window" '[[ $(xprop -root _NET_ACTIVE_WINDOW) == *$(printf "%x" "$W")* ]]'
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

@@ -149,11 +149,91 @@ fn tabs(port: u16) -> R<Vec<(String, String, String)>> {
 /// A websocket to one tab: several requests, each with its answer.
 /// With Firefox it holds a BiDi session and the tab (browsing context) to act in. Firefox allows one session, and
 /// keeps a session whose connection was dropped, so the session is always ended, and stopping signals wait for that.
-struct Tab { s: TcpStream, id: u32, firefox: Option<String> }
+struct Tab { s: TcpStream, id: u32, firefox: Option<String>, guard: Option<Guard> }
 
 impl Drop for Tab {
     fn drop(&mut self) {
-        if self.firefox.is_some() { let _ = self.call("session.end", "{}"); signals(false) }
+        if self.firefox.is_some() { let _ = self.call("session.end", "{}"); self.guard.take(); signals(false) }
+    }
+}
+
+/// A small process beside this one that ends the Firefox session if this one is killed outright (SIGKILL, or no memory
+/// left), which nothing in here could answer. It holds the same connection, sleeps until this program tells it to go or
+/// is gone, and lives in a session of its own, so that killing the whole group does not take it along.
+struct Guard { pid: libc::pid_t, line: libc::c_int }
+impl Guard {
+    fn start(s: &TcpStream) -> Option<Guard> {
+        use std::os::fd::AsRawFd;
+        let (sock, last_words) = (s.as_raw_fd(), frame(u32::MAX >> 1, "session.end", "{}"));
+        let mut ends = [0; 2];
+        // between fork and _exit the child only makes system calls: it may not touch memory management or locks
+        unsafe {
+            if libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) != 0 { return None }
+            match libc::fork() {
+                -1 => { libc::close(ends[0]); libc::close(ends[1]); None }
+                0 => {
+                    libc::setsid();
+                    let mut all: libc::sigset_t = std::mem::zeroed(); libc::sigfillset(&mut all);
+                    libc::pthread_sigmask(libc::SIG_BLOCK, &all, std::ptr::null_mut());
+                    // whoever reads this program's output, or waits for its lock, must not wait for the guard
+                    for fd in 0..1024 { if fd != ends[0] && fd != sock { libc::close(fd); } }
+                    let mut b = [0u8; 4096];
+                    if libc::read(ends[0], b.as_mut_ptr().cast(), 1) == 0 {
+                        libc::write(sock, last_words.as_ptr().cast(), last_words.len());
+                        // the connection has to stay until Firefox has read that
+                        let mut p = libc::pollfd { fd: sock, events: libc::POLLIN, revents: 0 };
+                        for _ in 0..50 { if libc::poll(&mut p, 1, 1500) <= 0 || libc::recv(sock, b.as_mut_ptr().cast(), b.len(), libc::MSG_DONTWAIT) <= 0 { break } }
+                    }
+                    libc::_exit(0)
+                }
+                pid => { libc::close(ends[0]); Some(Guard { pid, line: ends[1] }) }
+            }
+        }
+    }
+}
+impl Drop for Guard {
+    fn drop(&mut self) {
+        unsafe { libc::write(self.line, [1u8].as_ptr().cast(), 1); libc::close(self.line); libc::waitpid(self.pid, std::ptr::null_mut(), 0); }
+    }
+}
+
+/// A request as one websocket frame.
+fn frame(id: u32, method: &str, params: &str) -> Vec<u8> {
+    let ask = format!(r#"{{"id":{id},"method":{},"params":{params}}}"#, quote(method)).into_bytes();
+    let mut frame = vec![0x81];
+    match ask.len() {
+        n if n < 126 => frame.push(0x80 | n as u8),
+        n if n <= 0xffff => { frame.push(0x80 | 126); frame.extend_from_slice(&(n as u16).to_be_bytes()) }
+        n => { frame.push(0x80 | 127); frame.extend_from_slice(&(n as u64).to_be_bytes()) }
+    }
+    // a real mask: Firefox drops frames masked with zeros
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) ^ (id.wrapping_mul(0x9e37_79b9)) ^ std::process::id();
+    let mask = (seed | 1).to_be_bytes();
+    frame.extend_from_slice(&mask);
+    frame.extend(ask.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    frame
+}
+
+/// A question to the page a window shows, which it can only answer when it is not busy. As with a window's ping, only its
+/// silence says something. For any browser or Electron app that was started with a DevTools port, and only that one.
+pub struct Question(Vec<TcpStream>);
+impl Question {
+    pub fn ask(pid: u32, window_title: &str) -> Option<Question> {
+        let started = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let started = String::from_utf8_lossy(&started);
+        let port: u16 = started.split_once("--remote-debugging-port=")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok().filter(|p| *p != 0)?;
+        if check_owner(port).ok()? != Some(pid) { return None }
+        // several tabs may have the title in the window: they are all asked, and all have to be silent
+        let asked: Vec<TcpStream> = tabs(port).ok()?.iter().filter(|(title, _, _)| !title.is_empty() && window_title.starts_with(title.as_str())).take(5).filter_map(|(_, _, path)| {
+            let mut t = Tab::open(port, path).ok()?;
+            t.s.write_all(&frame(1, "Runtime.evaluate", r#"{"expression":"1"}"#)).ok()?;
+            t.s.set_nonblocking(true).ok()?;
+            t.s.try_clone().ok()
+        }).collect();
+        (!asked.is_empty()).then_some(Question(asked))
+    }
+    pub fn silent(&self) -> bool {
+        self.0.iter().all(|s| matches!(s.peek(&mut [0u8]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock))
     }
 }
 
@@ -171,13 +251,14 @@ impl Tab {
         let mut s = connect(port)?;
         write!(s, "GET /{path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: Z2xvd2hhbmQtcGFnZS0wMQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").map_err(failed)?;
         if !head(&mut s)?.starts_with("HTTP/1.1 101") { return Err(failed("the websocket was refused")) }
-        Ok(Tab { s, id: 0, firefox: None })
+        Ok(Tab { s, id: 0, firefox: None, guard: None })
     }
 
     /// A BiDi session with Firefox, in no tab yet.
     fn open_firefox(port: u16) -> R<Tab> {
         let mut t = Tab::open(port, "session")?;
         signals(true);
+        t.guard = Guard::start(&t.s);
         match t.call("session.new", r#"{"capabilities":{}}"#) {
             Ok(Ok(_)) => { t.firefox = Some(String::new()); Ok(t) }
             Ok(Err(e)) => { signals(false); Err(if e.contains("active sessions") {
@@ -191,19 +272,7 @@ impl Tab {
     /// One DevTools method; `params` is JSON. The answer's `result`, or the browser's error as text.
     fn call(&mut self, method: &str, params: &str) -> R<Result<J, String>> {
         self.id += 1;
-        let ask = format!(r#"{{"id":{},"method":{},"params":{params}}}"#, self.id, quote(method)).into_bytes();
-        let mut frame = vec![0x81];
-        match ask.len() {
-            n if n < 126 => frame.push(0x80 | n as u8),
-            n if n <= 0xffff => { frame.push(0x80 | 126); frame.extend_from_slice(&(n as u16).to_be_bytes()) }
-            n => { frame.push(0x80 | 127); frame.extend_from_slice(&(n as u64).to_be_bytes()) }
-        }
-        // a real mask: Firefox drops frames masked with zeros
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) ^ (self.id.wrapping_mul(0x9e37_79b9)) ^ std::process::id();
-        let mask = (seed | 1).to_be_bytes();
-        frame.extend_from_slice(&mask);
-        frame.extend(ask.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
-        self.s.write_all(&frame).map_err(failed)?;
+        self.s.write_all(&frame(self.id, method, params)).map_err(failed)?;
         let mut message = vec![];
         loop {
             let mut h = [0u8; 2];
