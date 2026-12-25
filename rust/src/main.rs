@@ -789,7 +789,9 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         let menus: Vec<Rect> = s.menus_of(w).into_iter().filter_map(|m| s.geometry(m).ok()).collect();
         let (ax, nodes) = access_drawn(s, w)?;
         let usable = |n: &a11y::Node| n.rect.2 > 1 && n.rect.3 > 1;
-        let inside = |n: &a11y::Node| std::iter::once(&view).chain(&menus).any(|v| v.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2));
+        let inside_at = |x: i32, y: i32| std::iter::once(&view).chain(&menus).any(|v| v.has(x, y));
+        let inside = |n: &a11y::Node| inside_at(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2);
+        let controls: Vec<Rect> = nodes.iter().filter(|n| kind_of(&n.role).is_some() && usable(n)).map(|n| Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }).collect();
         let n = match find(s, w, &ax, nodes, a, &usable) {
             Ok(n) if inside(&n) => n,
             first => {
@@ -808,7 +810,14 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         // standing still? Asking the one control is much quicker than reading the window again
         let before = ax.place(&n);
         sleep(80);
-        if ax.place(&n) == before && s.content(w).is_ok_and(|v| (v.x, v.y) == (view.x, view.y)) { follow::point_out(&Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }); return Ok((n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)) }
+        if ax.place(&n) == before && s.content(w).is_ok_and(|v| (v.x, v.y) == (view.x, view.y)) { 
+            let area = Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 };
+            follow::point_out(&area);
+            // where it matters what part is pressed (a slider, a text, a row, the words beside a check box), the middle it is
+            if !matches!(kind_of(&n.role), Some("btn" | "toggle" | "item" | "menu")) { return Ok((area.x + area.w / 2, area.y + area.h / 2)) }
+            // nor on another control that lies in or over this one
+            return Ok(follow::spot_in(&area, |x, y| inside_at(x, y) && !controls.iter().any(|o| *o != area && o.has(x, y) && is_within((o.x, o.y, o.w, o.h), n.rect))))
+        }
     }
     Err(Fail::new("CONTROL_MOVING", "the control keeps moving; nothing was clicked").next(format!("wait --id {w}, then try again")))
 }
@@ -2244,9 +2253,8 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             s.hold(&mods, true)?;
             let done: R<()> = (|| { follow::glide(s, w, px, py)?; sleep(40); follow::rest(140); s.still_over(w, px, py)?; glow::unframe();
             if let Some(longest) = hold { return hold_down(s, w, b, (px, py), longest, a.get("until")) }
-            s.click(b)?;
-            if a.get("double").is_some() { sleep(80); s.click(b)?; }
-            if a.get("triple").is_some() { for _ in 0..2 { sleep(80); s.click(b)?; } }
+            let times = if a.get("triple").is_some() { 3 } else if a.get("double").is_some() { 2 } else { 1 };
+            for i in 0..times { if i > 0 { sleep(follow::between_ms()) } s.click(b, follow::press_ms(times > 1))?; }
             Ok(()) })();
             s.hold(&mods, false)?; done?;
             let _ = std::fs::write(&last, "");

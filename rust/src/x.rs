@@ -121,6 +121,12 @@ impl X {
         tree.children.into_iter().filter(|&w| self.is_popup(w)).collect()
     }
     pub fn active(&self) -> Window { self.prop32(self.root, "_NET_ACTIVE_WINDOW").first().copied().unwrap_or(0) }
+    /// The monitor a point is on.
+    pub fn monitor_at(&self, px: i32, py: i32) -> Option<Rect> {
+        use x11rb::protocol::randr::ConnectionExt as _;
+        let all = self.c.randr_get_monitors(self.root, true).ok()?.reply().ok()?.monitors;
+        all.iter().map(|m| Rect { x: m.x.into(), y: m.y.into(), w: m.width.into(), h: m.height.into() }).find(|m| m.has(px, py))
+    }
     pub fn screen_size(&self) -> (i32, i32) {
         let s = &self.c.setup().roots[self.screen];
         match self.c.get_geometry(self.root).ok().and_then(|c| c.reply().ok()) {
@@ -348,7 +354,7 @@ impl X {
     }
     /// One notch of the wheel, which nobody can hold down.
     pub fn wheel(&self, b: u8) -> R<()> { self.button(b, true)?; self.button(b, false) }
-    pub fn click(&self, b: u8) -> R<()> { self.button(b, true)?; sleep(30); self.button(b, false) }
+    pub fn click(&self, b: u8, ms: u64) -> R<()> { self.button(b, true)?; sleep(ms); self.button(b, false) }
 
     /// The keyboard as eight columns a key: for each of the four layouts, what it types without Shift and with it.
     /// From the XKB map, which knows every layout; without XKB from the core map, which knows the first two.

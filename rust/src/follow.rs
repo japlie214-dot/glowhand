@@ -1,6 +1,8 @@
 //! Working so that the person can follow it: what is worked on is brought into view and framed, the pointer travels instead
 //! of jumping, text is written where it can be read. It is the same on every screen, so that a fault shows wherever it is
-//! tried. `hand pace quick` leaves it out. Nothing here is random: it is there to be watched, not to pass for a person.
+//! tried. `hand pace quick` leaves it out. The way, its pace, the spot on a button and the length of a press differ a little each
+//! time, as they do with a hand: that is pleasant to watch, and apps get to deal with more than one exact middle. It is no way
+//! past a check for robots; those are the person's to answer.
 use crate::error::{Fail, R};
 use crate::x::{sleep, Rect, X};
 use crate::{a11y, glow};
@@ -34,6 +36,85 @@ pub fn command(args: &[String]) -> R<()> {
     Ok(())
 }
 
+/// Chance, for what differs a little each time. The same seed gives the same again.
+pub struct Dice(u64);
+impl Dice {
+    pub fn new() -> Dice {
+        let mut b = [0u8; 8];
+        unsafe { libc::getrandom(b.as_mut_ptr().cast(), b.len(), 0) };
+        Dice(u64::from_ne_bytes(b) | 1)
+    }
+    fn one(&mut self) -> f64 {
+        self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+    pub fn between(&mut self, a: f64, b: f64) -> f64 { a + (b - a) * self.one() }
+    /// Mostly near 0, and never beyond 2 either way.
+    fn bell(&mut self) -> f64 { ((-2.0 * self.one().max(1e-12).ln()).sqrt() * (std::f64::consts::TAU * self.one()).cos()).clamp(-2.0, 2.0) }
+}
+
+/// Ways to speed up and slow down. The last one all but jumps in the middle, so it is for short ways only.
+type Ease = fn(f64) -> f64;
+const EASES: [Ease; 5] = [
+    |t| if t < 0.5 { 2.0 * t * t } else { 1.0 - (2.0 - 2.0 * t).powi(2) / 2.0 },
+    |t| 1.0 - (1.0 - t) * (1.0 - t),
+    |t| (1.0 - (std::f64::consts::PI * t).cos()) / 2.0,
+    |t| if t < 0.5 { 4.0 * t.powi(3) } else { 1.0 - (2.0 - 2.0 * t).powi(3) / 2.0 },
+    |t| if t < 0.5 { 16.0 * t.powi(5) } else { 1.0 - (2.0 - 2.0 * t).powi(5) / 2.0 },
+];
+fn ease(d: f64, dice: &mut Dice) -> Ease { EASES[dice.between(0.0, if d < 500.0 { 5.0 } else { 4.0 }) as usize] }
+
+/// In how many places the pointer is shown on its way: more for a longer one.
+fn steps(d: f64, dice: &mut Dice) -> usize { ((30.0 + d / 2200.0 * 60.0).min(100.0) * dice.between(0.9, 1.1)) as usize }
+
+/// The places the pointer passes, the last being where it is to go. Inside `room` the way is a slight bow with a little
+/// tremor; without room it is straight.
+fn way(from: (i32, i32), to: (i32, i32), room: Option<Rect>, dice: &mut Dice) -> Vec<(i32, i32)> {
+    let (a, b) = ((f64::from(from.0), f64::from(from.1)), (f64::from(to.0), f64::from(to.1)));
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let d = dx.hypot(dy);
+    let (n, eased) = (steps(d, dice), ease(d, dice));
+    // a hand bows to one side, more on a longer way; the curve itself comes about half as far out as its knots
+    let across = (-dy / d.max(1.0), dx / d.max(1.0));
+    let side = if dice.one() < 0.5 { -1.0 } else { 1.0 };
+    let knots = match dice.one() { r if r < 0.3 => 1, r if r < 0.8 => 2, _ => 3 };
+    let mut line = vec![a];
+    if room.is_some() { for k in 1..=knots {
+        let (t, out) = (f64::from(k) / f64::from(knots + 1), side * dice.between(0.2, 1.0) * (d * 0.18).min(200.0));
+        line.push((a.0 + dx * t + across.0 * out, a.1 + dy * t + across.1 * out));
+    } }
+    line.push(b);
+    let mut points: Vec<(i32, i32)> = (1..n).map(|i| {
+        let i = i as f64 / n as f64;
+        let t = eased(i);
+        // de Casteljau: a curve through any number of knots
+        let mut p = line.clone();
+        while p.len() > 1 { p = p.windows(2).map(|q| (q[0].0 + (q[1].0 - q[0].0) * t, q[0].1 + (q[1].1 - q[0].1) * t)).collect() }
+        let shake = if room.is_some() && d > 60.0 && (0.1..0.9).contains(&i) && dice.one() < 0.5 { dice.bell() } else { 0.0 };
+        let at = ((p[0].0 + across.0 * shake).round() as i32, (p[0].1 + across.1 * shake).round() as i32);
+        // never over an edge that the way itself does not touch: things open there by themselves
+        match room { None => at, Some(r) => {
+            let keep = |v: i32, low: i32, high: i32, p: i32, q: i32| v.clamp((low + 2).min(p).min(q), (high - 3).max(p).max(q));
+            (keep(at.0, r.x, r.x + r.w, from.0, to.0), keep(at.1, r.y, r.y + r.h, from.1, to.1))
+        } }
+    }).collect();
+    points.push(to);
+    points
+}
+
+/// Where on a control to press: near its middle, seldom exactly there. `free` says whether a spot is really its own.
+pub fn spot_in(r: &Rect, free: impl Fn(i32, i32) -> bool) -> (i32, i32) { if calm() { spot_by(r, free, &mut Dice::new()) } else { (r.x + r.w / 2, r.y + r.h / 2) } }
+fn spot_by(r: &Rect, free: impl Fn(i32, i32) -> bool, dice: &mut Dice) -> (i32, i32) {
+    let mut off = |long: i32| (f64::from(long) * dice.bell() * 0.1) as i32;
+    // on a very wide button one aims at the words in the middle, not at its ends
+    (0..6).map(|_| (r.x + r.w / 2 + off(r.w.min(6 * r.h)), r.y + r.h / 2 + off(r.h))).find(|p| free(p.0, p.1)).unwrap_or((r.x + r.w / 2, r.y + r.h / 2))
+}
+
+/// How long a button is down in a click, and the pause between the clicks of a double one: that has to stay well under the
+/// 400 ms in which apps take two for one.
+pub fn press_ms(several: bool) -> u64 { if !calm() { 30 } else { let (a, b) = if several { (45.0, 80.0) } else { (70.0, 140.0) }; Dice::new().between(a, b) as u64 } }
+pub fn between_ms() -> u64 { if calm() { Dice::new().between(60.0, 110.0) as u64 } else { 80 } }
+
 /// How long the pointer is on its way: longer for a longer way, but never long.
 fn travel_ms(d: f64) -> f64 { if d < 4.0 { 0.0 } else { (140.0 + 85.0 * (d / 50.0 + 1.0).log2()).min(650.0) } }
 /// Slow at both ends, so that the eye sees it leave and arrive. `t` from 0 to 1.
@@ -45,34 +126,45 @@ pub fn glide(s: &X, w: u32, px: i32, py: i32) -> R<()> {
     let Some((x, y)) = from.filter(|_| calm()) else { return s.pointer(px, py) };
     // over an open menu the straight way would cross other entries, which open their own menu and close this one
     let in_menu = |x: i32, y: i32| s.menus_of(w).into_iter().chain([w].into_iter().filter(|&w| s.is_popup(w))).any(|m| s.geometry(m).is_ok_and(|g| g.has(x, y)));
+    // over an open menu it goes straight; so does it from one monitor to another, as between them there may be nothing
+    let by_menu = in_menu(px, py) || in_menu(x, y);
+    let room = s.monitor_at(x, y).filter(|m| !by_menu && m.has(px, py));
     let corner = if !in_menu(px, py) { None } else if in_menu(x, y) { Some((px, y)) } else { Some((x, py)).filter(|c| in_menu(c.0, c.1)) };
     let mut at = (x, y);
-    for to in corner.into_iter().chain([(px, py)]) { line(s, at, to)?; at = to; }
+    for to in corner.into_iter().chain([(px, py)]) { line(s, at, to, room)?; at = to; }
     s.pointer(px, py)
 }
 
-/// One straight stretch.
-fn line(s: &X, from: (i32, i32), to: (i32, i32)) -> R<()> {
-    let (dx, dy) = (f64::from(to.0 - from.0), f64::from(to.1 - from.1));
-    let long = travel_ms(dx.hypot(dy));
+/// One stretch.
+fn line(s: &X, from: (i32, i32), to: (i32, i32), room: Option<Rect>) -> R<()> {
+    let d = f64::from(to.0 - from.0).hypot(f64::from(to.1 - from.1));
+    let mut dice = Dice::new();
+    let long = travel_ms(d) * dice.between(0.9, 1.1);
+    if long == 0.0 { return s.pointer(to.0, to.1) }
     let start = std::time::Instant::now();
     let mut sent = from;
-    while (start.elapsed().as_millis() as f64) < long {
-        let e = eased(start.elapsed().as_secs_f64() * 1000.0 / long);
-        let next = (from.0 + (dx * e).round() as i32, from.1 + (dy * e).round() as i32);
+    let points = way(from, to, room, &mut dice);
+    let each = long / points.len() as f64;
+    for (i, &next) in points.iter().enumerate() {
+        let (due, now) = (each * (i + 1) as f64, start.elapsed().as_secs_f64() * 1000.0);
+        // a busy computer gets fewer places, not a slower pointer
+        if now > due + each && i + 1 < points.len() { continue }
+        if now < due { std::thread::sleep(std::time::Duration::from_secs_f64((due - now) / 1000.0)) }
         if let Some(now) = s.pointer_at().filter(|p| (p.0 - sent.0).abs() > 3 || (p.1 - sent.1).abs() > 3) {
             return Err(Fail::new("POINTER_MOVED", format!("the mouse was moved while the pointer was on its way to {},{}; it is at {},{} now", to.0, to.1, now.0, now.1))
                 .next("the person is probably using the mouse: wait, or ask them").next("nothing was pressed at the end of the way"));
         }
         if next != sent { s.pointer(next.0, next.1)?; sent = next; }
-        sleep(10);
     }
     s.pointer(to.0, to.1)
 }
 
 /// From one point to the other with the button down. conux measured that GTK follows 20 moves, 30 ms apart.
+/// Always straight: with the button down the way counts too, as in a drawing.
 pub fn carry(s: &X, from: (i32, i32), to: (i32, i32)) -> R<()> {
-    let steps = if calm() { 40 } else { 20 };
+    let (d, mut dice) = (f64::from(to.0 - from.0).hypot(f64::from(to.1 - from.1)), Dice::new());
+    let steps = if calm() { steps(d, &mut dice).clamp(30, 55) as i32 } else { 20 };
+    let eased = ease(d, &mut dice);
     let mut sent = from;
     for i in 1..=steps {
         sleep(if calm() { 20 } else { 30 });
@@ -135,6 +227,57 @@ mod tests {
         assert_eq!((eased(0.0), eased(1.0), eased(7.0)), (0.0, 1.0, 1.0));
         assert!(eased(0.1) < 0.05 && eased(0.9) > 0.95);
         assert!((1..100).all(|i| eased(i as f64 / 100.0) > eased((i - 1) as f64 / 100.0)));
+    }
+    #[test]
+    fn every_way_of_easing_begins_at_the_start_and_ends_at_the_goal() {
+        for e in EASES { assert!(e(0.0).abs() < 1e-9 && (e(1.0) - 1.0).abs() < 1e-9 && (1..=100).all(|i| e(f64::from(i) / 100.0) >= e(f64::from(i - 1) / 100.0))) }
+    }
+    #[test]
+    fn the_way_bows_a_little_differs_each_time_and_stays_on_the_screen() {
+        let room = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+        let mut dice = Dice(7);
+        let mut before = vec![];
+        for i in 0..2000 {
+            let from = (dice.between(0.0, 1919.0) as i32, dice.between(0.0, 1079.0) as i32);
+            let to = (dice.between(0.0, 1919.0) as i32, dice.between(0.0, 1079.0) as i32);
+            let p = way(from, to, Some(room), &mut dice);
+            assert_eq!(p.last(), Some(&to));
+            assert!(p.iter().all(|p| room.has(p.0, p.1)), "{from:?} to {to:?}");
+            let (dx, dy) = (f64::from(to.0 - from.0), f64::from(to.1 - from.1));
+            let d = dx.hypot(dy).max(1.0);
+            let out = p.iter().map(|p| ((f64::from(p.0 - from.0) * dy - f64::from(p.1 - from.1) * dx) / d).abs()).fold(0.0, f64::max);
+            assert!(out <= (d * 0.18).min(200.0) + 4.0, "{out} off a way of {d}");
+            assert!(i == 0 || p != before);
+            before = p;
+        }
+        let bowed = (0..100).filter(|_| way((200, 500), (1500, 500), Some(room), &mut dice).iter().any(|p| (p.1 - 500).abs() > 10)).count();
+        assert!(bowed > 80, "only {bowed} of 100 ways bowed");
+    }
+    #[test]
+    fn without_room_the_way_is_straight_and_an_edge_is_not_touched_on_the_way() {
+        let mut dice = Dice(3);
+        for _ in 0..200 { assert!(way((10, 400), (900, 400), None, &mut dice).iter().all(|p| p.1 == 400 && (10..=900).contains(&p.0))) }
+        let room = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+        for _ in 0..500 { assert!(way((100, 8), (1800, 8), Some(room), &mut dice).iter().all(|p| p.1 >= 2)) }
+    }
+    #[test]
+    fn a_longer_way_has_more_steps() {
+        let mut dice = Dice(5);
+        let mean = |d: f64, dice: &mut Dice| (0..200).map(|_| steps(d, dice)).sum::<usize>() / 200;
+        let (short, long) = (mean(100.0, &mut dice), mean(2200.0, &mut dice));
+        assert!((28..38).contains(&short) && (84..96).contains(&long), "{short} {long}");
+    }
+    #[test]
+    fn a_press_lands_well_inside_and_only_where_it_may() {
+        let (r, mut dice) = (Rect { x: 100, y: 50, w: 200, h: 40 }, Dice(9));
+        let all: Vec<_> = (0..500).map(|_| spot_by(&r, |_, _| true, &mut dice)).collect();
+        assert!(all.iter().all(|p| (160..=240).contains(&p.0) && (62..=78).contains(&p.1)));
+        assert!(all.iter().filter(|p| **p != (200, 70)).count() > 450);
+        let wide = Rect { x: 0, y: 0, w: 2000, h: 30 };
+        assert!((0..500).all(|_| (964..=1036).contains(&spot_by(&wide, |_, _| true, &mut dice).0)));
+        assert!((0..500).all(|_| spot_by(&r, |x, _| x < 200, &mut dice).0 <= 200));
+        assert_eq!(spot_by(&r, |_, _| false, &mut dice), (200, 70));
+        assert_eq!(spot_by(&Rect { x: 5, y: 5, w: 3, h: 3 }, |_, _| true, &mut dice), (6, 6));
     }
     #[test]
     fn a_longer_way_takes_longer_but_not_long() {

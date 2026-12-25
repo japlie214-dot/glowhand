@@ -59,6 +59,13 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
+Done, not released yet:
+- [x] The pointer goes in a slight bow with a changing pace (`way` in `follow.rs`: a curve through one to three knots, five ways of
+      easing, more steps for a longer way). Straight over an open menu, between monitors and in a drag, where the way itself counts.
+- [x] A button or menu item is pressed near its middle, seldom exactly there, and never where another control lies in it. Everything
+      else is pressed in the middle, as the spot means something there: sliders, texts, rows, links over two lines, and the words
+      beside a check box, which some toolkits do not take. What is only seen on the picture as well: its edges are a guess.
+
 Done in 0.22.2:
 - [x] Boxes that are not ours to write in are known by what they are, not only by their name: `fill`, `set`, `type`, `paste` and
       `page --into` refuse a password box, a field named after a card number or the like, and one that shows dots for what is written
@@ -75,7 +82,7 @@ Done in 0.22.1:
 - [x] `press`, `set` and `fill` find what is scrolled out of view in GTK 3 windows as well, as `click` did (`find_anywhere`).
 
 Done in 0.22.0:
-- [x] Follow the work: `follow.rs`. Nothing in it is random: it is there to be watched, not to pass for a person. The pointer goes
+- [x] Follow the work: `follow.rs`. The pointer goes
       round the corner over an open menu, as the straight way opens other menus. No wheel to bring a field into view: lists
       and number fields that pass under the pointer would take it. Scroll bars, in steps, and else the focus.
 - [x] Small apps: `tasks.rs` and `task_window.py`. A row is written down before it begins, so one that was cut off is known, and is

@@ -100,6 +100,8 @@ pointer travel there, and types text letter by letter (up to 200 characters; lon
 any of this yourself: prefer `click`, `fill` and `type`, which can be followed, to `set`, `press` and `--direct`.
 - `POINTER_MOVED` means that the person took the mouse: stop, wait, and ask before you go on.
 - `click --hold 5` keeps the button down for 5 s; with `--until Done` until that word is in the window.
+- The way, the spot on a button and the length of a press differ a little each time, as with a hand. A point you give yourself
+  (`--at`, `--x`, `--pic`) is hit exactly, and a drag is straight.
 - `HAND_PACE=quick` before a command skips it once, `hand pace quick` for good. That is the user's choice, not yours.
 
 ## Loop

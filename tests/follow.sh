@@ -20,6 +20,10 @@ for kit in gtk3 gtk4; do
   $D begin >/dev/null
   $D click --id "$W" --match "Hold me" --hold 6 --until "Unlocked" > out 2>&1; r=$?
   ok "$kit: a button is held until something comes"         '[ $r = 0 ] && grep -qE "HELD (0\.[89]|[1-3]\.)" out || { cat out; false; }'
+  # five clicks on one button: not all on one spot, all inside it, and held about as long as a hand does
+  : > $kit.log; for _ in 1 2 3 4 5; do $D click --id "$W" --match "Hold me" | grep -o "CLICKED .*"; sleep 0.5; done > spots; $D end >/dev/null; $D begin >/dev/null
+  ok "$kit: a button is pressed on a different spot each time" '[ "$(grep -c CLICKED spots)" = 5 ] && [ "$(sort -u spots | wc -l)" -ge 3 ] && [ "$(tr -d "\000" < $kit.log | grep -c up)" = 5 ] || { cat spots; tr -d "\000" < $kit.log; false; }'
+  ok "$kit: and held as long as a hand does"                'tr -d "\000" < $kit.log | awk "/ down/{d=\$1} / up/{h=\$1-d; if (h<0.05 || h>0.3) bad=1; n++} END{exit !(n==5 && !bad)}" || { tr -d "\000" < $kit.log; false; }'
   kill $p; wait $p 2>/dev/null
 done
 python=$(command -v python3); /usr/bin/python3 -c 'import tkinter' 2>/dev/null && python=/usr/bin/python3
@@ -30,6 +34,26 @@ $D click --id "$W" --at 40,40 >/dev/null; : > tk.log; $D click --id "$W" --at 60
 ok "the pointer travels to a click, and rests there"        '[ "$(moves)" -ge 10 ] && awk "/motion/{m=\$1} /down/{exit !(\$1-m>=0.1)}" tk.log || { cat tk.log; false; }'
 : > tk.log; $D drag --id "$W" --at 600,400 --by -500,-300 >/dev/null; sleep 0.2
 ok "and it carries a drag along"                            '[ "$(awk "/down/{d=1} /up/{d=0} d&&/motion/{n++} END{print n+0}" tk.log)" -ge 15 ] || { cat tk.log; false; }'
+# how far the way lies off the straight line, in dots
+off(){ /usr/bin/python3 - "$1" <<'P'
+import sys
+down = False; ways = [[]]
+for l in open("tk.log"):
+    w = l.split()
+    if w[1] == "down": down = True; ways.append([])
+    elif w[1] == "up": down = False; ways.append([])
+    elif w[1] == "motion" and down == (sys.argv[1] == "drag"): ways[-1].append((int(w[2]), int(w[3])))
+most = 0
+for p in ways:
+    if len(p) > 5:
+        (a, b), (c, d) = p[0], p[-1]; long = max(1, ((c-a)**2 + (d-b)**2) ** .5)
+        most = max(most, max(abs((x-a)*(d-b) - (y-b)*(c-a)) / long for x, y in p))
+print(int(most))
+P
+}
+ok "the drag is straight"                                   '[ "$(off drag)" -le 2 ] || { off drag; cat tk.log; false; }'
+: > tk.log; for _ in 1 2 3; do $D click --id "$W" --at 60,60 >/dev/null; $D click --id "$W" --at 640,440 >/dev/null; done; sleep 0.2
+ok "the pointer comes in a bow, not along a ruler"          '[ "$(off way)" -ge 6 ] && [ "$(off way)" -le 200 ] || { off way; false; }'
 # the person takes the mouse on the way
 : > tk.log; (sleep 0.05; for _ in $(seq 40); do xdotool mousemove_relative -- 37 5; sleep 0.04; done) & m=$!
 $D click --id "$W" --at 650,450 > out 2>&1; r=$?; wait $m
