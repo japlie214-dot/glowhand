@@ -26,6 +26,10 @@ for kit in gtk3 gtk4; do
   out=$($D tree --id "$W" --compact --changes);                  ok "$kit: and it counts as a change"            'says "+ input \"Story\"" && not NO_CHANGES'
   out=$($D fill --id "$W" "Nowhere=x" 2>&1);                     ok "$kit: a long list says how many more there are" '[[ $out =~ "and "[0-9]+" more" ]]'
   out=$($D fill --id "$W" "Note=$(printf 'word %.0s' $(seq 30))end" 2>&1); ok "$kit: a long value read back is marked as cut" 'says "…" "FILLED 1 field"'
+  out=$($D fill --id "$W" "Password hints=about birds" 2>&1);    ok "$kit: a box for a long text may be about passwords" 'says "FILLED 1 field"'
+  rm -f "$XDG_RUNTIME_DIR/glowhand/look-$W" "$XDG_RUNTIME_DIR"/glowhand/*"$W"*
+  out=$($D click --id "$W" --seen 7 2>&1);                       ok "$kit: a number without a list is told"      'says NOT_LISTED "look --id $W" "nothing was sent"'
+  out=$($D scroll --id "$W" --to "" 2>&1);                       ok "$kit: scroll needs words"                   'says MISSING_VALUE'
   kill $p; wait $p 2>/dev/null
 done
 out=$($D notes --app ducks --add "$(printf 'word %.0s' $(seq 90))END" 2>&1); ok "a note that is too long is refused, not cut" 'says NOTE_TOO_LONG "not kept" && [[ $($D notes --app ducks) == NO_NOTES* ]]'

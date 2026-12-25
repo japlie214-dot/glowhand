@@ -90,7 +90,8 @@ fn fresh(port: u16, before: &[String], wait: u64) -> Option<String> {
 fn by_link(s: &X, w: u32, port: u16, address: &str, link: &page::Link) -> R<bool> {
     let r = link.area;
     follow::point_out(&r);
-    let (x, y) = follow::spot_in(&r, |_, _| true);
+    // in the middle of its line, as every link: that is where the page was asked whether something lies over it
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
     on_target(s, w, x, y)?;
     follow::glide(s, w, x, y)?;
     sleep(120);

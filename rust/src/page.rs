@@ -622,16 +622,17 @@ pub fn check(port: u16, tab: Option<usize>) -> R<()> {
     let yes = |k: &str| p.get(k) == Some(&J::Bool(true));
     let card = p.get("card").and_then(J::str).unwrap_or_default();
     let soft = ["swiftshader", "llvmpipe", "softpipe"].iter().any(|k| card.to_lowercase().contains(k));
+    // (seen, or not known), what it is, what to do
     let signs = [
-        (yes("automated"), "it says that it is automated (navigator.webdriver)", "restart the browser without what makes it say so; for Firefox that is its remote control port"),
-        (yes("headless"), "it calls itself headless", "use a browser with a window"),
-        (yes("nolanguage"), "it names no language", "set one in the browser's settings"),
-        (yes("nowindow"), "its window has no size", "use a browser with a window"),
-        (soft, "it draws without a graphics card, as on a server or on the second screen", "open it on the person's own screen"),
+        (Some(yes("automated")), "it says that it is automated (navigator.webdriver)", "restart the browser without what makes it say so; for Firefox that is its remote control port"),
+        (Some(yes("headless")), "it calls itself headless", "use a browser with a window"),
+        (Some(yes("nolanguage")), "it names no language", "set one in the browser's settings"),
+        (Some(yes("nowindow")), "its window has no size", "use a browser with a window"),
+        ((!card.is_empty()).then_some(soft), "it draws without a graphics card, as on a server or on the second screen", "open it on the person's own screen"),
     ];
-    for (seen, what, next) in &signs { println!("{}\t{what}{}", if *seen { "SEEN" } else { "not so" }, if *seen { format!(". Next: {next}") } else { String::new() }) }
-    let n = signs.iter().filter(|s| s.0).count();
-    println!("{}", if n == 0 { "NO_SIGN of the five looked for: this browser tells sites nothing that marks it as driven by a program".to_string() } else { format!("SIGNS {n} of 5: sites can take this browser for a robot") });
+    for (seen, what, next) in &signs { println!("{}", match seen { Some(true) => format!("SEEN\t{what}. Next: {next}"), Some(false) => format!("not so\t{what}"), None => format!("unknown\t{what}: the browser does not tell, which a site can notice as well") }) }
+    let (n, unknown) = (signs.iter().filter(|s| s.0 == Some(true)).count(), signs.iter().filter(|s| s.0.is_none()).count());
+    println!("{}", if n == 0 && unknown > 0 { format!("NO_SIGN seen so far, but {unknown} of the five looked for could not be told") } else if n == 0 { "NO_SIGN of the five looked for: this browser tells sites nothing that marks it as driven by a program".to_string() } else { format!("SIGNS {n} of 5: sites can take this browser for a robot") });
     println!("Read in the browser itself, no site was asked. A site may also go by the address, the account and the pace of a visit, so this is no promise. A check for robots is the user's to answer.");
     Ok(())
 }

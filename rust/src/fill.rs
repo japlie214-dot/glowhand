@@ -14,7 +14,7 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     let all: Vec<(&str, &str)> = fields.split('\u{1f}').map(|f| f.split_once('=').map(|(n, v)| (n.trim(), v)).filter(|p| !p.0.is_empty())
         .ok_or_else(|| Fail::new("BAD_FIELD", format!("cannot read the field {f:?}")).next("use --field \"NAME=VALUE\", once for each field; a check box takes on or off"))).collect::<R<_>>()?;
     // before the first is written: a form is not left half done for a field that was never to be filled in
-    for (name, _) in &all { refuse_secret(name)? }
+    for (name, _) in &all { refuse_name(s, w, name)? }
     for (name, value) in &all {
         match one(s, w, name, value) {
             Ok(true) => {}
@@ -158,7 +158,7 @@ fn pick(s: &X, w: u32, name: &str, value: &str, to: &[(&str, &str)]) -> R<()> {
 
 /// Writes one field. False when what came of it could not be seen; a field the app reports is read back at the end.
 fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
-    refuse_secret(name)?;
+    refuse_name(s, w, name)?;
     if let Ok((ax, mut nodes)) = access_drawn(s, w) {
         if let Some(n) = field(&nodes, name).first() { refuse_box(&ax, n)? }
         // out of view: looked for among what is scrolled away, and brought in, so that it is written where it can be seen
@@ -255,6 +255,18 @@ pub fn refuse_box(ax: &crate::a11y::A11y, n: &a11y::Node) -> R<()> {
     if ax.has_state(n.obj, a11y::MULTI_LINE) { return Ok(()) }
     if ax.field_text(n.obj).is_some_and(|t| hides(&t)) { return Err(hidden_box()) }
     refuse_secret(&n.name)
+}
+
+/// The same by the name alone, before the box is looked for. Only a box the app reports as one for a long text may be called so.
+fn refuse_name(s: &X, w: u32, name: &str) -> R<()> {
+    let Err(no) = refuse_secret(name) else { return Ok(()) };
+    let long = access_drawn(s, w).is_ok_and(|(ax, nodes)| {
+        let meant = field(&nodes, name);
+        let all = if meant.is_empty() { hidden_too(s, w, &ax) } else { vec![] };
+        let meant = if meant.is_empty() { field(&all, name) } else { meant };
+        !meant.is_empty() && meant.iter().all(|n| n.role != "password text" && ax.has_state(n.obj, a11y::MULTI_LINE))
+    });
+    if long { Ok(()) } else { Err(no) }
 }
 
 /// Dots instead of letters: a box that does not show what is in it, though the app calls it an ordinary field.

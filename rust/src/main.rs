@@ -44,7 +44,9 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   apps    [--match W]                  the apps in the application menu
   screen  start [WxH] | stop | status | -- CMD   a second screen, to work in parallel; CMD runs on it
   screen  view                         show the second screen live in a window on the user's (view only)
-  browser [--unshare] [URL]            the Chromium browser you and the user share: one profile, port 9222
+  browser [--unshare] [ADDRESS]        the Chromium browser you and the user share: one profile, port 9222. An ADDRESS, or words in
+                                       quotes to search for, opens in a tab of its own: by clicking the link to it when the
+                                       page in front has one, else typed into the address bar
   firefox [URL]                        the user's Firefox with port 9223, so `page` can read and type in it, until it
                                        is restarted; sites see it as automated meanwhile
   windows                              list windows with ids
@@ -78,6 +80,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   panes   [--pane %N] [--lines N]      tmux panes, or what one shows
   send    --pane %N (--text T | --keys K)     type into a tmux pane without taking the focus
   page    [--tab N] [--full] [--max N]   read a Chromium page as Markdown through its DevTools port (--port 9222)
+  page    [--tab N] --check            whether sites can see that a program drives this browser; no site is asked
   page    [--tab N] [--into FIELD [--nth N]] [--type T] [--keys K]   type into it in the background: the real keyboard and pointer stay free
   type    --id ID --text T             never presses Enter
   paste   --id ID (--text T | --file F) [--keys ctrl+v]

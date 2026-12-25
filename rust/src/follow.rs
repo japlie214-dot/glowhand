@@ -103,11 +103,22 @@ fn way(from: (i32, i32), to: (i32, i32), room: Option<Rect>, dice: &mut Dice) ->
 }
 
 /// Where on a control to press: near its middle, seldom exactly there. `free` says whether a spot is really its own.
-pub fn spot_in(r: &Rect, free: impl Fn(i32, i32) -> bool) -> (i32, i32) { if calm() { spot_by(r, free, &mut Dice::new()) } else { (r.x + r.w / 2, r.y + r.h / 2) } }
+pub fn spot_in(r: &Rect, free: impl Fn(i32, i32) -> bool) -> (i32, i32) { if calm() { spot_by(r, free, &mut Dice::new()) } else { near_middle(r, free) } }
+/// The middle, or the nearest place that is free with some room round it. Where another control fills all but the rim, as in the menu
+/// buttons of GTK 4, that is how this one is meant to be pressed: then the middle all the same.
+fn near_middle(r: &Rect, free: impl Fn(i32, i32) -> bool) -> (i32, i32) {
+    let middle = (r.x + r.w / 2, r.y + r.h / 2);
+    if free(middle.0, middle.1) { return middle }
+    let room = (r.w.min(r.h) / 8).max(3);
+    let mut all: Vec<(i32, i32)> = (1..20).flat_map(|i| (1..10).map(move |k| (r.x + r.w * i / 20, r.y + r.h * k / 10))).collect();
+    all.sort_by_key(|p| (p.0 - middle.0).pow(2) + (p.1 - middle.1).pow(2));
+    let roomy = |x: i32, y: i32| [(0, 0), (-room, 0), (room, 0), (0, -room), (0, room)].iter().all(|d| r.has(x + d.0, y + d.1) && free(x + d.0, y + d.1));
+    all.into_iter().find(|p| roomy(p.0, p.1)).unwrap_or(middle)
+}
 fn spot_by(r: &Rect, free: impl Fn(i32, i32) -> bool, dice: &mut Dice) -> (i32, i32) {
     let mut off = |long: i32| (f64::from(long) * dice.bell() * 0.1) as i32;
     // on a very wide button one aims at the words in the middle, not at its ends
-    (0..6).map(|_| (r.x + r.w / 2 + off(r.w.min(6 * r.h)), r.y + r.h / 2 + off(r.h))).find(|p| free(p.0, p.1)).unwrap_or((r.x + r.w / 2, r.y + r.h / 2))
+    (0..6).map(|_| (r.x + r.w / 2 + off(r.w.min(6 * r.h)), r.y + r.h / 2 + off(r.h))).find(|p| free(p.0, p.1)).unwrap_or_else(|| near_middle(r, free))
 }
 
 /// How long a button is down in a click, and the pause between the clicks of a double one: that has to stay well under the
@@ -277,6 +288,10 @@ mod tests {
         assert!((0..500).all(|_| (964..=1036).contains(&spot_by(&wide, |_, _| true, &mut dice).0)));
         assert!((0..500).all(|_| spot_by(&r, |x, _| x < 200, &mut dice).0 <= 200));
         assert_eq!(spot_by(&r, |_, _| false, &mut dice), (200, 70));
+        // another control over the middle, with room left beside it; and one that leaves only a rim
+        let beside = |x: i32, y: i32| !(Rect { x: 130, y: 55, w: 140, h: 30 }).has(x, y);
+        for p in [spot_by(&r, beside, &mut dice), near_middle(&r, beside)] { assert!(r.has(p.0, p.1) && beside(p.0, p.1), "{p:?}") }
+        assert_eq!(near_middle(&r, |x, y| !(Rect { x: 103, y: 53, w: 194, h: 34 }).has(x, y)), (200, 70));
         assert_eq!(spot_by(&Rect { x: 5, y: 5, w: 3, h: 3 }, |_, _| true, &mut dice), (6, 6));
     }
     #[test]

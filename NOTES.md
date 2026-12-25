@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.23.0)
+# glowhand: summary and to-do (at 0.23.1)
 
 ## Summary
 
@@ -31,6 +31,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.22.1 | Everything that is used is framed, also what is only seen on the picture, typed into or pressed with a key; `press`, `set` and `fill` find what is scrolled out of view in GTK 3 windows |
 | 0.22.2 | Password boxes and card number fields are known by what they are and refused everywhere; a list in a form is only clicked inside, tells what it offers and is closed again; `hand run --limit` says that it was the limit |
 | 0.23.0 | The pointer goes in a slight bow, presses a button near its middle and holds it as a hand does, a little different each time; `hand browser ADDRESS` clicks the link on the page in front or types the address, in a tab of its own; `page --check` tells whether sites can see that a program drives the browser |
+| 0.23.1 | Long names and texts are never cut without a word: a … marks it, `--full` shows them whole, searches and `wait` go through all of them, and a name can be given back as it is shown |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -64,7 +65,7 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
-Done, not released yet:
+Done in 0.23.1:
 - [x] Text that is too long is never cut without a word (`brief.rs`). `tree`, `look` and `fill` cut names after 50 or 80 characters and gave
       no sign, and a name given back as it was shown was not found. `tree --match`, `wait --text`, `wait --gone` and `click --until` only
       knew the first 200 characters of a text, so words on the screen "did not appear" or were "gone". Now a … stands where something
@@ -73,6 +74,9 @@ Done, not released yet:
 - [x] The same for a note over 300 characters (refused), controls of a web page after the 80th, a tmux pane that has scrolled, lists in
       errors, `runs` after 20, files after the third. Checked and in order: pages over MCP, the guides and descriptions against the
       limits Claude Code documents (4,096 characters for a description, 1,536 for a skill), and pasting 300,000 characters.
+- [x] From the audit of 0.23.0: `page --check` says unknown where the browser does not name its graphics card; the help tells of
+      `--check` and of what `browser ADDRESS` does; a button whose middle another control covers is pressed beside it; a link is
+      pressed in the middle of its line; `fill` writes in a box for a long text whatever its name, as `set` did.
 
 Done in 0.23.0:
 - [x] The pointer goes in a slight bow with a changing pace (`way` in `follow.rs`: a curve through one to three knots, five ways of
