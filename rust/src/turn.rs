@@ -145,15 +145,22 @@ impl Writing {
         if !guest(s, window, self.window, &self.known) { return }
         let start = Instant::now();
         let until = |done: &dyn Fn() -> bool, ms: u128| { while start.elapsed().as_millis() < ms { if done() { return true } sleep(3) } false };
-        if until(&|| !matches!(s.active(), a if a == self.window || a == 0), 300) { s.give_back(self.window); until(&|| s.active() == self.window, 500); }
+        if until(&|| !matches!(s.active(), a if a == self.window || a == 0), 300) { self.returns(s) }
         drop(held);
+    }
+    /// Asks for the keyboard until their window has it. A busy computer takes its time, and what they write waits as long.
+    fn returns(&self, s: &X) {
+        for i in 0..500 {
+            if s.active() == self.window || !s.windows().contains(&self.window) { return }
+            if i % 50 == 0 { s.give_back(self.window) }
+            sleep(3);
+        }
     }
     /// This window has the keyboard now. True when it was taken from them and has been given back.
     fn back(&self, s: &X, window: u32) -> bool {
         if window == 0 || window == self.window || !self.at.is_some_and(|a| a.elapsed() < WRITES) || !guest(s, window, self.window, &self.known) { return false }
         let held = Held::keys(s);
-        s.give_back(self.window);
-        for _ in 0..60 { if s.active() == self.window { break } sleep(3) }
+        self.returns(s);
         drop(held);
         true
     }
