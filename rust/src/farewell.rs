@@ -127,4 +127,5 @@ fn draw(k: &Work, took: f64, tells: &str, button: &str, em: i32) -> R<(Sheet, Re
 }
 
 /// The agent hears that there is a film, so that it can answer "send me that".
-pub fn tell(_: &X) { if dir().join("film").exists() && film::can_be_made() { println!("NOTE the person can keep a film of this job from the card in the corner. When they ask you for it: `hand film`") } }
+pub const KEEP: &str = "NOTE the person can keep a film of this job from the card in the corner. When they ask you for it: `hand film`";
+pub fn tell(_: &X) { if dir().join("film").exists() && film::can_be_made() { println!("{KEEP}") } }

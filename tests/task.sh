@@ -69,11 +69,13 @@ cat > quiet.sh <<'S'
 set -eu
 trap '"$HAND" end' EXIT
 "$HAND" begin >/dev/null
+"$HAND" key --keys Shift_L >/dev/null 2>&1 || true
+sleep 1.5   # long enough for a film of it
 echo "wrote $who"
 S
 $D task add quiet.sh >/dev/null 2>&1
 printf 'Name\nAda\n' > quiet.csv; $D task run quiet-end --table quiet.csv >/dev/null 2>&1; $D task remove quiet-end >/dev/null
-ok "what a script said, not that the glow went off"       'grep -q "^Ada,.*done.*,wrote Ada," "quiet - results.csv" && ! grep -q RELEASED "quiet - results.csv" || { cat quiet.sh "quiet - results.csv"; false; }'
+ok "what a script said, not that the glow went off"       'grep -q "^Ada,.*done.*,wrote Ada," "quiet - results.csv" && ! grep -qE "RELEASED|NOTE" "quiet - results.csv" || { cat quiet.sh "quiet - results.csv"; false; }'
 
 # stopped, cut off, and going on
 rm -f out/calls; printf 'Name\nOne\nSlow\nTwo\n' > slow.csv

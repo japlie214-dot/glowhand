@@ -326,7 +326,8 @@ fn once(t: &Task, answers: &[String], runs: Option<&Path>, loud: bool) -> R<Past
     let text = |k: &str| result.as_ref().and_then(|r| r.get(k)).and_then(J::str).unwrap_or_default().to_string();
     let found = out.iter().filter_map(|l| l.strip_prefix("RESULT ")?.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
     let status = if told { "stopped" } else if code == 0 && text("status") == "done" { "done" } else if code == 0 { "done, not checked" } else { "failed" };
-    let last = |l: &[String]| l.iter().rev().find(|l| !l.starts_with("RESULT ") && !l.starts_with("RELEASED (glow")).cloned().unwrap_or_default();
+    // what glowhand says to an agent at the end is not what the script said
+    let last = |l: &[String]| l.iter().rev().find(|l| !l.starts_with("RESULT ") && !l.starts_with("RELEASED (glow") && !l.starts_with(crate::farewell::KEEP)).cloned().unwrap_or_default();
     let said = match status {
         "failed" if text("why") == "limit" => format!("took longer than {} s", t.limit),
         "failed" if text("why") == "check" => { let e = last(&err); format!("the check at its end did not succeed{}", if e.is_empty() { e } else { format!(": {e}") }) }
