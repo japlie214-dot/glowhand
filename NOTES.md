@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.27.0)
+# glowhand: summary and to-do (at 0.27.1)
 
 ## Summary
 
@@ -36,6 +36,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.25.0 | Saved tasks run by themselves at set times (`hand task at`, or a button in their window), on the second screen; tasks that need no screen do several rows at a time; `page --changes` leaves out time that only passed and can wait for news (`--timeout`), `--match` counts only some lines; a control in a closed menu or out of sight is told as such |
 | 0.26.0 | Esc twice stops everything; password and card boxes are black in pictures and unread in texts; a point from a picture is pressed only while that spot shows the same; `hand sound` writes what an app plays to a file, never the microphone |
 | 0.27.0 | The agent can ask yes or no on the screen, beside what it wants to press (`click --ask`, `hand ask`), and only the person's own mouse can say yes; typing stops when the text cursor goes to another field on the way; paste no longer loses what was copied before on a busy computer |
+| 0.27.1 | A question on the screen can have up to four answers to choose from, one or several, and a last row for a short one of the person's own (`hand ask --choice`, `--many`); its text is larger; it waits 2 minutes, or 5 when they are away |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -43,6 +44,9 @@ Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts sid
 ## To do
 
 Ideas:
+- [ ] Recorder on a busy computer: the file manager did not say in time what was double-clicked, and the name was read off the picture ("words.tx!",
+      marked weak). Asking once more after the click would have helped (`tests/record2.sh`, once in four runs, with the whole suite beside it).
+- [ ] `type` with a menu open sends the letters into the menu, and only says "not verified" (Mousepad, seen by the audit). It should stop before.
 - [ ] `page ADDRESS` in Firefox: it has no tabs out of sight, so it is refused there (`NO_HIDDEN_TAB`). Low priority (the user, 26 Dec 2026).
 - [ ] The recorder at double size (as on the person's screen): it looks at 340 by 140 dots round a click, which hold half as many words
       there, so "Water plants" is kept as "Water" (marked weak, with the point as a way out). `record.sh` and `record3.sh` fail in
@@ -68,6 +72,12 @@ Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.27.1:
+- [x] `hand ask --choice`, `--many` (`ask.rs`, `typed.rs`): a form with up to four answers and a last row for one of their own. The window takes the
+      keyboard only when that row is clicked, and gives it back. libxkbcommon reads the keys in the layout in use, with AltGr and dead keys;
+      without that library there is no such row. How long it waits goes by the idle time of the person's own devices (`idle`, from the X server's
+      DEVICEIDLETIME counters, without the XTEST ones), which `doctor` shows; `exec` stops its clock meanwhile (`waiting_in`). An input method (Japanese, say) does not work in it: paste, or answer in the chat.
 
 Done in 0.27.0:
 - [x] `hand ask`, `click --ask`, `key --ask` (`ask.rs`): the window takes no focus and hears Esc through raw events. A yes counts only from a
