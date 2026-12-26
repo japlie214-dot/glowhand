@@ -240,10 +240,16 @@ fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std:
     reaper(&format!("+{group}"));
     let (start, begun) = (std::time::Instant::now(), std::time::SystemTime::now());
     let mut halted = false;
+    // the time in which the person is asked something is theirs, and does not count
+    let (mut limit_now, mut looked) = (limit, std::time::Instant::now());
     let status = loop {
         if let Some(status) = child.try_wait()? { break Some(status) }
         halted = crate::glow::stopped_since(begun);
-        if halted || start.elapsed().as_millis() as u64 >= limit || cancelled(request) { break None }
+        if halted || start.elapsed().as_millis() as u64 >= limit_now || cancelled(request) { break None }
+        if looked.elapsed().as_millis() >= 250 {
+            if crate::ask::waiting_in(group) { limit_now += looked.elapsed().as_millis() as u64 }
+            looked = std::time::Instant::now();
+        }
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
     if status.is_none() {

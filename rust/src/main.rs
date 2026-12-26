@@ -1,5 +1,6 @@
 mod a11y;
 mod ask;
+mod typed;
 mod brief;
 mod clip;
 mod unseen;
@@ -85,7 +86,11 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   text    [--id ID] [--region x,y,w,h] [--match T] [--lang eng]
                                        read text off the screen (needs tesseract): for what `tree` cannot see
   ask     --text \"QUESTION\" [--timeout S]   yes or no from the person, in a small window on their screen: YES, or an error when they
-                                       say no or do not answer within 60 s. Only their own mouse can press Yes
+                                       say no or do not answer. Only their own mouse can press Yes. Without --timeout a question
+                                       waits 2 minutes, or 5 when they have not touched mouse or keyboard for 2 minutes
+  ask     --text \"QUESTION\" --choice \"LABEL (Recommended)=WHAT IT MEANS\" --choice \"LABEL=...\" [--many]   two to four answers to choose from,
+                                       and a last row for a short one of their own: ANSWER A \"LABEL\", or ANSWER in their own words: \"...\".
+                                       --many: boxes to tick, for several answers
   click|key ... --ask \"QUESTION\"        the same beside what is to be pressed, which is then pressed only after a yes
   sound                                which apps play sound now
   sound   --record SECONDS [--app A | --id ID] [--timeout S] [--out F.wav]
@@ -141,7 +146,7 @@ A window may be given as --title TEXT instead of --id: part of its title, or its
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
-    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
+    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
@@ -150,7 +155,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
 
 /// Options that stand alone, without a value.
-const FLAGS: &[&str] = &["double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check", "numbered"];
+const FLAGS: &[&str] = &["many", "double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check", "numbered"];
 
 /// The line that was probably meant when words stand without an option: all of them as one text, under the option such words
 /// are for. Only a line that is accepted is given, so it is tried here first.
@@ -199,7 +204,7 @@ impl Args {
             if FLAGS.contains(&k) { opt.insert(k.into(), String::new()); i += 1; continue }
             let val = v.get(i + 1).ok_or_else(|| usage(Fail::new("MISSING_VALUE", format!("--{k} needs a value"))))?;
             // --mark may be given several times
-            if k == "mark" || k == "field" || k == "name" && cmd == "look" { opt.entry(k.into()).and_modify(|v: &mut String| { v.push('\u{1f}'); v.push_str(val) }).or_insert_with(|| val.clone()); }
+            if k == "mark" || k == "field" || k == "choice" || k == "name" && cmd == "look" { opt.entry(k.into()).and_modify(|v: &mut String| { v.push('\u{1f}'); v.push_str(val) }).or_insert_with(|| val.clone()); }
             else { opt.insert(k.into(), val.clone()); }
             i += 2;
         }
@@ -1845,9 +1850,10 @@ fn agreed(s: &X, w: u32, (px, py): (i32, i32), question: &str) -> R<()> {
     let part = Rect { x: px - 40, y: py - 24, w: 80, h: 48 };
     let photo = || quietly(|| s.picture(part, None)).ok().map(|(r, p)| (r, spot::keep(&p)));
     let before = photo();
-    let framed = glow::frame_for(&near, u128::from(ask::SECONDS) * 1000 + 2000);
+    let seconds = ask::patience(s);
+    let framed = glow::frame_for(&near, u128::from(seconds) * 1000 + 2000);
     let what = if framed { what } else { what.replace("the framed place", &format!("a place at {px},{py}")) };
-    let r = ask::question(s, &format!("The agent wants to press {what} in {:?}", brief::name(&s.title(w), 60)), question, Some(near), ask::SECONDS);
+    let r = ask::question(s, &format!("The agent wants to press {what} in {:?}", brief::name(&s.title(w), 60)), question, Some(near), seconds);
     glow::unframe();
     r?;
     println!("YES the person agreed");
@@ -2179,6 +2185,7 @@ fn doctor(json: bool) -> R<()> {
     let (w, h) = s.screen_size();
     say("ok", format!("glowhand {}", env!("CARGO_PKG_VERSION")));
     say("ok", format!("X11 display {w}x{h}"));
+    if let Some(i) = ask::idle(&s) { say("ok", format!("the person's own mouse and keyboard were last used {} s ago; a question waits {} s", i.as_secs(), ask::patience(&s))) }
     say("ok", format!("on {}{}{}", std::env::var("DISPLAY").unwrap_or_default(), if screen::private() { ", the second screen" } else { "" },
         if std::env::var_os("HAND_SESSION_FOUND").is_some() { ", taken from the running Xfce session as none was given" } else { "" }));
     use x11rb::connection::RequestConnection;
@@ -2318,7 +2325,15 @@ fn dispatch(a: &Args) -> R<()> {
         }
         "ask" => {
             let _turn = glow::input_lock()?;
-            ask::question(&X::open()?, "The agent asks:", a.need("text")?, None, if a.get("timeout").is_some() { a.num("timeout")?.clamp(5, 600) as u64 } else { ask::SECONDS })?;
+            let s = X::open()?;
+            let seconds = if a.get("timeout").is_some() { a.num("timeout")?.clamp(5, ask::LONGEST_WAIT as i32) as u64 } else { ask::patience(&s) };
+            if let Some(given) = a.get("choice") {
+                let all = ask::choices(given)?;
+                println!("{}", ask::choose(&s, a.need("text")?, &all, a.get("many").is_some(), seconds)?);
+                return Ok(());
+            }
+            if a.get("many").is_some() { return Err(Fail::new("MISSING_OPTION", "--many goes with --choice; nothing was asked").next("give two to four of --choice \"Label=what it means\"")) }
+            ask::question(&s, "The agent asks:", a.need("text")?, None, seconds)?;
             println!("YES the person agreed, to this one thing");
             return Ok(());
         }
@@ -2579,7 +2594,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             s.focus(w)?;
             if let Some(q) = a.get("ask") {
                 let keys = a.need("keys")?.split_whitespace().map(masked).collect::<Vec<_>>().join(" ");
-                ask::question(s, &format!("The agent wants to press {keys} in {:?}", brief::name(&s.title(w), 60)), q, None, ask::SECONDS)?;
+                ask::question(s, &format!("The agent wants to press {keys} in {:?}", brief::name(&s.title(w), 60)), q, None, ask::patience(s))?;
                 println!("YES the person agreed");
                 s.focus(w)?;
             }
@@ -2834,8 +2849,8 @@ fn main() {
             // nothing may hang for ever; long texts and long waits get longer
             let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0) + a.get("record").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0).min(3600);
             let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
-            let extra = extra + if a.get("ask").is_some() || a.cmd == "ask" { 90 } else { 0 };
-            unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "ask" { 700 } else { 300 })) };
+            let extra = if a.cmd == "ask" || a.get("ask").is_some() { 700 } else { extra };
+            unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "ask" || a.get("ask").is_some() { 700 } else { 300 })) };
             acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); }

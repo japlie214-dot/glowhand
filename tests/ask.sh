@@ -4,7 +4,7 @@
 export HAND_PACE=quick
 says(){ local w; for w in "$@"; do [[ $out == *"$w"* ]] || { echo "without: $w"; echo "$out" | head -30; return 1; }; done; }
 box(){ local i; Q=; for i in $(seq 60); do Q=$(xdotool search --onlyvisible --name '^glowhand-question$' 2>/dev/null | head -1); [ -n "$Q" ] && break; sleep 0.1; done; [ -n "$Q" ] || return 1; eval "$(xdotool getwindowgeometry --shell "$Q")"; }
-em=$(( $(xdotool getdisplaygeometry | cut -d' ' -f1) / 110 )); [ $em -ge 14 ] || em=14; [ $em -le 30 ] || em=30
+read -r sw sh < <(xdotool getdisplaygeometry); em=$((sw / 80 < sh / 48 ? sw / 80 : sh / 48)); [ $em -ge 14 ] || em=14; [ $em -le 44 ] || em=44
 to_yes(){ xdotool mousemove $((X + WIDTH - 5 * em)) $((Y + HEIGHT - 2 * em)); }
 to_no(){ xdotool mousemove $((X + WIDTH - 14 * em)) $((Y + HEIGHT - 2 * em)); }
 person(){ /usr/bin/python3 "$here/mouse.py" "$@"; }
