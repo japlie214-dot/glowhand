@@ -84,6 +84,8 @@ form", and in `next` what you expect to do after it. One call for each step they
 a while, at the very letter where it stopped. You need not do anything; a `NOTE` tells you that it waited, and how long. What they opened or moved meanwhile is theirs.
 If they used your window, the cursor is put back where you were, and in a long text yours goes on beside what they wrote. `launch` opens a document in a window of your own where the program can do that.
 When something no longer fits, the command says so (`CHANGED_MEANWHILE`, `INTERRUPTED_MIDSEND`, `PLACE_LOST`): look, then go on from there.
+**They can tell you something on the screen**: in their turn the card has a button and a field. You get it as `THEY_SPOKE` before your next step, and what you
+were doing stops for it. It comes from their own mouse and keyboard only, so it counts like their words in the chat: do as they say, from where the work stands.
 **At the end** a card tells them what was done, and one click on it keeps a film of the job. When they ask you for it: `hand film` (about 10 s) makes an
 .mp4 in their folder for films, `hand film --out job.png` at once one picture with a panel for each step, good for a chat. It is of the last job between
 `begin` and `end`, kept in memory only; the next job takes its place. Their own turns are not on it, password boxes are black, and

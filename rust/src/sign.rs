@@ -136,8 +136,10 @@ impl Work {
     }
     pub fn write(&self) { let _ = std::fs::create_dir_all(dir()); let tmp = dir().join(format!("work.{}", std::process::id())); if std::fs::write(&tmp, self.text()).is_ok() { let _ = std::fs::rename(tmp, Work::file()); } }
     pub fn forget() { let _ = std::fs::remove_file(Work::file()); }
-    fn is_empty(&self) -> bool { self.job.is_empty() && self.now.is_empty() && self.done.is_empty() && self.next.is_empty() }
+    pub fn is_empty(&self) -> bool { self.job.is_empty() && self.now.is_empty() && self.done.is_empty() && self.next.is_empty() }
 }
+/// How a line on the card begins that holds what the person told the agent.
+pub const SAID: &str = "You said: ";
 /// One line, not too long, for the person to read.
 pub fn line(t: &str) -> String {
     let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -147,7 +149,11 @@ pub fn line(t: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() + if t.chars().count() > 90 { "…" } else { "" }
 }
 
-fn card(k: &Work, em: i32, hint: &str) -> R<Sheet> {
+/// What the person can press on the card while the computer is theirs.
+const TELL: &str = "Tell the agent something";
+
+/// The card, and where on it the button is, if it has one.
+fn card(k: &Work, em: i32, hint: &str, tell: bool) -> R<(Sheet, Option<Rect>)> {
     let (pad, wrap, small) = (em, 21 * em, f64::from(em) * 0.8);
     let size = f64::from(em) * 0.92;
     // what stands before a line, the line, and the room above it
@@ -157,15 +163,26 @@ fn card(k: &Work, em: i32, hint: &str) -> R<Sheet> {
     for (well, d) in k.done.iter().skip(k.done.len().saturating_sub(SHOWN)) { rows.push((if *well { "tick" } else { "cross" }, PALE, w(d, size, false, PALE)?, em / 3)); }
     if !k.now.is_empty() { rows.push(("now", BRIGHT, w(&k.now, size, true, WHITE)?, em / 3)); }
     for n in &k.next { rows.push(("next", PALE, w(n, size, false, PALE)?, em / 3)); }
+    if crate::said::waits() { rows.push(("next", PALE, w("What you said is read first", size, false, PALE)?, em / 3)); }
+    let words = if tell { Some(mark::words(TELL, size, wrap, true, BLUE, WHITE)?) } else { None };
+    let room = words.as_ref().map_or(0, |b| b.h + em * 3 / 2);
     rows.push(("", PALE, w(hint, small, false, PALE)?, em * 2 / 3));
     let lead = em * 3 / 2;
     let left = |mark: &str| if mark.is_empty() { 0 } else { lead };
     let wide = rows.iter().map(|r| r.2.w + left(r.0)).max().unwrap_or(1).max(15 * em);
-    let high: i32 = rows.iter().map(|r| r.2.h + r.3).sum();
+    let high: i32 = rows.iter().map(|r| r.2.h + r.3).sum::<i32>() + room;
     let mut s = Sheet::new(wide + 2 * pad, high + 2 * pad * 4 / 5);
     s.panel(em);
     let mut y = pad * 4 / 5;
-    for (mark, ink, t, above) in &rows {
+    let (mut at, end) = (None, rows.len() - 1);
+    for (n, (mark, ink, t, above)) in rows.iter().enumerate() {
+        if let (true, Some(b)) = (n == end, &words) {
+            let r = Rect { x: pad, y: y + em * 2 / 3, w: wide, h: b.h + em * 3 / 4 };
+            s.plate(&r, [em / 2; 4], BLUE, 1.0);
+            s.words(b, r.x + (r.w - b.w) / 2, r.y + (r.h - b.h) / 2);
+            y = r.y + r.h;
+            at = Some(r);
+        }
         y += above;
         let (mx, my, e) = (f64::from(pad), f64::from(y) + size * 0.22, size);
         let thick = e * 0.13;
@@ -178,7 +195,7 @@ fn card(k: &Work, em: i32, hint: &str) -> R<Sheet> {
         s.words(t, pad + left(mark), y);
         y += t.h;
     }
-    Ok(s)
+    Ok((s, at))
 }
 
 /// The first and the last picture of a film: the job in large letters; at the end what was done as well, and how long it took.
@@ -290,30 +307,40 @@ pub fn words(doing: &str, field: &str, for_s: u64) -> String {
 }
 
 #[derive(Default)]
-pub struct Signs { tag: Plate, arrow: Plate, card: Plate, corner: Option<(u32, usize)>, held: Option<(i32, i32)>, points: bool }
+pub struct Signs { tag: Plate, arrow: Plate, card: Plate, corner: Option<(u32, usize)>, held: Option<(i32, i32)>, points: bool, button: Option<Rect> }
 impl Signs {
     /// All of it, as it should be now. Called a few times a second, and more often while the pointer moves.
     pub fn show(&mut self, k: &Kit, turn: Turn, monitor: &Rect, hint: &str) {
         let em = em(monitor);
         let work = Work::read();
-        if turn == Turn::Nobody { self.gone(k); return }
+        if turn == Turn::Nobody { self.gone(k); crate::turn::button(None); return }
         if work.is_empty() { self.card.gone(k) } else {
             let corner = self.corner(k, monitor);
-            let _ = self.card.put(k, work.text() + hint, || card(&work, em, hint), |w, h| {
+            // in their turn it has a button, which is the one part of it that takes a click
+            let tell = matches!(turn, Turn::Theirs(_)) && !crate::ask::open();
+            let mut button = None;
+            let _ = self.card.put(k, format!("{}{hint}{tell}{}", work.text(), crate::said::waits()), || card(&work, em, hint, tell).map(|(s, b)| { button = Some(b); s }), |w, h| {
                 let (v, gap) = (k.s.workarea(), em * 3 / 2);
                 let (l, r) = (v.x.max(monitor.x) + gap, (v.x + v.w).min(monitor.x + monitor.w) - gap - w);
                 let (t, b) = (v.y.max(monitor.y) + gap, (v.y + v.h).min(monitor.y + monitor.h) - gap - h);
                 [(r, b), (l, b), (r, t), (l, t)][corner]
             });
+            if let (Some(b), Some(w)) = (button, self.card.win) {
+                self.button = b;
+                if let Some(r) = &b { let _ = k.s.c.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, w, 0, 0, &[Rectangle { x: r.x as i16, y: r.y as i16, width: r.w as u16, height: r.h as u16 }]); }
+            }
             self.card.raise(k);
         }
+        let at = self.card.at;
+        crate::turn::button(self.button.filter(|_| self.card.win.is_some()).map(|r| (Rect { x: at.0 + r.x, y: at.1 + r.y, w: r.w, h: r.h }, Rect { x: at.0, y: at.1, w: self.card.size.0, h: self.card.size.1 })));
         let read = |n: &str| std::fs::read_to_string(dir().join(n)).unwrap_or_default();
         let age = |n: &str| std::fs::metadata(dir().join(n)).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
         let (doing, why) = (read("doing"), read("why"));
         let busy = match (age("doing"), age("idle")) { (Some(d), Some(i)) => d < i, (Some(_), None) => true, _ => false };
         let (text, ground) = match turn {
             Turn::Theirs(_) => ("I wait here".to_string(), GREY),
-            _ if !why.is_empty() => (why, AMBER),
+            // that they were heard is no trouble
+            _ if !why.is_empty() => { let ink = if why.starts_with(crate::error::HEARD) { BLUE } else { AMBER }; (why, ink) }
             // between two commands the agent reads what came of the last one, and decides
             _ if !busy && age("idle").is_some_and(|i| i.as_millis() > 900) || doing == glow::IN_CONTROL => ("Thinking".to_string(), BLUE),
             _ => (words(&doing, &read("field"), age("doing").map_or(0, |a| a.as_secs())), BLUE),

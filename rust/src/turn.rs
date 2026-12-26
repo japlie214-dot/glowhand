@@ -82,6 +82,11 @@ pub fn clock() -> Option<Duration> {
 static SIGN: Mutex<Option<Rect>> = Mutex::new(None);
 pub fn sign(at: Option<Rect>) { *SIGN.lock().unwrap_or_else(|e| e.into_inner()) = at }
 
+/// Where the button is with which they can tell the agent something.
+/// It, and the card it is on.
+static BUTTON: Mutex<Option<(Rect, Rect)>> = Mutex::new(None);
+pub fn button(at: Option<(Rect, Rect)>) { *BUTTON.lock().unwrap_or_else(|e| e.into_inner()) = at }
+
 /// Runs beside the glow for as long as it is there.
 pub fn watch() -> R<()> {
     let s = X::open()?;
@@ -117,6 +122,7 @@ pub fn watch() -> R<()> {
         let button = matches!(e, Event::XinputRawButtonPress(_));
         let at = if button { s.pointer_at() } else { None };
         if let (Some(r), Some(p)) = (*SIGN.lock().unwrap_or_else(|e| e.into_inner()), at) { if r.has(p.0, p.1) { over(); continue } }
+        if let (Some((r, card)), Some(p)) = (*BUTTON.lock().unwrap_or_else(|e| e.into_inner()), at) { if r.has(p.0, p.1) { touched(true, 0); crate::said::open(&card); continue } }
         // first the turn, then the question in which window it was, which takes a moment
         touched(true, 0);
         touched(true, match at { Some((px, py)) => s.window_at(px, py).unwrap_or(0), None => s.active() });
@@ -189,7 +195,8 @@ pub fn give_way() -> R<bool> {
     let _ = std::fs::write(dir().join(WAITING), std::process::id().to_string());
     let mut stamped = None::<Instant>;
     let r = loop {
-        if !theirs() { break Ok(true) }
+        // they told the agent something: it hears that before it goes on
+        if !theirs() { break crate::said::heard(true).map(|()| true) }
         if start.elapsed() > LONGEST {
             break Err(Fail::new("PERSON_BUSY", format!("the person has been using the computer for {} minutes, so this was not done", LONGEST.as_secs() / 60))
                 .next("ask in the chat when it suits them, or work on the second screen: `hand screen -- COMMAND`"))
@@ -213,7 +220,7 @@ pub fn give_way() -> R<bool> {
 pub fn used_since(w: u32, t: SystemTime) -> bool { std::fs::metadata(dir().join(format!("touched-{w}"))).and_then(|m| m.modified()).is_ok_and(|m| m >= t) }
 
 /// When control is taken anew, what was before is over.
-pub fn begin() { let _ = std::fs::remove_file(dir().join(OWN)); }
+pub fn begin() { crate::said::forget(); let _ = std::fs::remove_file(dir().join(OWN)); }
 /// At the end: the window they worked in meanwhile, if it is still there.
 pub fn own(s: &X) -> Option<u32> {
     let w = std::fs::read_to_string(dir().join(OWN)).ok()?.trim().parse().ok()?;

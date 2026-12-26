@@ -33,7 +33,14 @@ def stopped():
     time.sleep(0.5); size = os.path.getsize(mark); time.sleep(0.5)
     return size > 0 and os.path.getsize(mark) == size
 
-if case == "cancel":
+if case == "together":
+    # two steps sent off at once, as many agents do: argv has the two commands. What each answered is printed
+    run(1, sys.argv[3]); run(2, sys.argv[4])
+    for _ in range(2): r = recv(60); print(f"=== {r['id']}"); print(r["result"]["content"][0]["text"])
+    # they have read it now, and send the next one
+    time.sleep(1); print("=== 3"); print(reply(3, sys.argv[4])[0]["text"])
+
+elif case == "cancel":
     run(1, ticking); run(2, "echo never >> %s.queued" % mark); time.sleep(0.5)
     send("ping", 3)
     assert recv(2)["id"] == 3, "no ping while busy"

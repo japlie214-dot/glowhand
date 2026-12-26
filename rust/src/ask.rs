@@ -172,6 +172,10 @@ fn yes_no(who: &str, text: &str, now: &Now, em: i32, widest: i32) -> R<View> {
 }
 
 /// The question with a row for each answer, the last one for an answer of their own. With `many` the rows have boxes to tick.
+/// What kind of question it is. `Tell` is none: they want to say something themselves.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind { YesNo, Choose, Tell }
+
 fn form(who: &str, text: &str, all: &[Choice], many: bool, now: &Now, em: i32, widest: i32) -> R<View> {
     let w = (34 * em).min(widest);
     let pad = em * 5 / 4;
@@ -181,7 +185,8 @@ fn form(who: &str, text: &str, all: &[Choice], many: bool, now: &Now, em: i32, w
     let who = mark::words(who, size(0.85), w - 3 * pad - tile, false, GROUND, PALE)?;
     let text = mark::words(text, size(1.1), w - 2 * pad, true, GROUND, WHITE)?;
     let mut y = pad + who.h + em / 2 + text.h + em * 3 / 4;
-    let (tx, tw) = (pad + tile + em, w - 2 * pad - tile - em);
+    let tells = all.is_empty();
+    let (tx, tw) = if tells { (pad, w - 2 * pad) } else { (pad + tile + em, w - 2 * pad - tile - em) };
     let mut rows = vec![];
     for (i, c) in all.iter().enumerate() {
         let ground = if now.over == Some(Spot::Choice(i)) { OVER } else { GROUND };
@@ -199,7 +204,7 @@ fn form(who: &str, text: &str, all: &[Choice], many: bool, now: &Now, em: i32, w
     let field = now.written.is_some().then(|| Rect { x: tx, y: y + em / 2, w: if many { tw } else { tw - send_w - em / 2 }, h: tile });
     if let Some(f) = &field { y = f.y + f.h; }
     let foot_w = if many { w - 3 * pad - send_w } else { w - 2 * pad };
-    let foot = mark::words(&format!("Esc closes this. Without an answer it closes in {} s, and the agent asks in the chat.", now.left), size(0.75), foot_w, false, GROUND, PALE)?;
+    let foot = mark::words(&if tells { "Enter sends it. The agent reads it before it does anything else. Esc closes this.".to_string() } else { format!("Esc closes this. Without an answer it closes in {} s, and the agent asks in the chat.", now.left) }, size(0.75), foot_w, false, GROUND, PALE)?;
     let foot_h = if many { foot.h.max(tile) } else { foot.h };
     let h = y + em * 3 / 4 + foot_h + pad * 3 / 4;
     let mut c = Card::new(w, h, line, em * 3 / 4);
@@ -225,10 +230,10 @@ fn form(who: &str, text: &str, all: &[Choice], many: bool, now: &Now, em: i32, w
     let written = now.written.as_deref().unwrap_or_default();
     let own = !written.trim().is_empty();
     if let Some(f) = field {
-        c.sign(&Rect { x: pad, y: f.y, w: tile, h: tile }, em, line, many.then_some(own), all.len(), GROUND)?;
+        if !tells { c.sign(&Rect { x: pad, y: f.y, w: tile, h: tile }, em, line, many.then_some(own), all.len(), GROUND)?; }
         c.fill(&f, em / 2, if now.writing { EDGE } else if now.over == Some(Spot::Field) { PALE } else { TILE });
         c.fill(&Rect { x: f.x + line, y: f.y + line, w: f.w - 2 * line, h: f.h - 2 * line }, em / 2 - line, GROUND);
-        let (say, ink) = if now.writing { (format!("{written}|"), WHITE) } else if own { (written.to_string(), WHITE) } else { ("Something else".into(), PALE) };
+        let (say, ink) = if now.writing { (format!("{written}|"), WHITE) } else if own { (written.to_string(), WHITE) } else { (if tells { "Not there, here / make it Thursday / stop after this" } else { "Something else" }.into(), PALE) };
         // on one line; of a longer answer the end is seen, where they write
         let t = mark::words(&say, size(0.95), 200 * em, false, GROUND, ink)?;
         c.put_part(&t, f.x + em / 2, f.y + (f.h - t.h) / 2, (t.w - (f.w - em)).max(0));
@@ -283,13 +288,23 @@ fn ask(s: &X, who: &str, text: &str, all: (&[Choice], bool), near: Option<Rect>,
     let was = glow::said();
     glow::doing("The agent waits for your answer");
     let _ = std::fs::write(glow::dir().join(ASKING), std::process::id().to_string());
-    let r = put(s, who, &text, all, near, seconds);
+    let r = put(s, who, &text, all, near, seconds, if all.0.is_empty() { Kind::YesNo } else { Kind::Choose });
     let _ = std::fs::remove_file(glow::dir().join(ASKING));
     glow::doing(&was);
     r
 }
 
-fn put(s: &X, who: &str, text: &str, (all, many): (&[Choice], bool), near: Option<Rect>, seconds: u64) -> R<Answer> {
+/// What the person wants to tell the agent, if they send anything. They have pressed for it, so the field has the keyboard at once.
+pub fn tell(s: &X, near: Rect) -> R<Option<String>> {
+    match put(s, "To the agent", "What should it know?", (&[], false), Some(near), AWAY, Kind::Tell) {
+        Ok(Answer::Chosen(_, t)) => Ok(t),
+        Ok(_) => Ok(None),
+        Err(e) if e.code == "NO_ANSWER" => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn put(s: &X, who: &str, text: &str, (all, many): (&[Choice], bool), near: Option<Rect>, seconds: u64, kind: Kind) -> R<Answer> {
     let c = &s.c;
     let doing = "showing the question";
     x(x(c.xinput_xi_query_version(2, 2), doing)?.reply(), doing)?;
@@ -304,9 +319,9 @@ fn put(s: &X, who: &str, text: &str, (all, many): (&[Choice], bool), near: Optio
         .unwrap_or(Rect { x: 0, y: 0, w: sw, h: sh });
     // as large as the text of an app at the size this screen is used at, and always whole on it
     let mut em = (monitor.w / 80).min(monitor.h / 48).clamp(14, 44);
-    let reader = if all.is_empty() { None } else { Reader::new(s) };
+    let reader = if kind == Kind::YesNo { None } else { Reader::new(s) };
     let mut now = Now { left: seconds, over: None, ticked: vec![false; all.len()], written: reader.as_ref().map(|_| String::new()), writing: false };
-    let sized = |now: &Now, em: i32| if all.is_empty() { yes_no(who, text, now, em, monitor.w - 2 * em) } else { form(who, text, all, many, now, em, monitor.w - 2 * em) };
+    let sized = |now: &Now, em: i32| if kind == Kind::YesNo { yes_no(who, text, now, em, monitor.w - 2 * em) } else { form(who, text, all, many, now, em, monitor.w - 2 * em) };
     // what they have ticked and written, once there is something
     let given = |now: &Now| {
         let which: Vec<usize> = (0..now.ticked.len()).filter(|i| now.ticked[*i]).collect();
@@ -337,6 +352,13 @@ fn put(s: &X, who: &str, text: &str, (all, many): (&[Choice], bool), near: Optio
     let (mut shown, mut looked): (Option<Now>, Instant) = (None, start);
     let (mut pressed, mut by_program, mut had) = (None, false, None);
     let glowing = glow::held() || glow::running("until");
+    if kind == Kind::Tell {
+        had = c.get_input_focus().ok().and_then(|r| r.reply().ok()).map(|f| f.focus);
+        let _ = c.set_input_focus(InputFocus::POINTER_ROOT, win, x11rb::CURRENT_TIME);
+        now.writing = true;
+        // it is there when it is seen
+        for _ in 0..10 { if c.get_input_focus().ok().and_then(|r| r.reply().ok()).is_some_and(|f| f.focus == win) { break } let _ = c.set_input_focus(InputFocus::POINTER_ROOT, win, x11rb::CURRENT_TIME); sleep(20); }
+    }
     let answer = loop {
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() { break None }

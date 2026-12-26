@@ -18,6 +18,7 @@ impl Fail {
     pub fn next(mut self, s: impl Into<String>) -> Fail { self.next.push(s.into()); self }
 }
 
+pub const HEARD: &str = "Heard you";
 impl Fail {
     /// The same for the person who looks on: what is in the way, in a few plain words.
     pub fn plainly(&self) -> String {
@@ -32,6 +33,7 @@ impl Fail {
             "WAIT_TIMEOUT" => "That took too long; looking what is there".into(),
             "PASSWORD_FIELD" | "PASSWORD_PROMPT" | "SECRET_FIELD" | "CARD_FIELD" => "This is for a password or a card number: yours to type".into(),
             "REFUSED" => "This is yours to decide".into(),
+            "THEY_SPOKE" => format!("{HEARD}; thinking again"),
             "DECLINED" => "You said no; this is not done".into(),
             "NO_ANSWER" => "No answer; this is not done".into(),
             "CHANGED_MEANWHILE" | "PICTURE_OUTDATED" | "STALE_INDEX" | "CONTROL_MOVING" => "This looks different now; looking again".into(),

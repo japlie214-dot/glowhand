@@ -266,6 +266,7 @@ fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std:
     }
     let group = child.id() as i32;
     reaper(&format!("+{group}"));
+    crate::said::begun(group);
     let (start, begun) = (std::time::Instant::now(), std::time::SystemTime::now());
     let mut halted = false;
     // the time in which the person is asked something is theirs, and does not count
@@ -285,6 +286,7 @@ fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std:
         let _ = child.wait();
     }
     reaper(&format!("-{group}"));
+    crate::said::answered(group);
     let text = String::from_utf8_lossy(&std::fs::read(&out)?).into_owned();
     let _ = std::fs::remove_file(&out);
     let code = status.map(|s| s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)));
@@ -299,6 +301,8 @@ fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std:
         Some(0) => if shown.is_empty() { shown = "(no output)".into() },
         Some(c) => shown += &format!("\nExit code {c}"),
     }
+    // said while the last command ran, or while there was none: it comes with this answer and does not wait for the next one
+    if status.is_some() { if let Err(e) = crate::said::unread() { shown += &format!("\n{e}") } }
     let mut items = vec![text_item(shown.trim_start_matches('\n'))];
     for png in pictures.iter().take(PICTURES).filter_map(|p| std::fs::read(p).ok()).filter(|d| d.starts_with(b"\x89PNG")) {
         items.push(format!(r#"{{"type":"image","mimeType":"image/png","data":"{}"}}"#, base64(&png)));

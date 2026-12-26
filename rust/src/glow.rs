@@ -497,6 +497,7 @@ pub fn run() -> R<()> {
         let warming = dir().join("waiting").exists();
         let left = deadline() - now();
         // while it is their turn the blue edge, which means hands off, is away
+        if crate::said::sent() { crate::turn::over() }
         let theirs = if stopped() { crate::turn::over(); None } else { crate::turn::clock().filter(|_| !crate::ask::open() && (!dir().join("ended").exists() || crate::turn::waited_for())) };
         let cooling = !warming && theirs.is_none() && left <= LINGER;
         // a label near the top saying what the agent is doing

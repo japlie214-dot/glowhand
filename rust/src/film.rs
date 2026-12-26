@@ -195,8 +195,8 @@ pub fn watch(m: Rect) -> R<()> {
         if glow::picture_being_taken() || crate::turn::theirs() { continue }
         let all = layout(&s);
         if let Some(f) = changed(screen, &mut was, m.w, m.h) { tell(r, &mut told, b'L', all); r.put(b'F', &f); }
-        // it may take a tenth of the time at most, on a slow computer as well
-        next = began + (began.elapsed() * 10).max(Duration::from_millis(100));
+        // it takes a tenth of the time at most; on a computer so busy that this means seconds, the film goes before that
+        next = began + (began.elapsed() * 10).clamp(Duration::from_millis(100), Duration::from_millis(800));
     }
 }
 
@@ -236,6 +236,16 @@ impl Take {
         self.of(b'E').last().map(|e| e.0).filter(|e| *e >= seen).unwrap_or(last)
     }
     fn work(&self) -> Work { Work::from(&self.of(b'W').last().map(|w| String::from_utf8_lossy(w.1).into_owned()).unwrap_or_default()) }
+    /// What the person told the agent, and when it was heard.
+    fn told(&self) -> Vec<(f64, String)> {
+        let (mut all, mut had) = (vec![], 0);
+        for (t, w) in self.of(b'W') {
+            let said: Vec<String> = Work::from(&String::from_utf8_lossy(w)).done.iter().filter_map(|d| d.1.strip_prefix(sign::SAID)).map(|t| format!("The person says: \u{201c}{t}\u{201d}")).collect();
+            all.extend(said.iter().skip(had).map(|s| (f64::from(t) / 1000.0, s.clone())));
+            had = said.len();
+        }
+        all
+    }
     fn text_at(&self, kind: u8, t: u32) -> String { self.of(kind).take_while(|e| e.0 <= t).last().map(|e| String::from_utf8_lossy(e.1).into_owned()).unwrap_or_default() }
 }
 
@@ -547,6 +557,8 @@ pub fn make(out: &Path) -> R<(f64, f64)> {
     let views = camera(&k, &clock, |i| i < before + 20 || i + 25 > before + film);
     let first = sign::poster(&work.job, None, em, size.0)?;
     let last = sign::poster(&work.job, Some((&work, &if took >= 5.0 { format!("{} of work. The waits are cut short here", spell(took)) } else { spell(took) })), em, size.0)?;
+    // what they said stands where their turn is on the film
+    let told: Vec<(usize, Sheet)> = k.told().into_iter().filter_map(|(t, s)| Some((pieces.iter().rposition(|p| p.pace == Pace::Away && p.from <= t)?, sign::caption(&s, em * 5 / 4, sign::BLUE).ok()?))).collect();
     let away = [(b"theirs", "The person takes the mouse. The agent waits, then goes on"), (b"asked\0", "The agent asks first, and waits for the answer")]
         .map(|(k, t)| (k, sign::caption(t, em * 5 / 4, sign::BLUE)));
     let mut said: (String, Option<Sheet>, f64) = (String::new(), None, 0.0);
@@ -580,12 +592,16 @@ pub fn make(out: &Path) -> R<(f64, f64)> {
         let step = steps.iter().rev().find(|s| s.0 <= t).map(|s| s.1.clone()).unwrap_or_default();
         if step != said.0 { said = (step.clone(), sign::caption(&step, em * 5 / 4, sign::GROUND).ok().filter(|_| !step.is_empty()), secs); }
         let near = ease(1.0 - views[i].w / f64::from(k.m.w), 0.3);
+        // nor where the card itself comes into sight, in its corner
+        let (w, h, v) = (f64::from(k.m.w), f64::from(k.m.h), &views[i]);
+        let near = near * (1.0 - ((v.x + v.w / 2.0 - w * 0.86) / (w * 0.04)).min((v.y + v.w * h / w / 2.0 - h * 0.88) / (h * 0.04)).clamp(0.0, 1.0));
         if let (Some(s), Some((_, n, _))) = (&said.1, inside) { if pieces[n].pace != Pace::Away { lay(&mut pic, size, s, ((size.0 - s.w) / 2, size.1 - s.h - em * 2), near * ease(secs - said.2, 0.25)) } }
         if let Some((_, n, since)) = inside.filter(|p| pieces[p.1].pace == Pace::Away) {
             let a = ease(since, 0.3).min(ease(pieces[n].shown - since, 0.3));
             dim(&mut pic, a * 0.45);
             let state = k.text_at(b'T', (pieces[n].from * 1000.0) as u32 + SLOT);
-            if let Some((_, Ok(s))) = away.iter().find(|w| w.0.starts_with(state.as_bytes()) && !state.is_empty()) { lay(&mut pic, size, s, ((size.0 - s.w) / 2, (size.1 - s.h) / 2), a) }
+            if let Some((_, s)) = told.iter().find(|s| s.0 == n) { lay(&mut pic, size, s, ((size.0 - s.w) / 2, (size.1 - s.h) / 2), a) }
+            else if let Some((_, Ok(s))) = away.iter().find(|w| w.0.starts_with(state.as_bytes()) && !state.is_empty()) { lay(&mut pic, size, s, ((size.0 - s.w) / 2, (size.1 - s.h) / 2), a) }
         }
         if i < before + 12 && before > 0 { let a = 1.0 - ease(secs - title, 0.4); dim(&mut pic, a * 0.9); lay(&mut pic, size, &first, middle(&first), a.min(ease(secs, 0.3) + 0.2)); }
         if i >= before + film { let a = ease(secs - (before + film) as f64 / FPS - 1.4, 0.5); dim(&mut pic, a * 0.9); lay(&mut pic, size, &last, middle(&last), a); }
@@ -648,7 +664,9 @@ fn picture(out: &Path) -> R<usize> {
         panels[n].0.extend(all); panels[n].1 = soft;
     }
     let cols = if panels.len() == 1 { 1 } else { 2 };
-    let line = |n: &usize| format!("{}  {}", n + 1, steps[*n].0);
+    let told = k.told();
+    // what the person said stands under the step that it changed
+    let line = |n: &usize| told.iter().filter(|s| steps.iter().rposition(|p| p.1 <= s.0).unwrap_or(0) == *n).fold(format!("{}  {}", n + 1, steps[*n].0), |l, s| l + "\n" + &s.1);
     let label = |p: &Vec<usize>| mark_words(&if p.len() > 3 { format!("{}\n{}\n{}", line(&p[0]), format_args!("and {} more, until", p.len() - 2), line(&p[p.len() - 1])) } else { p.iter().map(line).collect::<Vec<_>>().join("\n") }, em, cell.0 - 2 * gap, false, sign::WHITE);
     let title = mark_words(if work.job.is_empty() { "The agent at work" } else { &work.job }, 40, (cell.0 + gap) * cols - gap, true, sign::WHITE)?;
     let took: f64 = cut(&k).iter().filter(|p| p.pace != Pace::Away).map(|p| p.to - p.from).sum();

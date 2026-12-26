@@ -28,6 +28,7 @@ mod record;
 mod place;
 mod places;
 mod run;
+mod said;
 mod screen;
 mod session;
 mod sign;
@@ -2458,6 +2459,8 @@ fn dispatch(a: &Args) -> R<()> {
     let cmd = a.cmd.as_str();
     if cmd == "doctor" { return doctor(a.get("json").is_some()) }
     if cmd == "end" {
+        said::heard(false)?;
+        said::forget();
         glow::drop_hold(); glow::stamp("until", glow::LINGER)?;
         let _ = std::fs::write(glow::dir().join("ended"), "");
         // the desk as it was: what they worked in themselves meanwhile is in front again
@@ -2571,7 +2574,7 @@ fn dispatch(a: &Args) -> R<()> {
         "tree" | "look" if a.get("full").is_some() && !brief::whole_wanted() => { brief::full(true); let r = dispatch(a); brief::full(false); r }
         "tree" => tree(&s, target(&s, a)?, a),
         "look" => look_at(&s, target(&s, a)?, a),
-        "fill" => { let w = target(&s, a)?; place::busy(true); let r = fill::run(&s, w, a.need("field")?, a.get("press")); place::busy(false); if r.is_ok() { place::keep(w) } r }
+        "fill" => { said::heard(false)?; let w = target(&s, a)?; place::busy(true); let r = fill::run(&s, w, a.need("field")?, a.get("press")); place::busy(false); if r.is_ok() { place::keep(w) } r }
         "notes" => {
             let app = match a.get("app") { Some(p) => p.to_string(), None => app_of(&s, target(&s, a)?) };
             notes::run(&app, a.get("add"), if a.get("forget").is_some() { Some(a.num("forget")?.max(0) as usize) } else { None })
@@ -2582,7 +2585,7 @@ fn dispatch(a: &Args) -> R<()> {
             let max = if a.get("max").is_some() { a.num("max")? as usize } else { 120 };
             shortcuts::run(w, &s, a.get("match").map(|m| m.to_lowercase()), max)
         }
-        "press" | "set" => { let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; await_control(&s, w, a)?; keep_look(&s, w); let open = watched(&s, cmd); let unseen = open.as_ref().map(|_| unseen::before(&s, w, a)); let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o, unseen.as_ref().is_some_and(|u| u.tells())); count_repeats(a, w, worked) } if let (Ok(()), Some(u)) = (&r, unseen) { unseen::say(&s, w, &u) } let _ = glow::stamp("until", glow::LINGER); r }
+        "press" | "set" => { said::heard(false)?; let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; await_control(&s, w, a)?; keep_look(&s, w); let open = watched(&s, cmd); let unseen = open.as_ref().map(|_| unseen::before(&s, w, a)); let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o, unseen.as_ref().is_some_and(|u| u.tells())); count_repeats(a, w, worked) } if let (Ok(()), Some(u)) = (&r, unseen) { unseen::say(&s, w, &u) } let _ = glow::stamp("until", glow::LINGER); r }
         _ => {
             // check arguments before showing the glow
             let w = if cmd == "workspace" || (cmd == "shot" || cmd == "text") && a.get("id").is_none() && a.get("title").is_none() { 0 } else { target(&s, a)? };
@@ -2599,6 +2602,8 @@ fn dispatch(a: &Args) -> R<()> {
             }
             let _turn = glow::input_lock()?;
             glow::acquire()?;
+            // before anything else is done the agent hears what they said
+            if cmd != "shot" && cmd != "text" { said::heard(false)? }
             if w != 0 && cmd != "shot" && cmd != "text" { keep_look(&s, w) }
             if w != 0 { await_control(&s, w, a)?; }
             if matches!(cmd, "type" | "paste" | "key" | "click" | "drag" | "scroll" | "hover") { s.unseized(w)? }
@@ -3086,6 +3091,7 @@ fn main() {
         Some("__glow") => glow::run(),
         Some("__view") => view::run(v.get(1).map_or("", String::as_str), std::path::Path::new(v.get(2).map_or("", String::as_str))),
         Some("__a11y") => a11y::keep_listening(),
+        Some("__tell") => { let n: Vec<i32> = v[1..].iter().filter_map(|v| v.parse().ok()).collect(); if let [x, y, w, h] = n[..] { said::write(Rect { x, y, w, h }) } else { Ok(()) } }
         Some("__place") => { if let (Some(Ok(w)), Some(id)) = (v.get(1).map(|w| w.parse()), v.get(2)) { place::look(w, id) } return }
         Some("__clip") => {
             let mut t = vec![];
