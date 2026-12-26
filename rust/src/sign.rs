@@ -63,7 +63,7 @@ impl Sheet {
 }
 
 /// The size of the letters on this monitor.
-pub fn em(monitor: &Rect) -> i32 { (monitor.w / 110).min(monitor.h / 66).clamp(12, 30) }
+pub fn em(monitor: &Rect) -> i32 { (monitor.w / 98).min(monitor.h / 59).clamp(13, 34) }
 
 /// The agent's own pointer: an arrow in its colour with a light edge.
 fn arrow(em: i32) -> Sheet {
@@ -92,7 +92,7 @@ fn plaque(text: &str, em: i32, ground: Colour, wrap: i32, corner: i32) -> R<Shee
 
 /// The sign at the top of the screen, for what concerns the person: whose turn it is, and what is about to happen. Its size and its pixels.
 pub fn banner(text: &str, monitor_w: i32, theirs: bool, bar: i32) -> R<(u16, u16, Vec<u8>)> {
-    let em = (monitor_w / 96).clamp(13, 34);
+    let em = (monitor_w / 86).clamp(14, 38);
     // as high as the bar of the desktop, where it has room there and still can be read
     let slim = theirs && (24..=em * 5 / 2).contains(&bar);
     let em = if slim { em.min(bar * 11 / 20) } else { em };
