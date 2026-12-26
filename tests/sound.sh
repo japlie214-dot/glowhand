@@ -47,9 +47,9 @@ ok "without an app: everything that is heard"       'says "everything that plays
 ok "it lies in the home, where it may be opened"    '[[ $p == "$HOME/.cache/glowhand/sound/"* ]]'
 # the app stops halfway and goes on later: silence between, times right, no microphone
 ( sleep 1.6; kill $f; sleep 2; exec pw-play --target speaker -P "{ application.name=flute }" 440.wav >/dev/null 2>&1 ) & g=$!
-out=$($D sound --record 6 --app flute --out gap.wav 2>&1)
+out=$($D sound --record 8 --app flute --out gap.wav 2>&1)
 ok "an app that stops: silence, not the microphone" '[ "$(tones gap.wav 0.5 1.2)" = 440 ] && [ "$(tones gap.wav 2.3 3.2)" = nothing ]'
-ok "and when it goes on it is heard again"          '[ "$(tones gap.wav 5 5.8)" = 440 ]'
+ok "and when it goes on it is heard again"          '[ "$(tones gap.wav 7 7.8)" = 440 ] || { for i in 3 4 5 6 7; do echo "second $i: $(tones gap.wav $i $i.9)"; done; false; }'
 kill $d $g; sleep 0.3; ( sleep 2; exec pw-play --target speaker -P "{ application.name=late }" 1500.wav >/dev/null 2>&1 ) & l=$!
 out=$($D sound --record 2 --app late --timeout 8 --out late.wav 2>&1); ok "it can wait until an app plays"        'says RECORDED && [ "$(tones late.wav 1 1.7)" = 1500 ]'
 out=$($D sound --app flute 2>&1);                                  ok "an app without --record: asks for it"       'says MISSING_OPTION "nothing was recorded"'

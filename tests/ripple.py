@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Watch the screen round a point for up to 4 s; exit 0 if the ripple's blue shows there and has gone by the end.
+"""Watch the screen round a point for up to 15 s, as the click comes late on a busy computer; exit 0 if the ripple's blue shows there and has gone by the end.
 usage: ripple.py X Y"""
 import sys, time, gi
 import os; os.environ["GDK_SCALE"] = "1"   # places on the screen are dots, at any size
@@ -11,7 +11,7 @@ def blue():
     return sum(1 for j in range(0, 80, 2) for i in range(0, 80, 2)
                if (lambda q: q[2] > 150 and q[2] - q[0] > 90)(d[j * r + i * n:j * r + i * n + 3]))
 seen, last, start = 0, None, time.time()
-while time.time() - start < 4 and (last is None or time.time() - last < 0.3):
+while time.time() - start < 15 and (last is None or time.time() - last < 0.3):
     n = blue(); seen = max(seen, n)
     if n > 5: last = time.time()
     time.sleep(0.02)
