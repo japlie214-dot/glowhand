@@ -57,6 +57,9 @@ pub struct A11y {
     pub include_hidden: std::cell::Cell<bool>,
     /// The places last read were added up from those inside the window, which can be off: see `places`.
     pub added_up: std::cell::Cell<bool>,
+    /// How long reading may take, in ms, when it is to be quick; and whether it then left something out.
+    hurry: std::cell::Cell<Option<u64>>,
+    unread: std::cell::Cell<bool>,
     // never unloaded: GLib types stay registered, and loading it a second time would crash
     _lib: std::mem::ManuallyDrop<libloading::Library>,
 }
@@ -137,7 +140,7 @@ impl A11y {
                 picks: f!(b"atspi_accessible_get_selection_iface"), picked: f!(b"atspi_selection_get_selected_child"),
                 selections: f!(b"atspi_text_get_n_selections"), insert: f!(b"atspi_editable_text_insert_text"),
                 key_binding: f!(b"atspi_action_get_key_binding"), attributes: f!(b"atspi_accessible_get_attributes_as_array"),
-                include_hidden: Default::default(), added_up: Default::default(), _lib: std::mem::ManuallyDrop::new(lib),
+                include_hidden: Default::default(), added_up: Default::default(), hurry: Default::default(), unread: Default::default(), _lib: std::mem::ManuallyDrop::new(lib),
             };
             if init() > 1 { return Err(missing("atspi_init failed: the accessibility bus is not running".into())) }
             timeout(800, 1500);
@@ -209,6 +212,13 @@ impl A11y {
             }
         }
     }
+    /// Everything showing under `root`, but for no longer than this: (what was found, whether that is all).
+    pub fn nodes_within(&self, root: O, content: (i32, i32, i32), ms: u64) -> (Vec<Node>, bool) {
+        self.hurry.set(Some(ms)); self.unread.set(false);
+        let found = self.nodes(root, content);
+        self.hurry.set(None);
+        (found, !self.unread.get())
+    }
     /// Everything showing under `root`, in reading order, in screen pixels.
     /// `content` is the window without client-side shadows.
     pub fn nodes(&self, root: O, content: (i32, i32, i32)) -> Vec<Node> {
@@ -230,6 +240,7 @@ impl A11y {
             // an app that stops answering costs one timeout per question: give up instead of walking on
             if last.elapsed().as_millis() > 700 { slow += 1 }
             last = std::time::Instant::now();
+            if self.hurry.get().is_some_and(|ms| started.elapsed().as_millis() as u64 >= ms) { self.unread.set(true); break }
             if slow >= 3 || started.elapsed().as_secs() >= 20 {
                 println!("NOTE this app is answering very slowly, so reading stopped early: what is listed is incomplete");
                 break;
@@ -249,7 +260,8 @@ impl A11y {
                 if depth < 40 { for c in self.children(n).into_iter().rev() { stack.push((depth + 1, c, k)) } }
             }
         }
-        if cut && !CUT_SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        if cut && self.hurry.get().is_some() { self.unread.set(true) }
+        else if cut && !CUT_SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
             println!("NOTE this window is too big to read whole: some controls are left out. Use shot, or scroll and read again.");
         }
         out
@@ -444,9 +456,13 @@ impl A11y {
         }
         String::new()
     }
+    /// A box for a password or a card number by its name, although it shows what is in it.
+    pub fn secret(&self, n: &Node) -> bool {
+        matches!(n.role.as_str(), "text" | "entry" | "spin button") && crate::fill::refuse_secret(&n.name).is_err() && !self.has_state(n.obj, MULTI_LINE)
+    }
     /// What it holds or shows, whole. To be shown it goes through `brief::text`.
     pub fn text(&self, n: &Node) -> String {
-        if n.role == "password text" { return "<hidden>".into() }
+        if n.role == "password text" || self.secret(n) { return "<hidden>".into() }
         unsafe {
             let i = (self.text_iface)(n.obj);
             if i.is_null() { return if n.role == "combo box" { self.chosen(n) } else { String::new() } }

@@ -27,6 +27,10 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   Only reading the screen and working on the second screen leave it off.
 - **Esc twice stops everything**: the command, the script it belongs to and what that has started. Keys that were held are let go,
   and nothing is pressed again until the agent has asked for control anew, which a script cannot do by itself right away.
+- Screenshots have the boxes for passwords and card numbers blacked out, also when a password is shown, wherever the app
+  reports its controls. A window that reports none (some Electron apps, Firefox as a Snap) is in the picture as you see it.
+- A point the agent read off a screenshot is pressed only while that spot still shows the same: if the page has scrolled or a
+  dialog has come meanwhile, it has to look again.
 - `hand sound` lists which apps play sound, and `hand sound --record 30 --app firefox` writes just that app's sound to a file, for
   a program that can hear. It never records the microphone, not even when the app stops halfway.
 - `hand page`: a tab as Markdown, also one in the background. Crossed-out prices are marked, and so are words in the page that

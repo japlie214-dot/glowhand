@@ -42,7 +42,8 @@ These and the rules are enough for most jobs. Everything below them is there to 
 ## Rules
 - Permission prompts in Claude windows and terminals, and Claude's permission settings, are the owner's to click.
 - Never type passwords, card numbers or tokens. Where an app's controls cannot be read (Firefox's own menus and tabs as a Snap, say),
-  `hand` cannot spot a password box for you: look before typing.
+  `hand` cannot spot a password box for you: look before typing. Where they can be read, pictures and texts show such boxes black
+  or as `<hidden>`: leave it at that.
 - `STOPPED_BY_USER`: the person pressed Esc twice. Nothing goes on, also not by another way. Tell them how far it got and ask; only
   their word allows a new `hand begin`.
 - Ask before deleting, sending, posting, buying, or closing unsaved work.
@@ -82,7 +83,7 @@ any of this yourself: prefer `click`, `fill` and `type`, which can be followed, 
 - Act as a person would: `click`, `type`, `key`, `paste`, `scroll`, `drag`. Use the shortcuts that skip the screen
   (`set`, `press`, `--direct`) only when the ordinary way fails or cannot reach, and say that you did.
 - `tree` coordinates go straight into `click`. A point you read off a `shot` goes in as it is on the picture:
-  `click --id ID --pic 508,35`.
+  `click --id ID --pic 508,35`. `PICTURE_OUTDATED`: that spot shows something else by now, so take a new `shot`.
 - `IN_CLOSED_MENU` names the menu to open first; `OUT_OF_SIGHT` is on another tab or folded away.
 - An open menu is a window as well: `tree --id ITS_ID --compact` lists its entries.
 - Something further down a list or a page: `scroll --id ID --to "Part 117"` goes there and says where it is. Do not hunt

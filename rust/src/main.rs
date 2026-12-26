@@ -26,6 +26,7 @@ mod session;
 mod sheets;
 mod shortcuts;
 mod sound;
+mod spot;
 mod spots;
 mod tasks;
 mod term;
@@ -76,7 +77,8 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   fill    --id ID \"NAME=VALUE\" [\"NAME=VALUE\" ...] [--press \"Save\"]
                                        a whole form in one call: text, numbers, check boxes (on/off), choices
   notes   [--app A | --id ID] [--add \"T\"] [--forget N]   what you found out about an app; `launch` shows it next time
-  shot    [--id ID] [--out f.png] [--max-width 1280]
+  shot    [--id ID] [--out f.png] [--max-width 1280]     boxes for passwords and card numbers are blacked out where the app
+                                       reports them
   shot ... --mark x,y,w,h=NOTE [--mark ...] [--show]   red boxes and notes (or x,y=NOTE, or \"Control=NOTE\"); --show opens it
   shot ... --pointer                   with a dot where the pointer is
   text    [--id ID] [--region x,y,w,h] [--match T] [--lang eng]
@@ -117,7 +119,8 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   click   --id ID (--x N --y N | --match NAME [--role R]) [--button 3] [--double]
           --timeout S waits for the control; --nth N takes the Nth of several alike; --role R alone also works;
           --want on|off leaves a check box alone that is already so; --ocr \"Words\" clicks what is written there;
-          --at X,Y counts from the window's corner; --pic X,Y is a point as you see it on the last `shot` of it
+          --at X,Y counts from the window's corner; --pic X,Y is a point as you see it on the last `shot` of it,
+          refused when that spot shows something else by now
           --hold S keeps the button down that long, or with --until WORDS until they are in the window
           --button 1-9: 2 middle, 3 right, 8 back, 9 forward
   drag    --id ID (--x N --y N --x2 N --y2 N | --at X,Y --by DX,DY | --pic X,Y --by DX,DY) [--button N]
@@ -1047,10 +1050,12 @@ fn like(s: &X, w: u32, looks: &str, a: &Args) -> R<(i32, i32)> {
 
 /// Where the last pictures were taken, so that a point read off one needs no arithmetic: one note for each window, and
 /// one for the whole screen, 0. The corner is counted from the window's, which may have moved since.
-fn note_picture(s: &X, w: u32, at: &Rect, k: f64) {
+fn note_picture(s: &X, w: u32, at: &Rect, k: f64, kept: &spot::Kept) {
     let c = if w == 0 { Rect { x: 0, y: 0, w: 0, h: 0 } } else { match s.content(w) { Ok(c) => c, Err(_) => return } };
     let _ = std::fs::create_dir_all(glow::dir());
     let _ = std::fs::write(glow::dir().join(format!("pic-{w}")), format!("{} {} {k} {} {}", at.x - c.x, at.y - c.y, at.w, at.h));
+    let open = s.windows();
+    spot::save(w, kept, &|o| open.contains(&o) || s.is_popup(o));
 }
 /// The note on the newer of the window's own picture and the screen's: (window it counts from, corner, scale, size).
 fn noted_picture(w: u32) -> Option<(u32, i32, i32, f64, i32, i32)> {
@@ -1069,7 +1074,98 @@ fn on_picture(s: &X, w: u32, point: &str) -> R<(i32, i32)> {
     let (dx, dy) = ((x as f64 / k) as i32, (y as f64 / k) as i32);
     if dx < 0 || dy < 0 || dx >= pw || dy >= ph { return Err(Fail::new("NOT_ON_PICTURE", format!("{x},{y} is not on the last picture, which is {}x{}", (pw as f64 * k) as i32, (ph as f64 * k) as i32)).next(format!("take a new one with `shot --id {w}`"))) }
     let c = if which == 0 { Rect { x: 0, y: 0, w: 0, h: 0 } } else { s.content(which)? };
-    Ok((c.x + cx + dx, c.y + cy + dy))
+    let corner = (c.x + cx, c.y + cy);
+    if let Some(was) = spot::load(which) { still_there(s, w, point, &was, corner, spot::around(dx, dy, pw, ph), (dx, dy))? }
+    Ok((corner.0 + dx, corner.1 + dy))
+}
+
+/// The picture is from before: refuse when that spot shows something else now. What moves by itself, a film or a clock, never
+/// looks the same twice, and is let through with a note.
+fn still_there(s: &X, w: u32, asked: &str, was: &spot::Kept, corner: (i32, i32), part: Rect, (dx, dy): (i32, i32)) -> R<()> {
+    let there = Rect { x: corner.0 + part.x, y: corner.1 + part.y, ..part };
+    let cut = |own: bool| -> Option<spot::Kept> {
+        let from = if own { Some(s.own_pixmap(w, there)?) } else { None };
+        // partly off the screen: what is left is not laid out as it was, so it cannot be compared
+        quietly(|| s.picture(there, from)).ok().filter(|(at, _)| (at.x, at.y) == (there.x, there.y)).map(|(_, p)| spot::keep(&p))
+    };
+    let Some(mut last) = cut(false) else { return Ok(()) };
+    // something of the app's own that has opened over it since would take the click
+    let (px, py) = (corner.0 + dx, corner.1 + dy);
+    let over = || s.popups().into_iter().any(|p| !s.is_tooltip(p) && !s.is_notification(p) && !s.title(p).ends_with(glow::TITLE) && s.geometry(p).is_ok_and(|g| g.has(px, py)));
+    let same = |now: &spot::Kept| !was.changed(&part, now) || !over() && cut(true).is_some_and(|o| !was.changed(&part, &o));
+    if same(&last) { return Ok(()) }
+    let start = std::time::Instant::now();
+    let mut moved = None;
+    while start.elapsed().as_millis() < 1200 {
+        sleep(120);
+        let Some(now) = cut(false) else { return Ok(()) };
+        if same(&now) { return Ok(()) }
+        if !now.same_as(&last) { moved = Some(std::time::Instant::now()) }
+        last = now;
+        // it stands still, and shows something else
+        if start.elapsed().as_millis() > 450 && moved.is_none_or(|m| m.elapsed().as_millis() > 450) { break }
+    }
+    if moved.is_some_and(|m| m.elapsed().as_millis() <= 450) { println!("NOTE this spot keeps moving, so it could not be compared with the picture"); return Ok(()) }
+    Err(Fail::new("PICTURE_OUTDATED", format!("the window shows something else at {asked} now than on the last picture; nothing was pressed"))
+        .next(format!("look again with `shot --id {w}` and take the point from that picture"))
+        .next("a control that has a name is found wherever it is: `click --match NAME`"))
+}
+
+/// Boxes for passwords and card numbers on this part of the screen, and whether all windows could be gone through. `only`: the
+/// picture is this window's own, whatever covers it. An empty box hides nothing.
+fn secrets(s: &X, area: &Rect, only: Option<u32>) -> (Vec<Rect>, bool) {
+    let start = std::time::Instant::now();
+    let shown = |w: u32| -> bool {
+        let Ok(g) = s.content(w) else { return false };
+        let (l, t, r, b) = (g.x.max(area.x), g.y.max(area.y), (g.x + g.w).min(area.x + area.w), (g.y + g.h).min(area.y + area.h));
+        if r <= l || b <= t || s.minimized(w) { return false }
+        // somewhere it has to be on top
+        only == Some(w) || (0..5).any(|i| (0..5).any(|j| s.window_at(l + (r - l) * (2 * i + 1) / 10, t + (b - t) * (2 * j + 1) / 10) == Some(w)))
+    };
+    let all: Vec<u32> = match only { Some(w) => vec![frame_of(s, w)], None => s.stacked().into_iter().rev().filter(|&w| !s.is_backdrop(w)).collect() };
+    let (mut out, mut whole) = (vec![], true);
+    for w in all {
+        if !shown(w) { continue }
+        let left = 2500u64.saturating_sub(start.elapsed().as_millis() as u64);
+        if left == 0 { whole = false; break }
+        let state = std::fs::read_to_string(format!("/proc/{}/stat", s.pid(w))).ok().and_then(|t| t.rsplit(')').next().and_then(|r| r.trim().chars().next()));
+        if matches!(state, Some('T' | 't')) { continue }
+        let Ok((ax, root)) = quietly(|| root_of(s, w)) else { continue };
+        let Ok(c) = s.content(w) else { continue };
+        let (mut nodes, all) = quietly(|| ax.nodes_within(root, (c.x, c.y, c.w), left));
+        whole &= all;
+        if !nodes.iter().any(|n| matches!(n.role.as_str(), "password text" | "text" | "entry" | "spin button")) { continue }
+        quietly(|| borrow_names(&ax, &mut nodes));
+        for n in &nodes {
+            if n.role != "password text" && !ax.secret(n) && !(matches!(n.role.as_str(), "text" | "entry") && ax.length(n).is_some_and(|l| (1..100).contains(&l)) && ax.field_text(n.obj).is_some_and(|t| fill::hides(&t))) { continue }
+            if ax.length(n) == Some(0) { continue }
+            let r = Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 };
+            if r.w <= 0 || r.h <= 0 { continue }
+            let on_top = || [(1, 1), (1, 5), (1, 9), (5, 5), (9, 1), (9, 9)].iter().any(|(i, j)| s.window_at(r.x + r.w * i / 10, r.y + r.h * j / 10) == Some(w));
+            if only.is_some() || on_top() { out.push(r) }
+        }
+    }
+    (out, whole)
+}
+
+/// Takes the picture as `s.picture` does, with those boxes blacked out: (where, the picture, what to say of it). The caller says it, after what
+/// a script reads line by line.
+fn safe_picture(s: &X, area: Rect, own: Option<(u32, i32, i32)>, w: u32) -> R<(Rect, image::RgbImage, String)> {
+    let only = own.filter(|_| w != 0).map(|_| w);
+    let (boxes, whole) = secrets(s, &area, only);
+    let (at, mut pic) = s.picture(area, own)?;
+    let mut n = 0;
+    for r in boxes {
+        // a little more than the box: where an app only adds up where things are, it is a few pixels off
+        let (l, t, r, b) = ((r.x - 3 - at.x).max(0), (r.y - 3 - at.y).max(0), (r.x + r.w + 3 - at.x).min(pic.width() as i32), (r.y + r.h + 3 - at.y).min(pic.height() as i32));
+        if l >= r || t >= b { continue }
+        n += 1;
+        for y in t..b { for x in l..r { pic.put_pixel(x as u32, y as u32, image::Rgb(spot::COVERED)) } }
+    }
+    let mut say = String::new();
+    if n > 0 { say += &format!("NOTE {n} password or card box{} blacked out in the picture\n", if n == 1 { " is" } else { "es are" }) }
+    if !whole { say += "NOTE not every window could be gone through in time, so a password box may still be in the picture\n" }
+    Ok((at, pic, say))
 }
 
 /// Something with a name, and the point in its middle.
@@ -1354,7 +1450,7 @@ struct View { at: Rect, pic: image::RgbImage, things: Vec<look::Thing>, exposed:
 fn view_of(s: &X, w: u32, read: bool) -> R<View> {
     let area = s.content(w)?;
     let own = s.covered_by(w).and_then(|_| s.own_pixmap(w, area));
-    let (at, pic) = s.picture(area, own)?;
+    let (at, pic, _) = safe_picture(s, area, own, w)?;
     let unit = spots::unit(&pic);
     // the slow part, reading, goes on beside the other two
     let (reported, plain, spots, lines) = std::thread::scope(|t| {
@@ -1459,8 +1555,9 @@ fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
     if a.get("marks").is_some() {
         let out = a.get("out").map(String::from).unwrap_or_else(new_shot);
         let marks: Vec<_> = fit.iter().filter(|&&i| v.things[i].kind != "label").map(|&i| { let r = v.things[i].area; mark::Mark { area: Rect { x: r.x + v.at.x, y: r.y + v.at.y, ..r }, label: (i + 1).to_string() } }).collect();
+        let kept = spot::keep(&v.pic);
         let (r, k) = s.save_picture(v.at, v.pic, &out, 1600, &marks, false)?;
-        note_picture(s, w, &r, k);
+        note_picture(s, w, &r, k, &kept);
         if let Some(list) = std::env::var_os("HAND_SHOTS_FILE") {
             let _ = std::fs::OpenOptions::new().create(true).append(true).open(list).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{out}\n").as_bytes()));
         }
@@ -2231,8 +2328,8 @@ fn marks(s: &X, w: u32, a: &Args) -> R<Vec<mark::Mark>> {
 }
 
 /// `text`: what is written on this part of the screen, a line each, with the point to click.
-fn text(s: &X, area: Rect, own: Option<(u32, i32, i32)>, a: &Args) -> R<()> {
-    let (at, pic) = s.picture(area, own)?;
+fn text(s: &X, w: u32, area: Rect, own: Option<(u32, i32, i32)>, a: &Args) -> R<()> {
+    let (at, pic, say) = safe_picture(s, area, own, w)?;
     let mut lines = ocr::read(&pic, a.get("lang").unwrap_or("eng"))?;
     // small print is found by a second, closer look
     if a.get("match").is_some_and(|m| !lines.iter().any(|l| ocr::matching(l, m).is_some())) { lines = ocr::read_closely(&pic, a.get("lang").unwrap_or("eng"))?; }
@@ -2249,6 +2346,7 @@ fn text(s: &X, area: Rect, own: Option<(u32, i32, i32)>, a: &Args) -> R<()> {
         (true, None) => println!("NO_TEXT was recognised here. Look with `shot`."),
         _ => {}
     }
+    print!("{say}");
     Ok(())
 }
 
@@ -2292,9 +2390,12 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
                 own = s.own_pixmap(w, area);
                 if own.is_none() { println!("NOTE {:?} covers part of this window and is in the picture", s.title(other)); }
             } }
-            if a.cmd == "text" { return text(s, area, own, a) }
-            let (r, k) = s.shot(area, own, &out, max, &marks, a.get("pointer").is_some())?;
-            note_picture(s, w, &r, k);
+            if a.cmd == "text" { return text(s, w, area, own, a) }
+            let (at, pic, say) = safe_picture(s, area, own, w)?;
+            print!("{say}");
+            let kept = spot::keep(&pic);
+            let (r, k) = s.save_picture(at, pic, &out, max, &marks, a.get("pointer").is_some())?;
+            note_picture(s, w, &r, k, &kept);
             if let Some(list) = std::env::var_os("HAND_SHOTS_FILE") {
                 let _ = std::fs::OpenOptions::new().create(true).append(true).open(list).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{out}\n").as_bytes()));
             }
@@ -2522,7 +2623,8 @@ fn failure_picture(a: &Args, path: &std::path::Path) {
     let Ok(s) = X::open() else { return };
     let window = a.get("id").and_then(|i| i.parse::<u32>().ok()).and_then(|w| s.content(w).ok());
     let (w, h) = s.screen_size();
-    if quietly(|| s.shot(window.unwrap_or(Rect { x: 0, y: 0, w, h }), None, &path.display().to_string(), 1280, &[], true)).is_ok() {
+    let taken = quietly(|| { let (at, pic, _) = safe_picture(&s, window.unwrap_or(Rect { x: 0, y: 0, w, h }), None, 0)?; s.save_picture(at, pic, &path.display().to_string(), 1280, &[], true) });
+    if taken.is_ok() {
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
 }

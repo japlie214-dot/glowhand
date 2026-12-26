@@ -97,6 +97,11 @@ impl X {
         let kinds = self.prop32(w, "_NET_WM_WINDOW_TYPE");
         !kinds.is_empty() && !self.atom("_NET_WM_WINDOW_TYPE_NORMAL").is_ok_and(|n| kinds.contains(&n))
     }
+    /// The desktop behind the windows, or a panel.
+    pub fn is_backdrop(&self, w: Window) -> bool {
+        let of = self.prop32(w, "_NET_WM_WINDOW_TYPE");
+        ["DESKTOP", "DOCK"].iter().any(|t| self.atom(&format!("_NET_WM_WINDOW_TYPE_{t}")).is_ok_and(|t| of.contains(&t)))
+    }
     pub fn is_tooltip(&self, w: Window) -> bool { self.atom("_NET_WM_WINDOW_TYPE_TOOLTIP").is_ok_and(|t| self.prop32(w, "_NET_WM_WINDOW_TYPE").contains(&t)) }
     /// A menu or the list of a combo box, by its own word.
     pub fn is_menu(&self, w: Window) -> bool {
@@ -620,10 +625,6 @@ impl X {
         let pic = image::RgbImage::from_raw(a.w as u32, a.h as u32, rgb).ok_or_else(|| Fail::new("UNSUPPORTED_DEPTH", "the screen is not in 24/32-bit colour")
             .found(format!("image depth {}", img.depth)).next("ask the user to set 24-bit colour in display settings"))?;
         Ok((a, pic))
-    }
-    pub fn shot(&self, area: Rect, own: Option<(u32, i32, i32)>, path: &str, max_width: u32, marks: &[crate::mark::Mark], pointer: bool) -> R<(Rect, f64)> {
-        let (a, pic) = self.picture(area, own)?;
-        self.save_picture(a, pic, path, max_width, marks, pointer)
     }
     /// A picture already taken of `a`, shrunk and marked.
     pub fn save_picture(&self, a: Rect, mut pic: image::RgbImage, path: &str, max_width: u32, marks: &[crate::mark::Mark], pointer: bool) -> R<(Rect, f64)> {
