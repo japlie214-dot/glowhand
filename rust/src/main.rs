@@ -1705,13 +1705,17 @@ fn type_patiently(s: &X, w: u32, text: &str) -> R<usize> {
 
 /// Types into this field for as long as it keeps the cursor: a press of the person's or the app itself can take it to another
 /// one, which may be for a password. An app that does not say where the cursor is now gets all of it, as before.
-fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<usize> {
-    let total = text.chars().count();
-    // the field in use, from which character on, and when to ask next
+/// The answer holds the last field when the cursor went on by itself, as it does between the parts of a date.
+fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, Option<a11y::Node>)> {
+    let digits = |t: &str| t.chars().filter(char::is_ascii_digit).collect::<String>();
+    let (all, total) = (digits(text), text.chars().count());
+    // only digits, and what stands between them, are typed into fields that follow on each other
+    let parts = !all.is_empty() && text.chars().all(|c| c.is_ascii_digit() || " -/.:".contains(c));
+    // the field in use, how many digits the ones before it took, and when to ask next
     let moved_to: std::cell::RefCell<Option<(A11y, a11y::Node)>> = Default::default();
-    let since = std::cell::Cell::new(0);
+    let taken = std::cell::Cell::new(0);
     let next = std::cell::Cell::new(std::time::Instant::now());
-    s.type_text(w, text, &|i| {
+    let check = |done: usize| -> R<()> {
         let start = std::time::Instant::now();
         if start < next.get() { return Ok(()) }
         // an app that is slow to answer is asked less often, so that typing keeps its pace
@@ -1721,19 +1725,56 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<usize> {
         // a list of proposals, say, may have it for the moment: only a control that takes keys for itself counts
         let takes = |r: &str| matches!(r, "text" | "entry" | "password text" | "spin button" | "button" | "push button" | "toggle button" | "check box" | "radio button" | "link" | "slider" | "page tab");
         let Ok((other, nodes)) = access_drawn(s, w) else { rest(5); return Ok(()) };
-        let found = nodes.into_iter().rev().find(|o| takes(&o.role) && other.has_state(o.obj, a11y::FOCUSED));
         let old = moved_to.borrow().as_ref().map_or((n.rect, n.role.clone()), |(_, n)| (n.rect, n.role.clone()));
-        let Some(o) = found.filter(|o| (o.rect, o.role.clone()) != old) else { rest(5); return Ok(()) };
+        let was = nodes.iter().position(|o| (o.rect, &o.role) == (old.0, &old.1));
+        let Some(now) = nodes.iter().rposition(|o| takes(&o.role) && other.has_state(o.obj, a11y::FOCUSED)).filter(|now| Some(*now) != was) else { rest(5); return Ok(()) };
+        let holds = was.and_then(|i| quietly(|| other.field_text(nodes[i].obj))).map(|t| digits(&t)).unwrap_or_default();
+        let Some(o) = nodes.into_iter().nth(now) else { return Ok(()) };
         let field = matches!(o.role.as_str(), "text" | "entry" | "spin button");
         let secret = o.role == "password text" || field && fill::refuse_box(&other, &o).is_err();
-        // the parts of a date or a number go on to the next by themselves
-        if field && !secret && i + 1 - since.get() <= 4 { since.set(i + 1); *moved_to.borrow_mut() = Some((other, o)); return Ok(()) }
+        // The parts of a date go on to the next by themselves. That is only believed of a field that is full of just the digits that
+        // were typed into it, when the next one follows it and is not where the person has the pointer.
+        let typed = digits(&text.chars().take(done).collect::<String>());
+        let pressed = s.pointer_at().is_none_or(|(px, py)| Rect { x: o.rect.0, y: o.rect.1, w: o.rect.2, h: o.rect.3 }.has(px, py));
+        if parts && field && !secret && !pressed && was.is_some_and(|i| i < now) && (1..=4).contains(&holds.len()) && typed[taken.get().min(typed.len())..].starts_with(&holds) {
+            taken.set(taken.get() + holds.len());
+            *moved_to.borrow_mut() = Some((other, o));
+            return Ok(())
+        }
         let name = if o.name.trim().is_empty() { String::new() } else { format!(" {:?}", brief::name(&o.name, 60)) };
-        Err(Fail::new("FIELD_CHANGED_MIDSEND", format!("the cursor left the field after about {} of {total} characters; typing stopped", i + 1))
-            .found(format!("it is now on another control: {}{name}{}", kind_of(&o.role).unwrap_or(&o.role), if secret { ", which is for a password or a card number" } else { "" }))
+        let there = format!("it is now on another control: {}{name}{}", kind_of(&o.role).unwrap_or(&o.role), if secret { ", which is for a password or a card number" } else { "" });
+        if done == 0 {
+            return Err(Fail::new("FIELD_CHANGED", "the cursor left the field before the first character; nothing was sent").found(there)
+                .next("the person is probably using the computer: look with `tree --compact`, then click the field and type again"))
+        }
+        Err(Fail::new("FIELD_CHANGED_MIDSEND", format!("the cursor left the field after about {done} of {total} characters; typing stopped")).found(there)
             .found("the person is probably using the computer, or the app moved it; the last few characters may have gone there")
             .next("read both with `tree --compact`, put right what went wrong, and type only what is missing"))
-    })
+    };
+    check(0)?;
+    let count = s.type_text(w, text, &|i| check(i + 1))?;
+    // a jump at the last characters is seen as well
+    next.set(std::time::Instant::now());
+    check(total)?;
+    Ok((count, moved_to.into_inner().map(|(_, n)| n)))
+}
+
+/// What the fields hold that one text went through, from the first to the last of them.
+fn read_parts(s: &X, w: u32, first: &a11y::Node, last: &a11y::Node, sent: &str) -> String {
+    let digits = |t: &str| t.chars().filter(char::is_ascii_digit).collect::<String>();
+    let mut said = String::new();
+    for pause in [20, 120, 250] {
+        sleep(pause);
+        let Ok((ax, nodes)) = access_drawn(s, w) else { continue };
+        let at = |f: &a11y::Node| nodes.iter().position(|o| (o.rect, &o.role) == (f.rect, &f.role));
+        let (Some(from), Some(to)) = (at(first), at(last)) else { continue };
+        let held: Vec<(String, String)> = nodes.iter().take(to + 1).skip(from).filter(|o| matches!(o.role.as_str(), "text" | "entry" | "spin button"))
+            .map(|o| (o.name.trim().to_string(), quietly(|| ax.field_text(o.obj)).unwrap_or_default())).collect();
+        let list = held.iter().map(|(n, t)| format!("{:?} = {:?}", brief::name(n, 60), brief::name(t, 20))).collect::<Vec<_>>().join(", ");
+        if digits(&held.iter().map(|h| h.1.as_str()).collect::<String>()) == digits(sent) { return format!("verified: the cursor went on by itself, read back from {} fields: {list}", held.len()) }
+        said = format!("not verified: the cursor went on by itself to other fields, which now hold: {list}");
+    }
+    if said.is_empty() { "not verified: the cursor went on by itself to another field; read them with `tree --compact`".into() } else { said }
 }
 
 fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
@@ -1816,8 +1857,10 @@ fn is_chromium(pid: u32) -> bool {
     std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|e| e.parent().map(|d| d.join("chrome_100_percent.pak").exists())).unwrap_or(false)
 }
 
-fn read_back(field: Option<(A11y, a11y::Node, String)>, sent: &str) -> R<&'static str> {
-    let Some((ax, n, before)) = field else { return Ok("not verified: no readable text field has the focus, check with shot") };
+fn read_back(field: Option<(A11y, a11y::Node, String)>, sent: &str) -> R<String> {
+    let Some((ax, n, before)) = field else { return Ok("not verified: no readable text field has the focus, check with shot".into()) };
+    // which field it was: the cursor may have been in another one than the agent thinks
+    let name = if n.name.trim().is_empty() { String::new() } else { format!(" {:?}", brief::name(&n.name, 60)) };
     let squash = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
     let (want, before) = (squash(sent), squash(&before));
     let mut now = before.clone();
@@ -1825,14 +1868,14 @@ fn read_back(field: Option<(A11y, a11y::Node, String)>, sent: &str) -> R<&'stati
         sleep(pause);
         now = squash(&quietly(|| ax.field_text(n.obj)).unwrap_or_default());
         if now != before && fill::hides(&now) && !fill::hides(&want) { ax.set_text(&n, ""); return Err(fill::hidden_box().found("it was found out by writing in it, and is empty again")) }
-        if now.matches(&want).count() > before.matches(&want).count() || (now != before && now.contains(&want)) { return Ok("verified: read back from the field") }
+        if now.matches(&want).count() > before.matches(&want).count() || (now != before && now.contains(&want)) { return Ok(format!("verified: read back from the field{name}")) }
     }
     if now == before {
         return Err(Fail::new("TEXT_NOT_ARRIVED", "the keys were sent but the focused field did not change")
             .found(format!("focused {} {:?} still holds the same text", n.role, n.name))
             .next("`shot` the window: the focus may be somewhere else, or the field is read-only or full"));
     }
-    Ok("not verified: the field changed, but reads differently; the app may write it in its own way. `tree --match` or `shot` shows what it holds")
+    Ok(format!("not verified: the field{name} changed, but reads differently; the app may write it in its own way. `tree --match` or `shot` shows what it holds"))
 }
 
 /// A window as it looks, coarsely: every 4th pixel each way as grey, and where the glow was (never a change).
@@ -2482,8 +2525,8 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             let text = a.need("text")?;
             // straight into the field where that is safe: faster, and no keyboard layout or held key can garble it
             let direct = a.get("direct").is_some() && !text.contains('\t') && put_directly(s, w, &field, text);
-            let n = if direct { text.chars().count() } else if let Some((ax, n, _)) = &field { type_into(s, w, ax, n, text)? } else { type_patiently(s, w, text)? };
-            let check = read_back(field, text)?;
+            let (n, last) = if direct { (text.chars().count(), None) } else if let Some((ax, n, _)) = &field { type_into(s, w, ax, n, text)? } else { (type_patiently(s, w, text)?, None) };
+            let check = match (&field, &last) { (Some((_, first, _)), Some(last)) => read_parts(s, w, first, last, text), _ => read_back(field, text)? };
             glow::unframe();
             println!("TYPED {n} chars{}, {check} (no Enter sent)", if direct { " directly" } else { "" })
         }
