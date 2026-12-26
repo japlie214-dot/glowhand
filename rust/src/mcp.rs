@@ -246,11 +246,15 @@ fn alike(a: &str, b: &str) -> bool {
     !a.is_empty() && a.iter().filter(|w| b.contains(w)).count() * 3 >= a.len() * 2
 }
 
+/// Whether the job was over before this step.
+static OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn ended() -> bool { crate::glow::dir().join("ended").exists() }
 /// The card beside the agent's work: its own words for each step, so that nobody has to remember to write them anywhere else.
 fn begin_step(now: &str, plan: Option<Vec<String>>) {
     let going = crate::glow::held() || crate::glow::running("until");
     let mut w = if going { crate::sign::Work::read() } else { Default::default() };
     let _ = crate::glow::went();
+    OVER.store(ended(), std::sync::atomic::Ordering::Relaxed);
     w.now = now.into();
     // a call in between that does not name the plan changes nothing about it, and what is being done is not still to do
     if let Some(p) = plan { w.next = p }
@@ -268,6 +272,8 @@ fn end_step(well: bool) {
     w.done.push((well, now));
     if w.done.len() > 50 { w.done.remove(0); }
     w.write();
+    // the end came within this step, and only now it is known how the step went
+    if ended() && !OVER.load(std::sync::atomic::Ordering::Relaxed) { crate::diary::keep(&w, "") }
 }
 
 fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std::io::Result<String> {

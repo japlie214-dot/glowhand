@@ -82,6 +82,9 @@ what is happening, without any text you type. The steps are your own words: give
 form", and in `next` all that is still to do after it, with `;` between: from the first call on they see the whole plan, and watch it being ticked.
 Use words they would use, about their job: not "start control session", not the names of commands. One call for each step they would name, not one for each click.
 
+**"What did you do yesterday?"** `hand diary` has every job of the last days: when, the steps, the files, and whether those are still there. Look there first, not
+in the person's history or files. It holds nothing that was typed; `hand diary off` and `forget` are for the person to order.
+
 **"Show me what you can do"**: `hand demo` gives you a made-up shop and a small job in it, in which they can reach over without a risk.
 
 **They may take the mouse at any time.** A command under way then waits where it is, and goes on by itself once they have been still for

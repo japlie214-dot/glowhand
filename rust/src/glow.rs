@@ -560,6 +560,8 @@ pub fn run() -> R<()> {
             if turn == crate::sign::Turn::Agent { if let Some(_capture) = capture_lock(false) { signs.follow(&kit, &monitor); } }
         }
     }
+    // a job that the person stopped, or that nobody ended, is written down as well
+    if !dir().join("ended").exists() { crate::diary::keep(&crate::sign::Work::read(), if stopped() { crate::diary::STOPPED } else { crate::diary::LEFT }) }
     crate::turn::over();
     let _ = fs::remove_file(dir().join("resting"));
     Ok(())

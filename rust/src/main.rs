@@ -24,6 +24,7 @@ mod news;
 mod ownwin;
 mod page;
 mod demo;
+mod diary;
 mod draft;
 mod record;
 mod noticed;
@@ -132,6 +133,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
                                        off ends it, and without WHEN it tells when it runs next and what came of it last
   record  start [--name N] | wait | stop | list | show [ID] | draft [ID] [--out F] | forget ID|all
                                        watch the user do a task once, then draft a script that does it
+  diary   [--days N] [--match WORD]    what was done on this computer, day by day (off, on, forget)
   pace    [calm | quick]               calm (as it comes): what is used is scrolled into view and framed, the pointer travels
                                        and text is typed, so that the user can follow; quick leaves that out. HAND_PACE=quick
                                        before a command does so once
@@ -2478,6 +2480,8 @@ fn dispatch(a: &Args) -> R<()> {
         said::heard(false)?;
         said::forget();
         noticed::forget();
+        diary::ended();
+        diary::keep(&sign::Work { now: String::new(), ..sign::Work::read() }, "");
         glow::drop_hold(); glow::stamp("until", glow::LINGER)?;
         let _ = std::fs::write(glow::dir().join("ended"), "");
         // the desk as it was: what they worked in themselves meanwhile is in front again
@@ -2487,11 +2491,19 @@ fn dispatch(a: &Args) -> R<()> {
         return Ok(());
     }
     if cmd == "begin" {
-        X::open()?; glow::after_stop()?; turn::begin(); if !glow::held() { film::begin() } glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
+        X::open()?;
+        let mut work = if std::env::var_os("HAND_MCP").is_some() { sign::Work::read() } else { Default::default() };
+        glow::after_stop()?;
+        // a job right behind another, or in the place of one that was never ended, has a list of its own; the step that is being done now is of this one
+        let (over, named) = (glow::dir().join("ended").exists(), a.get("job").map(sign::line));
+        let other = over || !work.job.is_empty() && named.as_ref().is_some_and(|j| *j != work.job);
+        if other && !over && (glow::held() || glow::running("until")) { diary::keep(&sign::Work { now: String::new(), ..work.clone() }, diary::LEFT) }
+        if other { work.done.clear() }
+        if other || !glow::held() { diary::begin() }
+        turn::begin(); if !glow::held() { film::begin() } glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
         println!("IN_CONTROL (call end when finished)");
         // the card for the person: `exec` writes the steps on it
-        let mut work = if std::env::var_os("HAND_MCP").is_some() { sign::Work::read() } else { Default::default() };
-        match a.get("job") { Some(j) => work.job = sign::line(j), None if !screen::private() => println!("NOTE the person beside you reads along: `hand begin \"What the job is, in a few words\"` puts it on their screen"), None => {} }
+        match named { Some(j) => work.job = j, None if !screen::private() => println!("NOTE the person beside you reads along: `hand begin \"What the job is, in a few words\"` puts it on their screen"), None => {} }
         if !screen::private() && (!work.job.is_empty() || std::env::var_os("HAND_MCP").is_some()) { work.write() } else { sign::Work::forget() }
         if let Ok(s) = X::open() { orient(&s) }
         return Ok(());
@@ -3090,6 +3102,7 @@ fn main() {
         Some("__record") => record::watch(&v[1..]),
         Some("task") => match tasks::command(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
         Some("pace") => follow::command(&v[1..]),
+        Some("diary") => diary::command(&v[1..]),
         Some("report") => run::report(&v[1..]),
         Some("runs") => run::list(),
         Some("__notify") => { run::notify(&v[1..]); return }

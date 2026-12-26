@@ -85,6 +85,7 @@ pub fn say(s: &X, w: u32, b: &Before) {
         let shown: Vec<String> = titles.iter().filter_map(|t| in_title(t)).collect();
         for f in b.named.iter().chain(&shown) { if !own.contains(f) && std::fs::metadata(f).and_then(|m| m.modified()).is_ok_and(|t| t >= since) { own.push(f.clone()) } }
     }
+    own.iter().for_each(|f| crate::diary::wrote(f));
     for f in own.iter().take(3) { println!("WRITTEN {f} ({} bytes)", std::fs::metadata(f).map_or(0, |m| m.len())) }
     if own.len() > 3 { println!("WRITTEN and {} more", own.len() - 3) }
     // a question that opened says itself that nothing is saved yet
