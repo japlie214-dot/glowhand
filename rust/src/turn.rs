@@ -194,6 +194,7 @@ pub fn give_way() -> R<bool> {
     glow::unframe();
     let _ = std::fs::write(dir().join(WAITING), std::process::id().to_string());
     let mut stamped = None::<Instant>;
+    let fields = crate::noticed::look();
     let r = loop {
         // they told the agent something: it hears that before it goes on
         if !theirs() { break crate::said::heard(true).map(|()| true) }
@@ -211,6 +212,7 @@ pub fn give_way() -> R<bool> {
         sleep(30);
     };
     let _ = std::fs::remove_file(dir().join(WAITING));
+    if r.is_ok() { crate::noticed::compare(fields) }
     *WAITED.lock().unwrap_or_else(|e| e.into_inner()) += start.elapsed();
     if limit > 0 { unsafe { libc::alarm(limit.max(30)) }; }
     r
@@ -220,7 +222,7 @@ pub fn give_way() -> R<bool> {
 pub fn used_since(w: u32, t: SystemTime) -> bool { std::fs::metadata(dir().join(format!("touched-{w}"))).and_then(|m| m.modified()).is_ok_and(|m| m >= t) }
 
 /// When control is taken anew, what was before is over.
-pub fn begin() { crate::said::forget(); let _ = std::fs::remove_file(dir().join(OWN)); }
+pub fn begin() { crate::said::forget(); crate::noticed::forget(); let _ = std::fs::remove_file(dir().join(OWN)); }
 /// At the end: the window they worked in meanwhile, if it is still there.
 pub fn own(s: &X) -> Option<u32> {
     let w = std::fs::read_to_string(dir().join(OWN)).ok()?.trim().parse().ok()?;

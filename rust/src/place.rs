@@ -28,6 +28,7 @@ fn in_use<'a>(ax: &A11y, nodes: &'a [Node]) -> Option<&'a Node> {
 
 /// While a form is being filled in, which looks after its fields itself.
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn is_busy() -> bool { BUSY.load(std::sync::atomic::Ordering::Relaxed) }
 pub fn busy(on: bool) { forget(); BUSY.store(on, std::sync::atomic::Ordering::Relaxed) }
 pub fn forget() { for f in [WANTED, FILE] { let _ = std::fs::remove_file(dir().join(f)); } }
 
@@ -55,19 +56,24 @@ pub fn note(s: &X, w: u32, ax: &A11y, n: &Node) {
 /// It is looked at by a helper, so that the step need not wait for that.
 pub fn keep(w: u32) {
     use std::os::unix::process::CommandExt;
-    if BUSY.load(std::sync::atomic::Ordering::Relaxed) || crate::screen::private() || !crate::glow::held() || NOTED.load(std::sync::atomic::Ordering::Relaxed) { return }
-    forget();
+    if BUSY.load(std::sync::atomic::Ordering::Relaxed) || crate::screen::private() || !crate::glow::held() { return }
+    let noted = NOTED.load(std::sync::atomic::Ordering::Relaxed);
     let me = std::process::id().to_string();
     let Ok(exe) = std::env::current_exe() else { return };
-    if std::fs::write(dir().join(WANTED), format!("{w} {me}")).is_err() { return }
+    if !noted { forget(); if std::fs::write(dir().join(WANTED), format!("{w} {me}")).is_err() { return } }
+    crate::noticed::wanted(&me);
     let null = std::process::Stdio::null;
-    let _ = std::process::Command::new(exe).args(["__place", &w.to_string(), &me]).stdin(null()).stdout(null()).stderr(null()).process_group(0).spawn();
+    let _ = std::process::Command::new(exe).args(["__place", &w.to_string(), &me, if noted { "noted" } else { "" }]).stdin(null()).stdout(null()).stderr(null()).process_group(0).spawn();
 }
 /// What the helper does.
-pub fn look(w: u32, id: &str) {
+pub fn look(w: u32, id: &str, noted: bool) {
     let Ok(s) = X::open() else { return };
     let s = &s;
-    unsafe { libc::alarm(5); }
+    unsafe { libc::alarm(8); }
+    if !noted { place(s, w, id) }
+    crate::noticed::keep(s, w, id);
+}
+fn place(s: &X, w: u32, id: &str) {
     // the app may still be at work on the last key: it counts when it stays as it is for a moment
     let r = quietly(|| {
         let (ax, nodes) = access_drawn(s, w).ok()?;

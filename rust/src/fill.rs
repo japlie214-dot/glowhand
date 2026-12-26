@@ -14,13 +14,19 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     let mut unsure: Vec<&str> = vec![];
     let all: Vec<(&str, &str)> = fields.split('\u{1f}').map(|f| f.split_once('=').map(|(n, v)| (n.trim(), v)).filter(|p| !p.0.is_empty())
         .ok_or_else(|| Fail::new("BAD_FIELD", format!("cannot read the field {f:?}")).next("use --field \"NAME=VALUE\", once for each field; a check box takes on or off"))).collect::<R<_>>()?;
+    let all_given = all.clone();
     // before the first is written: a form is not left half done for a field that was never to be filled in
     for (name, _) in &all { refuse_name(s, w, name)? }
+    // what the person has just put into one of these fields stays there
+    let mut kept: Vec<&str> = vec![];
     for (name, value) in &all {
+        if crate::noticed::theirs(name).is_some_and(|t| t != *value) { kept.push(name); continue }
+        crate::noticed::writing(name);
         glow::doing(&format!("filling in “{}”", brief::name(name, 40)));
         match one(s, w, name, value) {
             Ok(true) => {}
             Ok(false) => unsure.push(*name),
+            Err(e) if e.code == THEIRS => { kept.push(name); continue }
             Err(e) => {
             // a window that came in is the reason more often than the field is
             let way = if e.found.iter().any(|f| f.starts_with(crate::aim::DIALOG)) { None } else { access(s, w).ok().and_then(|(ax, nodes)| crate::quietly(|| crate::aim::in_the_way(&ax, &nodes))) };
@@ -31,6 +37,9 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
         }
         done.push(format!("{name:?}"));
     }
+    // also one that was written already, and changed by them after that
+    for (name, value) in &all { if !kept.contains(name) && crate::noticed::theirs(name).is_some_and(|t| t != *value) { kept.push(name) } }
+    let all: Vec<(&str, &str)> = all.into_iter().filter(|f| !kept.contains(&f.0)).collect();
     // the person was here meanwhile: a field that got only a part of its text, and nothing of theirs, is written once more
     if crate::turn::waited() != waited {
         for (name, value) in &all {
@@ -46,6 +55,7 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
         let by = if access(s, w).is_ok_and(|(_, n)| n.iter().any(|n| n.name.trim().eq_ignore_ascii_case(p.trim()))) { "match" } else { "seen" };
         dispatch(&command("click", w, &[(by, p)]))?;
     }
+    for k in &kept { println!("KEPT {k:?} as the person has just set it; {:?} was not written", all_given.iter().find(|f| f.0 == *k).map_or("", |f| f.1)) }
     // only what was read back counts as filled
     let (sure, clicked) = (all.len() - unsure.len(), press.map(|p| format!(", then clicked {p:?}")).unwrap_or_default());
     if sure > 0 { println!("FILLED {sure} field{}{}", if sure == 1 { "" } else { "s" }, if unsure.is_empty() { &clicked } else { "" }) }
@@ -53,6 +63,13 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     Ok(())
 }
 
+const THEIRS: &str = "KEPT_THEIRS";
+pub const ELSEWHERE: &str = "ELSEWHERE";
+/// While this waited for the person they may have changed the very field it was about to write in.
+fn mine(name: &str, value: &str) -> R<()> {
+    if crate::noticed::theirs(name).is_some_and(|t| t != value) { return Err(Fail::new(THEIRS, format!("the person has just changed {name:?} themselves"))) }
+    Ok(())
+}
 /// Whether all these letters stand in the text in this order: then some went missing, and none was added.
 fn part_of(t: &str, whole: &str) -> bool { let mut all = whole.chars(); t.trim_matches('\u{fffc}').chars().all(|c| all.any(|w| w == c)) }
 
@@ -218,6 +235,7 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
                         // a press of the person's closed the list
                         Err(e) if e.code != "PERSON_BUSY" && (crate::turn::theirs() || crate::turn::waited() != waited) => {
                             crate::turn::give_way()?;
+                            mine(name, value)?;
                             s.focus(w)?;
                             // still open from the first time, a click would only close it
                             if !s.menus_of(w).is_empty() { go(&command("key", w, &[("keys", "escape")]))?; sleep(200); }
@@ -264,11 +282,14 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
 /// Clicks a field, selects what is there and writes over it.
 fn typed(s: &X, w: u32, to: &[(&str, &str)], value: &str, by: &[(&str, &str)]) -> R<()> {
     let waited = crate::turn::waited();
-    match typed_once(s, w, to, value, by) {
+    for _ in 0..5 { match typed_once(s, w, to, value, by) {
+        // they were in another field between the click and the letters: nothing was sent, so it begins again
+        Err(e) if e.code == ELSEWHERE => {}
         // the person came between the click and the letters: what they pressed took the cursor out of the field, and it is chosen again
-        Err(e) if matches!(e.code, "INTERRUPTED_MIDSEND" | "KEYS_INTERRUPTED" | "FIELD_CHANGED") && crate::turn::waited() != waited && holds_none_of_theirs(s, w, value) => typed_once(s, w, to, value, by),
-        r => r,
-    }
+        Err(e) if matches!(e.code, "INTERRUPTED_MIDSEND" | "KEYS_INTERRUPTED" | "FIELD_CHANGED") && crate::turn::waited() != waited && holds_none_of_theirs(s, w, value) => return typed_once(s, w, to, value, by),
+        r => return r,
+    } }
+    Err(Fail::new("PERSON_BUSY", "the person came back to this window each time, so the field was left alone").next("ask in the chat when it suits them"))
 }
 /// Whether the field in use holds nothing of the person's: it is empty, or has a part of what is being written.
 fn holds_none_of_theirs(s: &X, w: u32, value: &str) -> bool {
@@ -277,12 +298,16 @@ fn holds_none_of_theirs(s: &X, w: u32, value: &str) -> bool {
 }
 fn typed_once(s: &X, w: u32, to: &[(&str, &str)], value: &str, by: &[(&str, &str)]) -> R<()> {
     match go(&command("click", w, to)) { Err(e) if e.code == "CONTROL_MOVING" => { sleep(200); go(&command("click", w, by))? } r => r? }
+    let clicked = crate::turn::waited();
     follow::rest(120);
     // the click may have gone to something else, whose text is not to be written over
     if s.active() != w { return Err(Fail::new("NOT_FOCUSED", "the click did not bring the window to the front")) }
-    go(&command("key", w, &[("keys", "ctrl+a")]))?;
-    if value.is_empty() { go(&command("key", w, &[("keys", "delete")])) }
-    else { go(&command(if value.contains('\n') || value.chars().count() > follow::TYPED { "paste" } else { "type" }, w, &[("text", value), ("into", "field")])) }
+    if let Some((_, name)) = by.first() { mine(name, value)? }
+    let clicked = clicked.as_millis().to_string();
+    let after = ("after", clicked.as_str());
+    go(&command("key", w, &[("keys", "ctrl+a"), after]))?;
+    if value.is_empty() { go(&command("key", w, &[("keys", "delete"), after])) }
+    else { go(&command(if value.contains('\n') || value.chars().count() > follow::TYPED { "paste" } else { "type" }, w, &[("text", value), ("into", "field"), after])) }
 }
 
 /// The box that belongs to a label: the nearest one to its right in the same row, or else right below it.

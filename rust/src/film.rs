@@ -236,11 +236,11 @@ impl Take {
         self.of(b'E').last().map(|e| e.0).filter(|e| *e >= seen).unwrap_or(last)
     }
     fn work(&self) -> Work { Work::from(&self.of(b'W').last().map(|w| String::from_utf8_lossy(w.1).into_owned()).unwrap_or_default()) }
-    /// What the person told the agent, and when it was heard.
+    /// What the person told the agent or changed themselves, and when that was heard.
     fn told(&self) -> Vec<(f64, String)> {
         let (mut all, mut had) = (vec![], 0);
         for (t, w) in self.of(b'W') {
-            let said: Vec<String> = Work::from(&String::from_utf8_lossy(w)).done.iter().filter_map(|d| d.1.strip_prefix(sign::SAID)).map(|t| format!("The person says: \u{201c}{t}\u{201d}")).collect();
+            let said: Vec<String> = Work::from(&String::from_utf8_lossy(w)).done.iter().filter_map(|d| d.1.strip_prefix(sign::SAID).map(|t| format!("The person says: \u{201c}{t}\u{201d}")).or(d.1.strip_prefix(sign::CHANGED).map(|t| format!("The person changes {t}")))).collect();
             all.extend(said.iter().skip(had).map(|s| (f64::from(t) / 1000.0, s.clone())));
             had = said.len();
         }
@@ -296,6 +296,14 @@ fn cut(k: &Take) -> Vec<Piece> {
 }
 /// `kind id x y w h` of each window.
 fn windows(d: &[u8]) -> Vec<Vec<i32>> { String::from_utf8_lossy(d).lines().map(|l| l.split(' ').filter_map(|n| n.parse::<i32>().ok()).collect::<Vec<_>>()).filter(|v| v.len() == 6).collect() }
+/// So many parts of the window have to change at once to count as news.
+const NEWS: usize = 8;
+/// The parts of the screen that changed.
+fn which(f: &[u8]) -> Option<Vec<i32>> {
+    let mut b = vec![0; 2 * count(f) + 2];
+    flate2::read::DeflateDecoder::new(f).read_exact(&mut b).ok()?;
+    Some(b[2..].chunks_exact(2).map(|c| i32::from(u16::from_le_bytes([c[0], c[1]]))).collect())
+}
 fn count(f: &[u8]) -> usize { let mut b = [0; 2]; flate2::read::DeflateDecoder::new(f).read_exact(&mut b).map_or(0, |()| usize::from(u16::from_le_bytes(b))) }
 
 /// Where the camera looks: the middle and the width of the part of the screen that is shown.
@@ -310,13 +318,26 @@ fn camera(k: &Take, times: &[f64], still: impl Fn(usize) -> bool) -> Vec<View> {
     // the frame round a field: `x y w h ms`
     let frames: Vec<(f64, [f64; 4])> = k.of(b'R').filter_map(|(t, d)| { let v: Vec<f64> = std::str::from_utf8(d).ok()?.split(' ').filter_map(|n| n.parse().ok()).collect(); Some((f64::from(t) / 1000.0, [*v.first()? - f64::from(k.m.x), *v.get(1)? - f64::from(k.m.y), *v.get(2)?, *v.get(3)?])) }).collect();
     let fronts: Vec<(f64, Rect)> = k.of(b'L').filter_map(|(t, d)| windows(d).iter().find(|v| v[0] == 2).map(|v| (f64::from(t) / 1000.0, Rect { x: v[2] - k.m.x, y: v[3] - k.m.y, w: v[4], h: v[5] }))).collect();
+    // where much of the window in front changes: a page that arrives, a list that opens
+    let news: Vec<(f64, (f64, f64, f64, f64))> = k.of(b'F').filter_map(|(t, f)| {
+        let t = f64::from(t) / 1000.0;
+        let r = fronts.iter().take_while(|f| f.0 <= t + 0.3).last()?.1;
+        let cols = (k.m.w + TILE.0 - 1) / TILE.0;
+        let which = which(f)?;
+        let all: Vec<(i32, i32)> = which.iter().map(|n| (n % cols * TILE.0, n / cols * TILE.1)).filter(|(x, y)| r.has(x + TILE.0 / 2, y + TILE.1 / 2))
+            // the card in its corner tells of the work, and is not the work
+            .filter(|(x, y)| x + TILE.0 < k.m.w * 78 / 100 || y + TILE.1 > k.m.h * 22 / 100 && *y < k.m.h * 76 / 100).collect();
+        if all.len() < NEWS { return None }
+        let edge = |v: Option<i32>, more: i32| f64::from(v.unwrap_or(0) + more);
+        Some((t, (edge(all.iter().map(|p| p.0).min(), 0), edge(all.iter().map(|p| p.1).min(), 0), edge(all.iter().map(|p| p.0).max(), TILE.0), edge(all.iter().map(|p| p.1).max(), TILE.1))))
+    }).collect();
     let mut out: Vec<View> = Vec::with_capacity(times.len());
     let (mut goal, mut now, mut speed) = (whole, whole, (0.0, 0.0, 0.0));
     for (i, &t) in times.iter().enumerate() {
         if still(i) { goal = whole } else if i % 6 == 0 {
             // what happens from a little before to a little after, by the clock of the film
             let (a, b) = (times[i.saturating_sub(9)], times[(i + 50).min(times.len() - 1)]);
-            let mut near = points.iter().filter(|p| p.0 >= a && p.0 <= b).map(|p| (p.1, p.2, p.1, p.2)).chain(frames.iter().filter(|f| f.0 >= a && f.0 <= b).map(|(_, r)| (r[0], r[1], r[0] + r[2].min(w * 0.4), r[1] + r[3].min(h * 0.3))));
+            let mut near = points.iter().filter(|p| p.0 >= a && p.0 <= b).map(|p| (p.1, p.2, p.1, p.2)).chain(frames.iter().filter(|f| f.0 >= a && f.0 <= b).map(|(_, r)| (r[0], r[1], r[0] + r[2].min(w * 0.4), r[1] + r[3].min(h * 0.3)))).chain(news.iter().filter(|n| n.0 >= a && n.0 <= b).map(|n| n.1));
             if let Some(first) = near.next() {
                 let b = near.fold(first, |a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
                 let mut wide = (((b.2 - b.0) * 1.5).max((b.3 - b.1) * 1.5 * w / h)).clamp(w / 1.9, w);

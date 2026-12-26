@@ -39,7 +39,10 @@ while a:
     s = a.pop(0)
     if s == "to": to(*map(int, a.pop(0).split(",")))
     elif s == "nudge": n_ = int(a.pop(0)); [move(3, 2) for _ in range(n_)]
-    elif s == "click": button(1); button(0)
+    elif s == "click":
+        button(1); button(0)
+        # a hand takes this long from the mouse to the keys; faster ones overtake the click, which the window manager looks at first
+        if a and a[0] in ("type", "key"): time.sleep(0.35)
     elif s == "down": button(1)
     elif s == "up": button(0)
     elif s == "type": write(a.pop(0).replace("\\n", "\n"))

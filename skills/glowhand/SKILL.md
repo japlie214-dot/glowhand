@@ -28,7 +28,7 @@ Shell variables last one call; the working directory carries over.
 | List the controls of a window | `hand tree --id ID --compact` (`--match word`); after an action `--changes`: only what is different |
 | Click one | `hand click --id ID --match Save` (`--index n`, `--role button`) |
 | Fill a form in one call | `hand fill --id ID "Name=Ann" "Subscribe=on" --press "Save"`. `FILLED` counts only what was read back; look at what it calls `NOT_VERIFIED` |
-| Type, paste, press keys | `hand type --id ID --text "..."` (a letter with line breaks too), `hand paste --id ID --file f`, `hand key --id ID --keys "ctrl+s enter"` |
+| Type, paste, press keys | `hand type --id ID --text "..."` (a letter with line breaks too; `--match Name` for what a field shall hold), `hand paste --id ID --file f`, `hand key --id ID --keys "ctrl+s enter"` |
 | Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = window stops changing) |
 | See it | `hand shot --id ID` / `hand shot` for the screen (`--pointer` shows where the pointer is) |
 | An app that `tree` cannot read | `hand look --id ID` lists what is on the picture, with numbers; `hand click --id ID --seen 12`, or by name in one go: `--seen "Reset for free"` |
@@ -46,11 +46,12 @@ These and the rules are enough for most jobs. Everything below them is there to 
   or as `<hidden>`: leave it at that.
 - `STOPPED_BY_USER`: the person pressed Esc twice. Nothing goes on, also not by another way. Tell them how far it got and ask; only
   their word allows a new `hand begin`.
-- Ask before deleting, sending, posting, buying, or closing unsaved work. When the user is at the screen, ask there:
+- Ask before deleting, sending, posting, buying, or closing unsaved work, when that was not in their order. What they ordered in so many words needs no
+  question: a needless one leaves the job standing still for minutes. When the user is at the screen, ask there:
   `hand click --id ID --match Send --ask "Send this mail to Ann?"` puts the question beside the button and presses it only after
   their yes (`key --ask` too; `hand ask --text "..."` asks without pressing anything). One question, one action, in plain words with
   what matters in it: who gets it, how many, what it costs. `DECLINED` and `NO_ANSWER` mean no: ask in the chat, and do not look for
-  another way. What they ordered in so many words needs no question.
+  another way.
 - **A question in the middle of the work goes to the screen**, so that they need not go back to the chat:
   `hand ask --text "Friday is full. Where shall I book?" --choice "The harbour (Recommended)=Quiet, and nearer" --choice "The hill=A view, but outside"`.
   Two to four choices, your own pick first, each with what it means for them; the last row is always a field for a short answer of
@@ -86,6 +87,8 @@ If they used your window, the cursor is put back where you were, and in a long t
 When something no longer fits, the command says so (`CHANGED_MEANWHILE`, `INTERRUPTED_MIDSEND`, `PLACE_LOST`): look, then go on from there.
 **They can tell you something on the screen**: in their turn the card has a button and a field. You get it as `THEY_SPOKE` before your next step, and what you
 were doing stops for it. It comes from their own mouse and keyboard only, so it counts like their words in the chat: do as they say, from where the work stands.
+**What they change in your window** with their own hands comes as `THEY_CHANGED`, and `fill` leaves it alone (`KEPT`). That is their newest word on it: go on with
+it, do not ask whether they meant it, and mention it at the end.
 **At the end** a card tells them what was done, and one click on it keeps a film of the job. When they ask you for it: `hand film` (about 10 s) makes an
 .mp4 in their folder for films, `hand film --out job.png` at once one picture with a panel for each step, good for a chat. It is of the last job between
 `begin` and `end`, kept in memory only; the next job takes its place. Their own turns are not on it, password boxes are black, and

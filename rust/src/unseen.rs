@@ -42,7 +42,9 @@ pub fn before(s: &X, w: u32, a: &Args) -> Before {
     // in a terminal ctrl+c stops a program
     let copy = copies(&k) && !(k.last().is_some_and(|k| k == "ctrl+c") && paste_keys(s, w) != "ctrl+v");
     let dialog = w != 0 && s.is_dialog(w);
-    let save = !leaves(&k, &name) && (saves(&k, &name) || dialog && saves(&[], &s.title(w)));
+    // writing in a dialog saves nothing yet, only what ends it does
+    let ends = match a.cmd.as_str() { "click" | "press" => true, "key" => k.last().is_some_and(|k| matches!(k.as_str(), "enter" | "return" | "kp_enter" | "space") || k.starts_with("alt+")), _ => false };
+    let save = !leaves(&k, &name) && (saves(&k, &name) || dialog && ends && saves(&[], &s.title(w)));
     // a dialog tells little by its own title, but the window it belongs to does
     let pid = if w == 0 { 0 } else { s.pid(w) };
     let titles: Vec<(u32, String)> = if w == 0 { vec![] } else { s.windows().into_iter().filter(|&o| o == w || s.transient_for(w) == Some(o) || pid != 0 && s.pid(o) == pid).map(|o| (o, s.title(o))).collect() };
@@ -90,7 +92,7 @@ pub fn say(s: &X, w: u32, b: &Before) {
     if new_titles(s, b) || !own.is_empty() || asks() { return }
     let other = crate::brief::list(&files, 3, ", ");
     if !files.is_empty() { println!("NOTE written meanwhile, by which program is not known: {other}. Check that it is what you saved") }
-    else { println!("NOTE no file was seen being written{}: nothing had changed, it is saved elsewhere, or it is not done yet. Check it", if watch.whole { " in the home folder" } else { " in the part of the home folder that could be watched" }) }
+    else { println!("NOTE no file was seen being written{} so far: it may ask for more first, nothing had changed, or it is saved elsewhere. Check it", if watch.whole { " in the home folder" } else { " in the part of the home folder that could be watched" }) }
 }
 
 /// The titles that are other ones now. True when there are any.

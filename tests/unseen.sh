@@ -25,7 +25,8 @@ want="WRITTEN $HOME/glowhand-test/x/y/z/deep.txt ("; ok "a file deep down among 
 saveas(){ $D key --id "$M" --keys ctrl+shift+s >/dev/null; Q=$($D find --app mousepad --dialog --timeout 8); $D wait --id "$Q" >/dev/null; }
 sleep 1; M=$($D find --app mousepad --timeout 5); saveas; out=$($D key --id "$Q" --keys escape 2>&1)
 ok "leaving a dialog says nothing of a file" '[[ $out != *NOTE* && $out != *WRITTEN* ]] || { echo "$out"; false; }'
-saveas; $D key --id "$Q" --keys ctrl+a >/dev/null; $D type --id "$Q" --text "$tmp/outside.txt" >/dev/null
+saveas; out=$($D type --id "$Q" --match "Name" --text "$tmp/outside.txt" 2>&1)
+ok "a named field is typed into, and typing in a dialog is no save yet" '[[ $out == *FILLED* && $out != *NOTE* ]] || { echo "$out"; false; }'
 want="WRITTEN $tmp/outside.txt (";           ok "a file outside the home folder is told as well" 'says $D key --id "$Q" --keys enter'
 out=$($D tree --id "$M" --match "no such words" 2>&1); ok "nothing of that name: the picture is the next step" '[[ $out == *"look --id $M --match"* ]] || { echo "$out"; false; }'
 /usr/bin/python3 "$here/unseen.py" & p=$!; V=$($D find --title Vault --timeout 10); sleep 0.5

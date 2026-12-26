@@ -1,4 +1,4 @@
-# Windows for two at one desk. usage: desk.py form|mine|drop|plain|member|shift|cover     What happens in them is written to KIND.log
+# Windows for two at one desk. usage: desk.py form|mine|drop|plain|member|shift|cover|order     What happens in them is written to KIND.log
 import sys, gi; gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")
 kind = sys.argv[1]
 log = lambda t: open(kind + ".log", "a").write(t + "\n")
@@ -29,6 +29,11 @@ elif kind == "cover":    # a button that lies over all the others, except for th
     for n in ("Delete all", "Save draft", "Print"):
         x = Gtk.Button(label=n); x.connect("clicked", lambda x: log(x.get_label())); b.pack_start(x, True, True, 0)
     c = Gtk.Button(label="Buy now"); c.connect("clicked", lambda x: log("Buy now")); c.set_size_request(int(sys.argv[2]) if len(sys.argv) > 2 else 700, 420); c.set_halign(Gtk.Align.START); o.add_overlay(c)
+elif kind == "order":
+    w.set_default_size(900, 420)
+    for n in ("Name", "Town"):
+        l = Gtk.Label(label=n, xalign=0); e = Gtk.Entry(); l.set_mnemonic_widget(e); e.get_accessible().set_name(n); box.pack_start(l, False, False, 0); box.pack_start(e, False, False, 0)
+    c = Gtk.ComboBoxText(); [c.append_text(d) for d in ("Monday", "Wednesday", "Friday")]; c.get_accessible().set_name("Day"); box.pack_start(c, False, False, 0); box.pack_start(Gtk.CheckButton(label="Gift"), False, False, 0)
 elif kind == "mine":
     w.set_default_size(700, 500); w.move(1100, 300)
     t = Gtk.TextView(); t.get_accessible().set_name("My notes"); s = Gtk.ScrolledWindow(vexpand=True); s.add(t); box.add(s)

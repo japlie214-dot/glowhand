@@ -25,6 +25,7 @@ mod ownwin;
 mod page;
 mod draft;
 mod record;
+mod noticed;
 mod place;
 mod places;
 mod run;
@@ -116,6 +117,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   page    [--tab N] --check            whether sites can see that a program drives this browser; no site is asked
   page    [--tab N] [--into FIELD [--nth N]] [--type T] [--keys K]   type into it in the background: the real keyboard and pointer stay free
   type    --id ID --text T             never presses Enter; a line break is typed as one
+  type    --id ID --match NAME --text T    what the field of that name shall hold, read back: the same as `fill`
   paste   --id ID (--text T | --file F) [--keys ctrl+v]
   key     --id ID --keys \"ctrl+s enter\"
   shortcuts [--id ID] [--match W]      keyboard shortcuts of the desktop, or of one app, in `key --keys` form
@@ -155,7 +157,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &["job"]
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("film", &["out"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
-    ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
+    ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct", "match"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
@@ -176,7 +178,7 @@ fn suggested(v: &[String], allowed: &[&str]) -> Option<Vec<String>> {
             None => { bare.push(v[i].as_str()); i += 1 }
         }
     }
-    let option = ["match", "text", "keys", "to"].iter().find(|o| allowed.contains(o) && !line.iter().any(|w| w.strip_prefix("--") == Some(o)))?;
+    let option = ["match", "text", "keys", "to"].iter().find(|o| allowed.contains(o) && !(line[0] == "type" && **o == "match") && !line.iter().any(|w| w.strip_prefix("--") == Some(o)))?;
     if bare.is_empty() || bare[0].starts_with('-') { return None }
     line.extend([format!("--{option}"), bare.join(" ")]);
     Args::parse(line.clone()).is_ok().then_some(line)
@@ -197,7 +199,7 @@ impl Args {
             return Err(usage(Fail::new("UNKNOWN_COMMAND", format!("there is no command {cmd:?}"))
                 .found(format!("commands: {}", COMMANDS.iter().map(|c| c.0).collect::<Vec<_>>().join(" ")))));
         };
-        let mut opt = HashMap::new();
+        let mut opt: HashMap<String, String> = HashMap::new();
         let mut i = 1;
         while i < v.len() {
             // a form's fields need no --field before each
@@ -217,6 +219,13 @@ impl Args {
             if k == "mark" || k == "field" || k == "choice" || k == "name" && cmd == "look" { opt.entry(k.into()).and_modify(|v: &mut String| { v.push('\u{1f}'); v.push_str(val) }).or_insert_with(|| val.clone()); }
             else { opt.insert(k.into(), val.clone()); }
             i += 2;
+        }
+        // text for a field that is named is the same as filling it in: found, written and read back
+        if let ("type", Some(name), Some(text)) = (cmd.as_str(), opt.get("match").cloned(), opt.get("text").cloned()) {
+            if name.contains('=') { return Err(Fail::new("BAD_FIELD", format!("{name:?} cannot be the name of a field here, as it holds a =")).next("name a part of it without the =")) }
+            opt.retain(|k, _| k == "id" || k == "title");
+            opt.insert("field".into(), format!("{name}={text}"));
+            return Ok(Args { cmd: "fill".into(), opt });
         }
         Ok(Args { cmd, opt })
     }
@@ -2461,6 +2470,7 @@ fn dispatch(a: &Args) -> R<()> {
     if cmd == "end" {
         said::heard(false)?;
         said::forget();
+        noticed::forget();
         glow::drop_hold(); glow::stamp("until", glow::LINGER)?;
         let _ = std::fs::write(glow::dir().join("ended"), "");
         // the desk as it was: what they worked in themselves meanwhile is in front again
@@ -2574,7 +2584,7 @@ fn dispatch(a: &Args) -> R<()> {
         "tree" | "look" if a.get("full").is_some() && !brief::whole_wanted() => { brief::full(true); let r = dispatch(a); brief::full(false); r }
         "tree" => tree(&s, target(&s, a)?, a),
         "look" => look_at(&s, target(&s, a)?, a),
-        "fill" => { said::heard(false)?; let w = target(&s, a)?; place::busy(true); let r = fill::run(&s, w, a.need("field")?, a.get("press")); place::busy(false); if r.is_ok() { place::keep(w) } r }
+        "fill" => { said::heard(false)?; let w = target(&s, a)?; noticed::begin(&s, w); place::busy(true); let r = fill::run(&s, w, a.need("field")?, a.get("press")); place::busy(false); if r.is_ok() { place::keep(w) } r }
         "notes" => {
             let app = match a.get("app") { Some(p) => p.to_string(), None => app_of(&s, target(&s, a)?) };
             notes::run(&app, a.get("add"), if a.get("forget").is_some() { Some(a.num("forget")?.max(0) as usize) } else { None })
@@ -2604,7 +2614,7 @@ fn dispatch(a: &Args) -> R<()> {
             glow::acquire()?;
             // before anything else is done the agent hears what they said
             if cmd != "shot" && cmd != "text" { said::heard(false)? }
-            if w != 0 && cmd != "shot" && cmd != "text" { keep_look(&s, w) }
+            if w != 0 && cmd != "shot" && cmd != "text" { noticed::begin(&s, w); keep_look(&s, w) }
             if w != 0 { await_control(&s, w, a)?; }
             if matches!(cmd, "type" | "paste" | "key" | "click" | "drag" | "scroll" | "hover") { s.unseized(w)? }
             let mut open = watched(&s, cmd);
@@ -2714,6 +2724,8 @@ fn text(s: &X, w: u32, area: Rect, own: Option<(u32, i32, i32)>, a: &Args) -> R<
 fn act(s: &X, w: u32, a: &Args) -> R<()> {
     // letters and keys go where the cursor is, and the person may have taken it elsewhere since the last step
     if matches!(a.cmd.as_str(), "type" | "paste" | "key") { s.focus(w)?; place::back(s, w)? }
+    // a field of a form was clicked, and the person had the computer since: the cursor may be in another one
+    if a.get("after").is_some_and(|t| t != turn::waited().as_millis().to_string()) { return Err(Fail::new(fill::ELSEWHERE, "the person used the computer after the field was clicked; nothing was sent").next("click the field again, then the same")) }
     if !matches!(a.cmd.as_str(), "shot" | "text" | "hover" | "scroll") { place::forget() }
     match a.cmd.as_str() {
         "shot" | "text" => {
@@ -3092,7 +3104,7 @@ fn main() {
         Some("__view") => view::run(v.get(1).map_or("", String::as_str), std::path::Path::new(v.get(2).map_or("", String::as_str))),
         Some("__a11y") => a11y::keep_listening(),
         Some("__tell") => { let n: Vec<i32> = v[1..].iter().filter_map(|v| v.parse().ok()).collect(); if let [x, y, w, h] = n[..] { said::write(Rect { x, y, w, h }) } else { Ok(()) } }
-        Some("__place") => { if let (Some(Ok(w)), Some(id)) = (v.get(1).map(|w| w.parse()), v.get(2)) { place::look(w, id) } return }
+        Some("__place") => { if let (Some(Ok(w)), Some(id)) = (v.get(1).map(|w| w.parse()), v.get(2)) { place::look(w, id, v.get(3).is_some_and(|n| n == "noted")) } return }
         Some("__clip") => {
             let mut t = vec![];
             let _ = std::io::stdin().read_to_end(&mut t);
@@ -3111,6 +3123,7 @@ fn main() {
             if let Some(c) = caption(&a) { glow::doing(&c); } else if let Some(c) = looking(&a).filter(|_| glow::held()) { glow::doing(&c); }
             let r = dispatch(&a);
             turn::tell();
+            noticed::tell();
             // what only looked, and looked in the wrong place, is no news for the person
             let did = acting && a.cmd != "shot" || matches!(a.cmd.as_str(), "wait" | "find");
             glow::idle(r.as_ref().err().filter(|e| did && !e.is_slip()).map(|e| e.plainly()));

@@ -140,6 +140,8 @@ impl Work {
 }
 /// How a line on the card begins that holds what the person told the agent.
 pub const SAID: &str = "You said: ";
+/// And one that holds what the person changed with their own hands.
+pub const CHANGED: &str = "You changed ";
 /// One line, not too long, for the person to read.
 pub fn line(t: &str) -> String {
     let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
