@@ -79,6 +79,23 @@ fn arrow(em: i32) -> Sheet {
 /// The tag beside the pointer.
 pub fn tag(text: &str, em: i32, ground: Colour) -> R<Sheet> { plaque(text, em, ground, 26 * em, em / 8) }
 /// The same without the corner that points at something, for a film.
+/// What a film says in the middle of the picture, as wide as there is room.
+pub fn notice(text: &str, em: i32, wide: i32) -> R<Sheet> { plaque(text, em, BLUE, (40 * em).min(wide * 8 / 10), em * 3 / 5) }
+/// The card as the lower part of a tall film: the job, what has just been done, what is done now, and what comes next.
+pub fn band(k: &Work, wide: i32, high: i32) -> R<Sheet> {
+    let mut s = Sheet::new(wide, high);
+    s.plate(&Rect { x: 0, y: 0, w: wide, h: high }, [0; 4], GROUND, 1.0);
+    let (em, pad) = (wide / 24, wide / 18);
+    // it has to fit: the least important lines go first
+    let (mut before, mut after) = (2, 3);
+    loop {
+        let part = Work { job: k.job.clone(), done: k.done.iter().skip(k.done.len().saturating_sub(before)).cloned().collect(), now: k.now.clone(), next: k.next.iter().take(after).cloned().collect() };
+        let (c, _) = lines(&part, em, wide - 2 * pad, "", false)?;
+        if c.h > high - em / 2 && (before, after) != (0, 0) { if after > 1 { after -= 1 } else if before > 1 { before -= 1 } else if after > 0 { after = 0 } else { before = 0 } continue }
+        for y in 0..c.h { for x in 0..c.w { let i = ((y * c.w + x) * 4) as usize; let (tx, ty) = (x + pad - em, y + em / 4); if tx >= 0 && tx < wide && ty < high && c.px[i + 3] > 0 { let o = ((ty * wide + tx) * 4) as usize; s.px[o..o + 4].copy_from_slice(&c.px[i..i + 4]) } } }
+        return Ok(s)
+    }
+}
 pub fn caption(text: &str, em: i32, ground: Colour) -> R<Sheet> { plaque(text, em, ground, 40 * em, em * 3 / 5) }
 fn plaque(text: &str, em: i32, ground: Colour, wrap: i32, corner: i32) -> R<Sheet> {
     let t = mark::words(text, f64::from(em), wrap, false, ground, WHITE)?;
@@ -157,8 +174,9 @@ pub fn line(t: &str) -> String {
 const TELL: &str = "Tell the agent something";
 
 /// The card, and where on it the button is, if it has one.
-fn card(k: &Work, em: i32, hint: &str, tell: bool) -> R<(Sheet, Option<Rect>)> {
-    let (pad, wrap, small) = (em, 21 * em, f64::from(em) * 0.8);
+fn card(k: &Work, em: i32, hint: &str, tell: bool) -> R<(Sheet, Option<Rect>)> { lines(k, em, 21 * em, hint, tell) }
+fn lines(k: &Work, em: i32, wrap: i32, hint: &str, tell: bool) -> R<(Sheet, Option<Rect>)> {
+    let (pad, small) = (em, f64::from(em) * 0.8);
     let size = f64::from(em) * 0.92;
     // what stands before a line, the line, and the room above it
     let mut rows: Vec<(&str, Colour, Words, i32)> = vec![];
@@ -171,13 +189,13 @@ fn card(k: &Work, em: i32, hint: &str, tell: bool) -> R<(Sheet, Option<Rect>)> {
     if crate::said::waits() { rows.push(("next", PALE, w("What you said is read first", size, false, PALE)?, em / 3)); }
     let words = if tell { Some(mark::words(TELL, size, wrap, true, BLUE, WHITE)?) } else { None };
     let room = words.as_ref().map_or(0, |b| b.h + em * 3 / 2);
-    rows.push(("", PALE, w(hint, small, false, PALE)?, em * 2 / 3));
+    if !hint.is_empty() || tell { rows.push(("", PALE, w(hint, small, false, PALE)?, em * 2 / 3)); }
     let lead = em * 3 / 2;
     let left = |mark: &str| if mark.is_empty() { 0 } else { lead };
     let wide = rows.iter().map(|r| r.2.w + left(r.0)).max().unwrap_or(1).max(15 * em);
     let high: i32 = rows.iter().map(|r| r.2.h + r.3).sum::<i32>() + room;
     let mut s = Sheet::new(wide + 2 * pad, high + 2 * pad * 4 / 5);
-    s.panel(em);
+    if !hint.is_empty() { s.panel(em); }
     let mut y = pad * 4 / 5;
     let (mut at, end) = (None, rows.len() - 1);
     for (n, (mark, ink, t, above)) in rows.iter().enumerate() {

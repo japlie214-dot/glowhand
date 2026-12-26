@@ -311,9 +311,13 @@ fn count(f: &[u8]) -> usize { let mut b = [0; 2]; flate2::read::DeflateDecoder::
 struct View { x: f64, y: f64, w: f64 }
 
 /// One view for every picture of the film. It moves in on what is used, stays while that stays near, and moves gently.
-fn camera(k: &Take, times: &[f64], still: impl Fn(usize) -> bool) -> Vec<View> {
+/// `shape`: how high a view is for its width. One that is higher than the screen shows a part of it at most, and goes nearer, as it is for a phone.
+fn camera(k: &Take, times: &[f64], shape: f64, still: impl Fn(usize) -> bool) -> Vec<View> {
     let (w, h) = (f64::from(k.m.w), f64::from(k.m.h));
-    let whole = View { x: w / 2.0, y: h / 2.0, w };
+    let most = w.min(h / shape);
+    let tall = most < w * 0.95;
+    let (least, round, small) = if tall { (most * 0.52, 1.18, 1.0) } else { (w / 1.9, 1.5, 0.7) };
+    let mut whole = View { x: w / 2.0, y: h / 2.0, w: most };
     let points: Vec<(f64, f64, f64)> = k.of(b'P').map(|(t, p)| (f64::from(t) / 1000.0, f64::from(i16::from_le_bytes([p[0], p[1]])) - f64::from(k.m.x), f64::from(i16::from_le_bytes([p[2], p[3]])) - f64::from(k.m.y))).collect();
     // the frame round a field: `x y w h ms`
     let frames: Vec<(f64, [f64; 4])> = k.of(b'R').filter_map(|(t, d)| { let v: Vec<f64> = std::str::from_utf8(d).ok()?.split(' ').filter_map(|n| n.parse().ok()).collect(); Some((f64::from(t) / 1000.0, [*v.first()? - f64::from(k.m.x), *v.get(1)? - f64::from(k.m.y), *v.get(2)?, *v.get(3)?])) }).collect();
@@ -324,49 +328,62 @@ fn camera(k: &Take, times: &[f64], still: impl Fn(usize) -> bool) -> Vec<View> {
         let r = fronts.iter().take_while(|f| f.0 <= t + 0.3).last()?.1;
         let cols = (k.m.w + TILE.0 - 1) / TILE.0;
         let which = which(f)?;
-        let all: Vec<(i32, i32)> = which.iter().map(|n| (n % cols * TILE.0, n / cols * TILE.1)).filter(|(x, y)| r.has(x + TILE.0 / 2, y + TILE.1 / 2))
+        let mut all: Vec<(i32, i32)> = which.iter().map(|n| (n % cols * TILE.0, n / cols * TILE.1)).filter(|(x, y)| r.has(x + TILE.0 / 2, y + TILE.1 / 2))
             // the card in its corner tells of the work, and is not the work
             .filter(|(x, y)| x + TILE.0 < k.m.w * 78 / 100 || y + TILE.1 > k.m.h * 22 / 100 && *y < k.m.h * 76 / 100).collect();
         if all.len() < NEWS { return None }
         let edge = |v: Option<i32>, more: i32| f64::from(v.unwrap_or(0) + more);
+        // a tall film goes as near as most of it allows: what changes far away at the same time, such as a bar with numbers at the bottom, is left out.
+        // Of two alike it is the upper left one, as that is where it is read from
+        if tall { for (n, wide) in [least * 0.9, (least + most) / 2.0, most].into_iter().enumerate() {
+            let (vw, vh) = (wide as i32, (wide * shape) as i32);
+            let starts = |of: fn(&(i32, i32)) -> i32| { let mut v: Vec<i32> = all.iter().map(of).collect(); v.sort_unstable(); v.dedup(); v };
+            let (xs, ys) = (starts(|p| p.0), starts(|p| p.1));
+            let inside = |p: &(i32, i32), x: i32, y: i32| p.0 >= x && p.0 + TILE.0 - x <= vw && p.1 >= y && p.1 + TILE.1 - y <= vh;
+            let mut best = (0, 0, 0);
+            for &y in &ys { for &x in &xs { let c = all.iter().filter(|p| inside(p, x, y)).count(); if c * 100 > best.0 * 104 { best = (c, x, y) } } }
+            if best.0 * 100 >= all.len() * 72 || n == 2 { all.retain(|p| inside(p, best.1, best.2)); break }
+        } }
         Some((t, (edge(all.iter().map(|p| p.0).min(), 0), edge(all.iter().map(|p| p.1).min(), 0), edge(all.iter().map(|p| p.0).max(), TILE.0), edge(all.iter().map(|p| p.1).max(), TILE.1))))
     }).collect();
     let mut out: Vec<View> = Vec::with_capacity(times.len());
     let (mut goal, mut now, mut speed) = (whole, whole, (0.0, 0.0, 0.0));
     for (i, &t) in times.iter().enumerate() {
-        if still(i) { goal = whole } else if i % 6 == 0 {
+        if tall && i == 0 { if let Some((_, f)) = fronts.iter().take_while(|f| f.0 <= t + 0.3).last() { whole.x = f64::from(f.x) + f64::from(f.w) / 2.0; } }
+        // the end of a tall one stays where the work was
+        if still(i) { goal = if tall && i > 30 { goal } else { whole } } else if i % 6 == 0 {
             // what happens from a little before to a little after, by the clock of the film
             let (a, b) = (times[i.saturating_sub(9)], times[(i + 50).min(times.len() - 1)]);
             let mut near = points.iter().filter(|p| p.0 >= a && p.0 <= b).map(|p| (p.1, p.2, p.1, p.2)).chain(frames.iter().filter(|f| f.0 >= a && f.0 <= b).map(|(_, r)| (r[0], r[1], r[0] + r[2].min(w * 0.4), r[1] + r[3].min(h * 0.3)))).chain(news.iter().filter(|n| n.0 >= a && n.0 <= b).map(|n| n.1));
             if let Some(first) = near.next() {
                 let b = near.fold(first, |a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
-                let mut wide = (((b.2 - b.0) * 1.5).max((b.3 - b.1) * 1.5 * w / h)).clamp(w / 1.9, w);
+                let mut wide = (((b.2 - b.0) * round).max((b.3 - b.1) * round / shape)).clamp(least, most);
                 let mut v = View { x: (b.0 + b.2) / 2.0, y: (b.1 + b.3) / 2.0, w: wide };
                 if let Some((_, f)) = fronts.iter().take_while(|f| f.0 <= t + 0.3).last() {
                     let (fx, fy, fw, fh) = (f64::from(f.x), f64::from(f.y), f64::from(f.w), f64::from(f.h));
                     // a small window is shown whole, and of a large one no more than itself
-                    let all = (fw * 1.1).max(fh * 1.1 * w / h);
-                    if all < w * 0.7 && b.0 >= fx - 40.0 && b.2 <= fx + fw + 40.0 { wide = wide.max(all); v = View { x: fx + fw / 2.0, y: fy + fh / 2.0, w: wide } }
+                    let all = (fw * 1.1).max(fh * 1.1 / shape);
+                    if all < most * small && b.0 >= fx - 40.0 && b.2 <= fx + fw + 40.0 { wide = wide.max(all); v = View { x: fx + fw / 2.0, y: fy + fh / 2.0, w: wide } }
                     else {
-                        let (hw, hh) = (wide / 2.0, wide * h / w / 2.0);
+                        let (hw, hh) = (wide / 2.0, wide * shape / 2.0);
                         if fw >= wide && b.0 >= fx { v.x = v.x.clamp(fx + hw, fx + fw - hw) }
                         if fh >= hh * 2.0 && b.1 >= fy { v.y = v.y.clamp(fy + hh, fy + fh - hh) }
                     }
                 }
-                if wide > w * 0.8 { v = whole }
-                let (hw, hh) = (goal.w * 0.4, goal.w * 0.4 * h / w);
+                if !tall && wide > w * 0.8 { v = whole }
+                let (hw, hh) = (goal.w * 0.4, goal.w * 0.4 * shape);
                 let inside = b.0 >= goal.x - hw && b.2 <= goal.x + hw && b.1 >= goal.y - hh && b.3 <= goal.y + hh;
                 if !inside || goal.w > v.w * 1.45 || v.w > goal.w * 1.05 { goal = v }
             }
         }
         // never past the edge of the screen
-        let g = View { x: goal.x.clamp(goal.w / 2.0, w - goal.w / 2.0), y: goal.y.clamp(goal.w * h / w / 2.0, h - goal.w * h / w / 2.0), w: goal.w };
+        let g = View { x: goal.x.clamp(goal.w / 2.0, w - goal.w / 2.0), y: goal.y.clamp(goal.w * shape / 2.0, (h - goal.w * shape / 2.0).max(goal.w * shape / 2.0)), w: goal.w };
         let step = 1.0 / FPS;
         let pull = |now: &mut f64, v: &mut f64, to: f64| { let o = 4.2; *v += (o * o * (to - *now) - 2.0 * o * *v) * step; *now += *v * step; };
         pull(&mut now.x, &mut speed.0, g.x); pull(&mut now.y, &mut speed.1, g.y); pull(&mut now.w, &mut speed.2, g.w);
-        now.w = now.w.clamp(w / 3.0, w);
+        now.w = now.w.clamp(least * 0.63, most);
         let _ = t;
-        out.push(View { x: now.x.clamp(now.w / 2.0, w - now.w / 2.0), y: now.y.clamp(now.w * h / w / 2.0, h - now.w * h / w / 2.0), w: now.w });
+        out.push(View { x: now.x.clamp(now.w / 2.0, w - now.w / 2.0), y: now.y.clamp(now.w * shape / 2.0, (h - now.w * shape / 2.0).max(now.w * shape / 2.0)), w: now.w });
     }
     out
 }
@@ -557,14 +574,21 @@ fn makers(size: (i32, i32), out: &str) -> Vec<std::process::Command> {
     all
 }
 
+/// The tall film, and how much of it below the work is for the steps. It is what one gets, as a film is sent to a phone: there the writing on it is 1.7
+/// times as large as on one that is as wide as the screen.
+const TALL: (i32, i32) = (1080, 1440);
+const BAND: i32 = 470;
 /// Makes the film: (how long it is, how long the work took).
-pub fn make(out: &Path) -> R<(f64, f64)> {
+pub fn make(out: &Path, tall: bool) -> R<(f64, f64)> {
     let k = Take::read()?;
     let pieces = cut(&k);
     // even numbers, which every player needs, and no larger than a phone or a screen shows
     let shrink = (1920.0 / f64::from(k.m.w)).min(1.0);
     let size = ((f64::from(k.m.w) * shrink) as i32 & !1, (f64::from(k.m.h) * shrink) as i32 & !1);
-    let em = size.0 / 62;
+    // for a phone: the work above, near enough to be read, and the steps below it
+    let size = if tall { TALL } else { size };
+    let stage_h = if tall { TALL.1 - BAND } else { size.1 };
+    let em = if tall { size.0 / 34 } else { size.0 / 62 };
     let end = k.end();
     let work = k.work();
     let took: f64 = pieces.iter().filter(|p| p.pace != Pace::Away).map(|p| p.to - p.from).sum();
@@ -575,15 +599,17 @@ pub fn make(out: &Path) -> R<(f64, f64)> {
     let (before, after) = ((title * FPS) as usize, (close * FPS) as usize);
     let clock: Vec<f64> = std::iter::repeat_n(times[0].0, before).chain(times.iter().map(|t| t.0)).chain(std::iter::repeat_n(f64::from(end) / 1000.0, after)).collect();
     let (film, all) = (times.len(), clock.len());
-    let views = camera(&k, &clock, |i| i < before + 20 || i + 25 > before + film);
+    let views = camera(&k, &clock, f64::from(stage_h) / f64::from(size.0), |i| i < before + 20 || i + 25 > before + film);
     let first = sign::poster(&work.job, None, em, size.0)?;
     let last = sign::poster(&work.job, Some((&work, &if took >= 5.0 { format!("{} of work. The waits are cut short here", spell(took)) } else { spell(took) })), em, size.0)?;
     // what they said stands where their turn is on the film
-    let told: Vec<(usize, Sheet)> = k.told().into_iter().filter_map(|(t, s)| Some((pieces.iter().rposition(|p| p.pace == Pace::Away && p.from <= t)?, sign::caption(&s, em * 5 / 4, sign::BLUE).ok()?))).collect();
+    let told: Vec<(usize, Sheet)> = k.told().into_iter().filter_map(|(t, s)| Some((pieces.iter().rposition(|p| p.pace == Pace::Away && p.from <= t)?, sign::notice(&s, em * 5 / 4, size.0).ok()?))).collect();
     let away = [(b"theirs", "The person takes the mouse. The agent waits, then goes on"), (b"asked\0", "The agent asks first, and waits for the answer")]
-        .map(|(k, t)| (k, sign::caption(t, em * 5 / 4, sign::BLUE)));
+        .map(|(k, t)| (k, sign::notice(t, em * 5 / 4, size.0)));
     let mut said: (String, Option<Sheet>, f64) = (String::new(), None, 0.0);
     let steps: Vec<(f64, String)> = k.of(b'W').map(|(t, w)| (f64::from(t) / 1000.0, Work::from(&String::from_utf8_lossy(w)).now)).filter(|s| !s.1.is_empty()).collect();
+    // the card, as large as the film is wide
+    let cards: Vec<(f64, Sheet)> = if tall { k.of(b'W').filter_map(|(t, w)| Some((f64::from(t) / 1000.0, sign::band(&Work::from(&String::from_utf8_lossy(w)), size.0, BAND).ok()?))).collect() } else { vec![] };
     let track: Vec<(f64, f64, f64)> = k.of(b'P').map(|(t, p)| (f64::from(t) / 1000.0, f64::from(i32::from(i16::from_le_bytes([p[0], p[1]])) - k.m.x), f64::from(i32::from(i16::from_le_bytes([p[2], p[3]])) - k.m.y))).collect();
     let path = out.to_string_lossy();
     let mut all_makers = makers(size, &path).into_iter();
@@ -606,12 +632,13 @@ pub fn make(out: &Path) -> R<(f64, f64)> {
             (Some(a), Some(b)) if b.0 - a.0 < 0.2 => { let f = (t - a.0) / (b.0 - a.0).max(0.001); Some((a.1 + (b.1 - a.1) * f, a.2 + (b.2 - a.2) * f)) }
             (Some(a), _) => Some((a.1, a.2)), (None, Some(b)) => Some((b.1, b.2)), _ => None,
         };
-        stage.show(&views[i], &mut pic, size, pointer, threads);
+        stage.show(&views[i], &mut pic[..(size.0 * stage_h * 3) as usize], (size.0, stage_h), pointer, threads);
+        if tall { if let Some((_, c)) = cards.iter().rev().find(|c| c.0 <= t).or(cards.first()) { lay(&mut pic, size, c, (0, stage_h), 1.0) } }
         let secs = i as f64 / FPS;
         let inside = i.checked_sub(before).filter(|n| *n < film).map(|n| times[n]);
         // the step, in the agent's own words, where the card is out of sight
         let step = steps.iter().rev().find(|s| s.0 <= t).map(|s| s.1.clone()).unwrap_or_default();
-        if step != said.0 { said = (step.clone(), sign::caption(&step, em * 5 / 4, sign::GROUND).ok().filter(|_| !step.is_empty()), secs); }
+        if !tall && step != said.0 { said = (step.clone(), sign::caption(&step, em * 5 / 4, sign::GROUND).ok().filter(|_| !step.is_empty()), secs); }
         let near = ease(1.0 - views[i].w / f64::from(k.m.w), 0.3);
         // nor where the card itself comes into sight, in its corner
         let (w, h, v) = (f64::from(k.m.w), f64::from(k.m.h), &views[i]);
@@ -621,8 +648,8 @@ pub fn make(out: &Path) -> R<(f64, f64)> {
             let a = ease(since, 0.3).min(ease(pieces[n].shown - since, 0.3));
             dim(&mut pic, a * 0.45);
             let state = k.text_at(b'T', (pieces[n].from * 1000.0) as u32 + SLOT);
-            if let Some((_, s)) = told.iter().find(|s| s.0 == n) { lay(&mut pic, size, s, ((size.0 - s.w) / 2, (size.1 - s.h) / 2), a) }
-            else if let Some((_, Ok(s))) = away.iter().find(|w| w.0.starts_with(state.as_bytes()) && !state.is_empty()) { lay(&mut pic, size, s, ((size.0 - s.w) / 2, (size.1 - s.h) / 2), a) }
+            if let Some((_, s)) = told.iter().find(|s| s.0 == n) { lay(&mut pic, size, s, ((size.0 - s.w) / 2, (stage_h - s.h) / 2), a) }
+            else if let Some((_, Ok(s))) = away.iter().find(|w| w.0.starts_with(state.as_bytes()) && !state.is_empty()) { lay(&mut pic, size, s, ((size.0 - s.w) / 2, (stage_h - s.h) / 2), a) }
         }
         if i < before + 12 && before > 0 { let a = 1.0 - ease(secs - title, 0.4); dim(&mut pic, a * 0.9); lay(&mut pic, size, &first, middle(&first), a.min(ease(secs, 0.3) + 0.2)); }
         if i >= before + film { let a = ease(secs - (before + film) as f64 / FPS - 1.4, 0.5); dim(&mut pic, a * 0.9); lay(&mut pic, size, &last, middle(&last), a); }
@@ -740,7 +767,7 @@ fn place(job: &str) -> PathBuf {
     (1..).map(|n| dir.join(if n == 1 { format!("{name}.mp4") } else { format!("{name} ({n}).mp4") })).find(|p| !p.exists()).unwrap_or_default()
 }
 /// `hand film`: the last job as a film, in the person's folder or where `out` says.
-pub fn save(out: Option<&str>) -> R<()> {
+pub fn save(out: Option<&str>, tall: bool) -> R<()> {
     let k = Take::read()?;
     let job = k.work().job;
     drop(k);
@@ -753,7 +780,7 @@ pub fn save(out: Option<&str>) -> R<()> {
     let to = match out { Some(o) => PathBuf::from(o), None => place(&job) };
     // made beside it under another name, so that nobody finds half a film
     let part = to.with_extension(format!("{}.part.mp4", std::process::id()));
-    let r = make(&part);
+    let r = make(&part, tall);
     let (long, took) = match r { Ok(v) => v, Err(e) => { let _ = std::fs::remove_file(&part); return Err(e) } };
     std::fs::rename(&part, &to).map_err(|e| Fail::new("FILM_FAILED", format!("the film could not be put at {}", to.display())).found(e.to_string()).next("name a file with --out in a folder that exists"))?;
     let size = std::fs::metadata(&to).map_or(0, |m| m.len());
@@ -797,7 +824,7 @@ mod tests {
     fn the_camera_goes_near_and_never_past_the_edge() {
         let k = take((0..100).map(|i| point(i * 50, 1900 - (i as i16 % 20), 5)).collect());
         let times: Vec<f64> = (0..150).map(|i| f64::from(i) / 30.0).collect();
-        let v = camera(&k, &times, |i| i < 5);
+        let v = camera(&k, &times, 9.0 / 16.0, |i| i < 5);
         assert!(v[0].w > 1900.0 && v[140].w < 1100.0, "{:?} {:?}", v[0], v[140]);
         assert!(v.iter().all(|v| v.x - v.w / 2.0 >= -0.01 && v.x + v.w / 2.0 <= 1920.01 && v.y - v.w * 9.0 / 32.0 >= -0.01), "past the edge");
     }

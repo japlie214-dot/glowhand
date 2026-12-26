@@ -39,6 +39,16 @@ if command -v ffmpeg >/dev/null || command -v gst-launch-1.0 >/dev/null; then
   read -r w h x y < <(xwininfo -root -tree | grep '"glowhand-glow"' | grep -oE '[0-9]+x[0-9]+\+[0-9]+\+[0-9]+ ' | sed 's/[x+]/ /g' | awk '$2>150 && $1>200 && $1<1200 {print; exit}')
   they to $((x+w/2)),$((y+h-90)) wait 0.3 click; for _ in $(seq 100); do f=$(find ~ -name "Add a town*.mp4" ! -name "*.part.mp4" | head -1); [ -n "$f" ] && break; sleep 0.3; done
   ok "one click on the card at the end keeps the film, under the name of the job" '[ -n "$f" ] && [ "$(head -c 8 "$f" | tail -c 4)" = ftyp ] && [ $(stat -c %s "$f") -gt 20000 ] || { echo "card: $w $h $x $y"; find ~ -name "*.mp4"; false; }'
+  size(){ ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0:s=x "$1"; }
+  if command -v ffprobe >/dev/null; then
+    ok "it is tall, for a phone"                                               '[ "$(size "$f")" = 1080x1440 ] || { size "$f"; false; }'
+    if command -v tesseract >/dev/null; then
+      ffmpeg -v error -i "$f" -vf fps=2 frame%03d.png; for p in frame*.png; do tesseract "$p" - --psm 11 2>/dev/null; done > film.txt
+      ok "on it the steps and the work can be read"                            'grep -q "Write the town" film.txt && grep -q "Bandung and" film.txt || { sort film.txt | uniq -c | sort -rn | head -40; false; }'
+      ok "and nothing of theirs"                                               '! grep -qiE "dentist|thursday|4711|tulip|99x" film.txt || { grep -iE "dentist|thursday|4711|tulip|99x" film.txt; false; }'
+    fi
+    $D film --wide --out wide.mp4 >/dev/null 2>&1; ok "or as wide as the screen, when asked" 'read -r w h < <(size wide.mp4 | tr x " "); [ "$w" -gt "$h" ] || { size wide.mp4; false; }'
+  fi
 fi
 $D begin >/dev/null; sleep 0.5; $D end >/dev/null; $D film --out second.png > second 2>&1; ok "the next job takes its place" '! grep -q "2 steps" second || { cat second; false; }'
 kill $p_member $p_mine 2>/dev/null

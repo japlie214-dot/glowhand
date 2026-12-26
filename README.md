@@ -34,7 +34,8 @@ change a number or write to it on the card while it works.
   next. When something did not work, it says why. The blue glow is on whenever the agent changes something on your screen, typing into a browser tab or a
   tmux pane included; a fast blink warns you first.
 - **A film of the job**: at the end a card says what was done and how long it took, and one click keeps a film to send to somebody. It
-  goes near to where something happens and hurries through the waits. Nothing is saved unless you ask; your own turns are not on it, password
+  is tall, for a phone: above it goes near to where something happens, below stand the steps, and it hurries through the waits (`hand film --wide` for a
+  large screen). Nothing is saved unless you ask; your own turns are not on it, password
   boxes are black, and windows that were not used are out of focus. Needs ffmpeg or GStreamer with x264; one picture with a panel for each step
   (`hand film --out job.png`) needs neither.
 - **Esc twice stops everything**: the command, the script it belongs to and what that has started. Keys that were held are let go,
