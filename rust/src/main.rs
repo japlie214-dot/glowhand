@@ -2086,19 +2086,21 @@ fn difference(before: &Look, after: &Look) -> Vec<x::Rect> {
 }
 
 /// Kept just before input is sent, so that the next `wait` can say what it changed.
-fn keep_look(s: &X, w: u32) {
+fn keep_look(s: &X, w: u32) { keep_look_as(s, w, "look") }
+fn keep_look_as(s: &X, w: u32, name: &str) {
     let Some(l) = look(s, w) else { return };
     let rects = std::iter::once(&l.area).chain(&l.glow).map(|r| format!("{} {} {} {}", r.x, r.y, r.w, r.h)).collect::<Vec<_>>().join(";");
     let mut out = format!("{rects}\n").into_bytes();
     out.extend(&l.grey);
     let _ = std::fs::create_dir_all(glow::dir());
-    let _ = std::fs::write(glow::dir().join(format!("look-{w}")), out);
+    let _ = std::fs::write(glow::dir().join(format!("{name}-{w}")), out);
 }
 
 /// The look kept for this window in the last minute. `wait` uses it up.
-fn kept_look(w: u32, use_up: bool) -> Option<Look> {
-    let path = glow::dir().join(format!("look-{w}"));
-    let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() < 60);
+fn kept_look(w: u32, use_up: bool) -> Option<Look> { kept_look_as(w, use_up, "look", 60) }
+fn kept_look_as(w: u32, use_up: bool, name: &str, seconds: u64) -> Option<Look> {
+    let path = glow::dir().join(format!("{name}-{w}"));
+    let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() < seconds);
     let data = std::fs::read(&path).ok();
     if use_up { let _ = std::fs::remove_file(&path); }
     let data = data.filter(|_| fresh)?;
@@ -2175,7 +2177,7 @@ const SHOWN_MS: u64 = 2500;
 
 /// What the input just sent did, as far as it shows within 0.4 s, so that a click that did nothing is noticed at once.
 /// Whether anything was seen to happen.
-fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
+fn say_effect(s: &X, w: u32, open_before: &[u32], tells: bool) -> bool {
     let Some(before) = kept_look(w, false) else { return true };
     let opened = || listing(s).into_iter().filter(|o| !open_before.contains(&o.0)).collect::<Vec<_>>();
     let gone = || !s.windows().contains(&w) && !s.is_popup(w);
@@ -2209,6 +2211,8 @@ fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
         if ms >= until { break false }
     };
     if !again { sleep(100) } // let it finish drawing
+    // a dialog that closes takes its lists along
+    if s.is_dialog(w) && opened().iter().any(|o| s.is_popup(o.0)) { sleep(200) }
     let new = opened();
     for (id, g, t) in &new { println!("OPENED {id}  {}  {t:?}", g.text()) }
     if gone() { println!("CLOSED window {w}"); return true }
@@ -2217,6 +2221,8 @@ fn say_effect(s: &X, w: u32, open_before: &[u32]) -> bool {
     if moved(&after) { println!("CHANGED the window is now at {}", after.area.text()) }
     else if !boxes.is_empty() { say_boxes(&boxes, &after) }
     else if new.is_empty() && still_busy { println!("BUSY {} not answered for {} s since this input, so what it did is not known yet: do not send it again; `hand wait --id {w}`, then look", if ping.is_some_and(|mut p| p.silent()) { "the app has" } else { "the page in this window has" }, start.elapsed().as_secs()); return true }
+    // a copy or a save shows nothing as a rule, and what it did is said next
+    else if new.is_empty() && tells { return true }
     else if new.is_empty() { println!("NO_CHANGE seen so far: a slow app may need `wait`, else look before trying again"); return false }
     if still_busy { println!("BUSY it does not answer yet, so more may change: `hand wait --id {w}`") }
     true
@@ -2576,7 +2582,7 @@ fn dispatch(a: &Args) -> R<()> {
             let max = if a.get("max").is_some() { a.num("max")? as usize } else { 120 };
             shortcuts::run(w, &s, a.get("match").map(|m| m.to_lowercase()), max)
         }
-        "press" | "set" => { let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; await_control(&s, w, a)?; keep_look(&s, w); let open = watched(&s, cmd); let unseen = open.as_ref().map(|_| unseen::before(&s, w, a)); let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o); count_repeats(a, w, worked) } if let (Ok(()), Some(u)) = (&r, unseen) { unseen::say(&s, w, &u) } let _ = glow::stamp("until", glow::LINGER); r }
+        "press" | "set" => { let _turn = glow::input_lock()?; let w = target(&s, a)?; no_modal(&s, w)?; await_control(&s, w, a)?; keep_look(&s, w); let open = watched(&s, cmd); let unseen = open.as_ref().map(|_| unseen::before(&s, w, a)); let r = if cmd == "press" { press(&s, w, a) } else { set(&s, w, a) }; if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o, unseen.as_ref().is_some_and(|u| u.tells())); count_repeats(a, w, worked) } if let (Ok(()), Some(u)) = (&r, unseen) { unseen::say(&s, w, &u) } let _ = glow::stamp("until", glow::LINGER); r }
         _ => {
             // check arguments before showing the glow
             let w = if cmd == "workspace" || (cmd == "shot" || cmd == "text") && a.get("id").is_none() && a.get("title").is_none() { 0 } else { target(&s, a)? };
@@ -2611,7 +2617,7 @@ fn dispatch(a: &Args) -> R<()> {
                 r = act(&s, w, a);
             }
             if r.is_ok() && matches!(cmd, "type" | "paste" | "key" | "click") { place::keep(w) }
-            if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o); count_repeats(a, w, worked) }
+            if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o, unseen.as_ref().is_some_and(|u| u.tells())); count_repeats(a, w, worked) }
             if let (Ok(()), Some(u)) = (&r, unseen) { unseen::say(&s, w, &u) }
             let _ = glow::stamp("until", glow::LINGER);
             r

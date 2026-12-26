@@ -4,7 +4,10 @@ use crate::*;
 use std::time::Instant;
 
 /// What there was before an action, if it is one with an effect out of sight.
-pub struct Before { copy: Option<Option<u32>>, save: Option<Watch>, windows: Vec<u32>, named: Vec<String>, began: std::time::SystemTime }
+pub struct Before { copy: Option<Option<u32>>, save: Option<Watch>, windows: Vec<u32>, named: Vec<String>, titles: Vec<(u32, String)>, began: std::time::SystemTime }
+
+impl Before { /// Whether what it did is told by `say`.
+    pub fn tells(&self) -> bool { self.copy.is_some() || self.save.is_some() } }
 
 /// Whether this leaves a dialog without saving anything.
 fn leaves(keys: &[String], name: &str) -> bool {
@@ -16,6 +19,13 @@ fn named(s: &X, w: u32) -> Vec<String> {
     let Ok((ax, nodes)) = access(s, w) else { return vec![] };
     nodes.iter().filter(|n| matches!(n.role.as_str(), "text" | "entry")).filter_map(|n| ax.field_text(n.obj))
         .map(|t| t.trim().to_string()).filter(|t| t.starts_with('/') && !t.ends_with('/') && !t.contains('\n')).collect()
+}
+
+/// The file with its whole path that a title names, whatever mark stands before it: `*/tmp/letter.txt - Editor`.
+fn in_title(t: &str) -> Option<String> {
+    let t = &t[t.find('/').filter(|&i| !t[..i].contains(char::is_alphanumeric))?..];
+    let ends = std::iter::once(t.len()).chain(t.char_indices().rev().filter(|c| c.1 == ' ').map(|c| c.0));
+    ends.map(|e| &t[..e]).find(|p| std::path::Path::new(p).is_file()).map(str::to_string)
 }
 
 fn keys(a: &Args) -> Vec<String> {
@@ -33,7 +43,12 @@ pub fn before(s: &X, w: u32, a: &Args) -> Before {
     let copy = copies(&k) && !(k.last().is_some_and(|k| k == "ctrl+c") && paste_keys(s, w) != "ctrl+v");
     let dialog = w != 0 && s.is_dialog(w);
     let save = !leaves(&k, &name) && (saves(&k, &name) || dialog && saves(&[], &s.title(w)));
-    Before { copy: copy.then(|| s.clipboard_time()), windows: s.windows(), named: if save && dialog { named(s, w) } else { vec![] }, save: if save { Watch::new() } else { None }, began: std::time::SystemTime::now() }
+    // a dialog tells little by its own title, but the window it belongs to does
+    let pid = if w == 0 { 0 } else { s.pid(w) };
+    let titles: Vec<(u32, String)> = if w == 0 { vec![] } else { s.windows().into_iter().filter(|&o| o == w || s.transient_for(w) == Some(o) || pid != 0 && s.pid(o) == pid).map(|o| (o, s.title(o))).collect() };
+    let mut named = if save && dialog { named(s, w) } else { vec![] };
+    if save { named.extend(titles.iter().filter_map(|t| in_title(&t.1))); }
+    Before { titles, copy: copy.then(|| s.clipboard_time()), windows: s.windows(), named, save: if save { Watch::new() } else { None }, began: std::time::SystemTime::now() }
 }
 
 /// Says it, once the action has been done.
@@ -50,7 +65,7 @@ pub fn say(s: &X, w: u32, b: &Before) {
             }
         }
     }
-    let Some(watch) = &b.save else { return };
+    let Some(watch) = &b.save else { new_titles(s, b); return };
     let start = Instant::now();
     let mut files: Vec<String> = vec![];
     let asks = || s.windows().iter().any(|n| !b.windows.contains(n));
@@ -65,15 +80,30 @@ pub fn say(s: &X, w: u32, b: &Before) {
         own = files.iter().filter(|f| shows(&titles, f)).cloned().collect();
         // the clock of a disk ticks more slowly than ours
         let since = b.began - std::time::Duration::from_millis(20);
-        for f in &b.named { if !own.contains(f) && std::fs::metadata(f).and_then(|m| m.modified()).is_ok_and(|t| t >= since) { own.push(f.clone()) } }
+        let shown: Vec<String> = titles.iter().filter_map(|t| in_title(t)).collect();
+        for f in b.named.iter().chain(&shown) { if !own.contains(f) && std::fs::metadata(f).and_then(|m| m.modified()).is_ok_and(|t| t >= since) { own.push(f.clone()) } }
     }
     for f in own.iter().take(3) { println!("WRITTEN {f} ({} bytes)", std::fs::metadata(f).map_or(0, |m| m.len())) }
     if own.len() > 3 { println!("WRITTEN and {} more", own.len() - 3) }
     // a question that opened says itself that nothing is saved yet
-    if !own.is_empty() || asks() { return }
+    // many programs mark a title while something is not saved, or put the new name there
+    if new_titles(s, b) || !own.is_empty() || asks() { return }
     let other = crate::brief::list(&files, 3, ", ");
     if !files.is_empty() { println!("NOTE written meanwhile, by which program is not known: {other}. Check that it is what you saved") }
     else { println!("NOTE no file was seen being written{}: nothing had changed, it is saved elsewhere, or it is not done yet. Check it", if watch.whole { " in the home folder" } else { " in the part of the home folder that could be watched" }) }
+}
+
+/// The titles that are other ones now. True when there are any.
+fn new_titles(s: &X, b: &Before) -> bool {
+    let now = s.windows();
+    let mut any = false;
+    for (o, was) in b.titles.iter().filter(|t| now.contains(&t.0)) {
+        let is = s.title(*o);
+        // that a mark for unsaved work appears is no news, only that it goes
+        let same = b.save.is_none() && is.chars().filter(|c| c.is_alphanumeric()).eq(was.chars().filter(|c| c.is_alphanumeric()));
+        if is != *was && !same && !is.is_empty() && !was.is_empty() { println!("TITLE {:?}, it was {:?}", crate::brief::name(&is, 80), crate::brief::name(was, 80)); any = true }
+    }
+    any
 }
 
 /// Whether a window's title names this file.
@@ -142,6 +172,16 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_title_tells_the_file_whatever_stands_round_it() {
+        let f = std::env::temp_dir().join(format!("glowhand title {}.txt", std::process::id()));
+        std::fs::write(&f, "").unwrap();
+        let p = f.display().to_string();
+        assert_eq!(in_title(&format!("*{p} - Editor")), Some(p.clone()));
+        assert_eq!(in_title(&format!("{p}")), Some(p));
+        assert_eq!(in_title("a/b - Editor"), None);
+        std::fs::remove_file(&f).unwrap();
+    }
     #[test]
     fn copies_and_saves_are_known_by_their_keys_or_names() {
         let k = |t: &str| t.split(' ').map(String::from).collect::<Vec<_>>();

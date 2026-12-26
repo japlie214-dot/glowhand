@@ -82,6 +82,8 @@ pub fn look(w: u32, id: &str) {
     let used = std::fs::metadata(dir().join(WANTED)).and_then(|m| m.modified()).is_ok_and(|t| turn::used_since(w, t));
     if let Some(line) = r.filter(|_| !used && wanted()) {
         let file = dir().join(FILE);
+        // where there is no cursor in a text, such as among files, it is what is chosen that counts, and that can only be seen
+        if line.split('\t').count() < 9 { crate::keep_look_as(s, w, "place") }
         let _ = crate::tasks::write_private(&file, &line);
         // a step that began just then has forgotten it already
         if !wanted() { let _ = std::fs::remove_file(&file); }
@@ -119,7 +121,10 @@ pub fn back(s: &X, w: u32) -> R<()> {
             for _ in 0..10 { if ax.has_state_now(n.obj, a11y::FOCUSED) { break } sleep(30) }
             if !ax.has_state_now(n.obj, a11y::FOCUSED) { return lost(format!("the cursor could not be put back into the {called}")) }
         }
-        let (Some(at), Some(many), Some(near)) = (num(7), num(8), p.get(9).and_then(|v| v.parse::<u64>().ok())) else { return Ok(()) };
+        let (Some(at), Some(many), Some(near)) = (num(7), num(8), p.get(9).and_then(|v| v.parse::<u64>().ok())) else {
+            let same = matches!((crate::kept_look_as(w, true, "place", 900), crate::look(s, w)), (Some(a), Some(b)) if a.area.w == b.area.w && a.area.h == b.area.h && crate::difference(&a, &b).is_empty());
+            return if same { Ok(()) } else { lost("it looks different now; something else may be chosen in it".into()) }
+        };
         let Some(text) = ax.field_text(n.obj).map(|t| t.chars().collect::<Vec<char>>()) else { return Ok(()) };
         let spot = if many == 0 { (num(10) == Some(text.len() as i64)).then_some(0) } else { after(&text, many as usize, at as usize, |t| number(t) == near) };
         let Some(spot) = spot else { return lost(format!("what stood before the cursor in the {called} is not there any more")) };

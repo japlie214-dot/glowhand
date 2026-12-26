@@ -46,8 +46,20 @@ if [ -n "$app" ]; then
   $D end >/dev/null; $app papers/list.txt >/dev/null 2>&1 & own=$!; O=$($D find --title list.txt --timeout 20); $D begin >/dev/null
   out=$($D launch -- $app papers/letter.txt 2>&1); code=$?; L=$(grep -oE "LAUNCHED window [0-9]+" <<<"$out" | grep -oE "[0-9]+")
   ok "$app: the agent's letter gets a window of its own"                   '[ -n "$L" ] && [ "$L" != "$O" ] && $D windows | grep -q "^$O.*list.txt" || { echo "$out"; $D windows; false; }'
+  $D type --id "$L" --text "Dear Rosa" >/dev/null; out=$($D key --id "$L" --keys ctrl+s 2>&1)
+  ok "$app: after ctrl+s it says which file was written, outside the home folder too" 'says "WRITTEN $PWD/papers/letter.txt" && [ "$(cat papers/letter.txt)" = "Dear Rosa" ] || { echo "$out"; $D windows; false; }'
   for w in $L $O; do $D close --id "$w" >/dev/null 2>&1; done; kill $own 2>/dev/null
 else echo "SKIP  an editor with tabs (none is installed)"; fi
+if command -v thunar >/dev/null; then
+  mkdir -p files; for f in apple bread cheese; do echo $f > files/$f.txt; done
+  $D launch -- thunar "$PWD/files" >/dev/null 2>&1; T=$($D find --title "files - Thunar" --timeout 20); $D wait --id "$T" --text cheese --timeout 10 >/dev/null; sleep 1
+  $D look --id "$T" --plain > /dev/null 2>&1; at(){ $D text --id "$T" --match "$1" | grep -oE "[0-9]+,[0-9]+" | head -1; }; a=$(at apple); c=$(at cheese)
+  $D click --id "$T" --x ${a%,*} --y ${a#*,} >/dev/null; sleep 0.6; they to "$c" click; agent key --id "$T" --keys "ctrl+x"; done_
+  ok "files: they chose another one meanwhile, and that is not cut"        '[ -n "$a" ] && [ -n "$c" ] && [ $code = 1 ] && says PLACE_LOST "nothing was sent" || { echo "at $a and $c"; echo "$out"; false; }'
+  $D click --id "$T" --x ${a%,*} --y ${a#*,} >/dev/null; sleep 0.6; they to 40,1500; agent key --id "$T" --keys "F2"; done_
+  ok "files: they only moved the mouse, and it goes on"                    '[ $code = 0 ] || { echo "$out"; false; }'
+  $D key --id "$T" --keys "esc" >/dev/null 2>&1; $D close --id "$T" >/dev/null 2>&1
+else echo "SKIP  a file manager (Thunar is not installed)"; fi
 if own_browser; then
   cat > page.html <<'X'
 <!doctype html><title>Two fields</title><style>body{font:22px sans-serif;margin:40px}input,textarea{font-size:22px;width:600px;display:block;margin:10px 0 30px}</style><label>Name<input id=a></label><label>Town<input id=b></label><label>Letter<textarea id=c rows=6></textarea></label>
