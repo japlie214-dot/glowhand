@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.25.0)
+# glowhand: summary and to-do (at 0.26.0)
 
 ## Summary
 
@@ -34,6 +34,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.23.1 | Long names and texts are never cut without a word: a … marks it, `--full` shows them whole, searches and `wait` go through all of them, and a name can be given back as it is shown |
 | 0.24.0 | `hand page ADDRESS` reads an address out of sight, `--changes` tells what is new on it, `--numbered` counts its lines; saved tasks take .xlsx and .ods tables; `wait` no longer waits for a text cursor that fades; the guide begins with what is needed most |
 | 0.25.0 | Saved tasks run by themselves at set times (`hand task at`, or a button in their window), on the second screen; tasks that need no screen do several rows at a time; `page --changes` leaves out time that only passed and can wait for news (`--timeout`), `--match` counts only some lines; a control in a closed menu or out of sight is told as such |
+| 0.26.0 | Esc twice stops everything; password and card boxes are black in pictures and unread in texts; a point from a picture is pressed only while that spot shows the same; `hand sound` writes what an app plays to a file, never the microphone |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -57,10 +58,25 @@ Ideas:
       a name stood among those that do (seen once on the real screen on 25 Dec 2026). Not seen again in 175 tries on three test screens
       (26 Dec 2026: the slowest told its controls after 1.4 s).
 
+- [ ] Password boxes on a picture of an app that reports no controls stay visible. They could be known by their row of dots, but not once
+      the password is shown.
+- [ ] The second screen has no sound of its own, so `hand sound` cannot hear what plays there.
+- [ ] Esc twice does not stop what runs on the second screen: no glow is on, and nobody's hands are in the way.
+
 Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.26.0:
+- [x] `hand sound` (`sound.rs`): PipeWire's own `pw-record`. Left to itself it goes over to the microphone when the app it records ends (seen
+      on 26 Dec 2026): `node.dont-fallback` and `node.dont-reconnect` stop it instead, and `sound.sh` holds it to that with a pretend microphone.
+- [x] `PICTURE_OUTDATED` (`spot.rs`): 80 by 48 dots round the point are compared with the picture; an even change (a highlight), thin
+      lines (a focus ring, the text cursor) and what keeps moving do not count.
+- [x] Esc twice (`glow.rs`, `held.rs`): the glow listens through the RECORD extension. The agent's own keys must not count: each is noted
+      before it is pressed. The first try missed the person's two presses while the agent was typing, as its letters came between them.
+- [x] Password and card boxes are black in `shot`, `look --marks` and the pictures of failed steps, and unread by `text` and `look`. `tree` hides
+      a password that is shown.
 
 Done in 0.25.0:
 - [x] `task at` (`timer.rs`): a systemd timer for the user, and a `.when` file with the answers beside the script, for the user only. `task due`,
