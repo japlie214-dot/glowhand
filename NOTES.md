@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.26.0)
+# glowhand: summary and to-do (at 0.27.0)
 
 ## Summary
 
@@ -35,6 +35,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.24.0 | `hand page ADDRESS` reads an address out of sight, `--changes` tells what is new on it, `--numbered` counts its lines; saved tasks take .xlsx and .ods tables; `wait` no longer waits for a text cursor that fades; the guide begins with what is needed most |
 | 0.25.0 | Saved tasks run by themselves at set times (`hand task at`, or a button in their window), on the second screen; tasks that need no screen do several rows at a time; `page --changes` leaves out time that only passed and can wait for news (`--timeout`), `--match` counts only some lines; a control in a closed menu or out of sight is told as such |
 | 0.26.0 | Esc twice stops everything; password and card boxes are black in pictures and unread in texts; a point from a picture is pressed only while that spot shows the same; `hand sound` writes what an app plays to a file, never the microphone |
+| 0.27.0 | The agent can ask yes or no on the screen, beside what it wants to press (`click --ask`, `hand ask`), and only the person's own mouse can say yes; typing stops when the text cursor goes to another field on the way; paste no longer loses what was copied before on a busy computer |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -67,6 +68,15 @@ Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.27.0:
+- [x] `hand ask`, `click --ask`, `key --ask` (`ask.rs`): the window takes no focus and hears Esc through raw events. A yes counts only from a
+      device that is not an XTEST one, so neither `hand click` nor xdotool can give it; the tests press with the test screen's own mouse
+      (`mouse.py`). Not in the way of `begin`: the caption says that the agent waits.
+- [x] `FIELD_CHANGED_MIDSEND` (`type_into`): the field is asked for its focus while typing. Only another control that takes keys counts, as a list
+      of proposals may have the focus for a while. The parts of a date may go on by themselves: digits only, and the field that was left has to
+      hold just what was typed into it, and no field takes more than four (`read_parts` reads them all back).
+- [x] Paste waits until the previous clipboard is back, and ends a helper that comes too late (`late_helper.py` holds it still in the tests).
 
 Done in 0.26.0:
 - [x] `hand sound` (`sound.rs`): PipeWire's own `pw-record`. Left to itself it goes over to the microphone when the app it records ends (seen
