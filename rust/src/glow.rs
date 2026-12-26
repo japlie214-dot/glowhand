@@ -112,7 +112,7 @@ fn deadline() -> f64 { read("until").max(read("hold")) }
 
 // ----- Esc twice: the person stops everything -----
 /// Two presses no further apart than this are meant for us.
-const TWICE_MS: u128 = 1000;
+const TWICE_MS: u32 = 1000;
 /// So long nothing starts again by itself: a script that goes on after a stop must not simply take control anew.
 const STOP_FIRM: u64 = 5;
 /// Whether the glow hears the person's Esc: only then it says so.
@@ -138,17 +138,18 @@ pub fn after_stop() -> R<()> {
 }
 
 /// Watches for Esc pressed twice, held down for no longer than a tap, with no other key between.
-struct Twice { down: Option<u32>, last: Option<std::time::Instant>, up: u32 }
+/// It goes by the time at which the X server saw the keys: on a busy computer they are heard here later, and not all equally late.
+struct Twice { down: Option<u32>, last: Option<u32>, up: u32 }
 impl Twice {
     /// A key event of the X server at its `time`. True when it completes the second press.
-    fn event(&mut self, esc: bool, press: bool, time: u32, at: std::time::Instant) -> bool {
+    fn event(&mut self, esc: bool, press: bool, time: u32) -> bool {
         if !esc { if press { self.last = None } return false }
         if !press { self.down = None; self.up = time; return false }
         // held down, a key repeats by itself, with nothing between letting go and pressing
         if self.down.is_some() || time == self.up { self.down = Some(time); self.last = None; return false }
         self.down = Some(time);
-        let twice = self.last.is_some_and(|l| at.duration_since(l).as_millis() <= TWICE_MS);
-        self.last = (!twice).then_some(at);
+        let twice = self.last.is_some_and(|l| time.wrapping_sub(l) <= TWICE_MS);
+        self.last = (!twice).then_some(time);
         twice
     }
 }
@@ -166,6 +167,7 @@ fn listen_for_stop() -> R<()> {
     let _ = data.c.flush();
     let mut twice = Twice { down: None, last: None, up: 0 };
     let mut keys = look.codes_of(0xff1b);
+    let (began, mut least) = (std::time::Instant::now(), i64::MAX);
     for reply in replies {
         let Ok(reply) = reply else { break };
         LISTENS.store(true, std::sync::atomic::Ordering::Relaxed); // the first one only says it has begun
@@ -174,12 +176,17 @@ fn listen_for_stop() -> R<()> {
             let (press, code, time) = (e[0] & 0x7f == KEY_PRESS_EVENT, e[1], u32::from_ne_bytes([e[4], e[5], e[6], e[7]]));
             if keys.is_empty() { keys = look.codes_of(0xff1b) }
             let esc = keys.contains(&code);
-            let fresh = |name: &str| fs::metadata(dir().join(name)).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok()).is_some_and(|a| a.as_millis() < 300);
+            // how much later than usual this one is heard
+            let behind = began.elapsed().as_millis() as i64 - i64::from(time);
+            if (behind - least).abs() > 60_000 { least = behind }
+            least = least.min(behind);
+            let late = (behind - least) as u128;
+            let fresh = |name: &str| fs::metadata(dir().join(name)).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok()).is_some_and(|a| a.as_millis() < 300 + late);
             // the agent notes each key before it presses it: what it types must not come between the person's two presses
             if !esc && press && fresh("held") { continue }
             if esc && press && fresh("own-esc") { twice.last = None; twice.down = Some(time); continue }
             // once the agent has let go, Esc means what it always means
-            if twice.event(esc, press, time, std::time::Instant::now()) && !dir().join("ended").exists() && !stopped() {
+            if twice.event(esc, press, time) && !dir().join("ended").exists() && !stopped() {
                 let _ = fs::write(dir().join("stopped"), "");
                 drop_hold(); unframe();
                 let _ = stamp("until", LINGER);
@@ -576,26 +583,24 @@ mod tests {
     use super::*;
     #[test]
     fn only_two_taps_of_esc_stop() {
-        let t = std::time::Instant::now();
-        let at = |ms: u64| t + std::time::Duration::from_millis(ms);
         let new = || Twice { down: None, last: None, up: 0 };
         let mut w = new();
-        assert!(!w.event(true, true, 100, at(0)) && !w.event(true, false, 150, at(50)));
-        assert!(w.event(true, true, 400, at(300)), "two taps");
+        assert!(!w.event(true, true, 100) && !w.event(true, false, 150));
+        assert!(w.event(true, true, 400), "two taps");
         let mut w = new();
-        w.event(true, true, 100, at(0)); w.event(true, false, 150, at(50));
-        assert!(!w.event(true, true, 1300, at(1200)), "too far apart");
-        w.event(true, false, 1350, at(1250));
-        assert!(w.event(true, true, 1700, at(1600)), "but the later one counts as a first");
+        w.event(true, true, 100); w.event(true, false, 150);
+        assert!(!w.event(true, true, 1300), "too far apart");
+        w.event(true, false, 1350);
+        assert!(w.event(true, true, 1700), "but the later one counts as a first");
         let mut w = new();
-        w.event(true, true, 100, at(0)); w.event(true, false, 150, at(50)); w.event(false, true, 200, at(100)); w.event(false, false, 210, at(110));
-        assert!(!w.event(true, true, 400, at(300)), "another key between");
+        w.event(true, true, 100); w.event(true, false, 150); w.event(false, true, 200); w.event(false, false, 210);
+        assert!(!w.event(true, true, 400), "another key between");
         // held down: the server repeats the press, with or without letting go between
         let mut w = new();
-        w.event(true, true, 100, at(0));
-        assert!(!w.event(true, true, 600, at(500)) && !w.event(true, true, 640, at(540)));
-        w.event(true, false, 680, at(580));
-        assert!(!w.event(true, true, 680, at(580)), "held down is no second tap");
+        w.event(true, true, 100);
+        assert!(!w.event(true, true, 600) && !w.event(true, true, 640));
+        w.event(true, false, 680);
+        assert!(!w.event(true, true, 680), "held down is no second tap");
     }
     #[test]
     fn the_cool_down_fades_but_never_to_nothing() {

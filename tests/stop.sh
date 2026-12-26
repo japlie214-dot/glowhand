@@ -2,7 +2,8 @@
 # The person presses Esc twice: everything stops, and nothing begins again by itself. tests/virtual.sh tests/stop.sh
 . "$(dirname "$(readlink -f "$0")")/lib.sh"
 says(){ local w; for w in "$@"; do [[ $out == *"$w"* ]] || { echo "without: $w"; echo "$out" | head -30; return 1; }; done; }
-esc(){ xdotool key Escape; sleep "${1:-0.2}"; xdotool key Escape; }
+# one program for both, or a busy computer makes them two single ones
+esc(){ xdotool key Escape sleep "${1:-0.2}" key Escape; }
 S=$XDG_RUNTIME_DIR/glowhand/stopped
 $D launch -- /usr/bin/python3 "$A" hand-test main.log >/dev/null; W=$(win hand-test)
 [ -n "$W" ] || { ok "the window opens" false; echo "$pass passed, $fail failed"; exit 1; }
@@ -15,6 +16,14 @@ sleep 0.5; xdotool key Escape; sleep 1.4; xdotool key Escape; sleep 0.3
 ok "two that are far apart stop nothing"            '[ ! -e $S ]'
 sleep 1.1; xdotool key Escape a Escape; sleep 0.3;  ok "nor with another key between"                 '[ ! -e $S ]'
 sleep 1.1; xdotool keydown Escape; sleep 1.2; xdotool keyup Escape; sleep 0.3; ok "nor when it is held down" '[ ! -e $S ]'
+# a busy computer: the glow comes to hear the keys late. It is halted for a while, as if others had the processor
+glow_of(){ for g in $(pgrep -u "$(id -u)" -f "__glow"); do tr '\0' '\n' < /proc/$g/environ 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" && echo $g; done; }
+halt(){ local g; g=$(glow_of); kill -STOP $g; sleep "$1"; kill -CONT $g; }
+$D click --id "$W" --x 5 --y 5 >/dev/null 2>&1; sleep 1.2; halt 2.2 & h=$!; sleep 0.2; esc 1.5; wait $h; sleep 0.5
+ok "busy: two that were far apart still stop nothing" '[ ! -e $S ]'
+sleep 1.1; xdotool key Escape; sleep 0.15; halt 1.6 & h=$!; sleep 0.15; xdotool key Escape; wait $h; sleep 0.5
+ok "busy: two quick ones do, although they are heard late" '[ -e $S ]'
+sleep 5; $D begin >/dev/null 2>&1; $D click --id "$W" --match "idle" >/dev/null 2>&1; sleep 0.5
 # in the middle of typing, with a key held
 sleep 1; ( HAND_PACE=calm $D type --id "$W" --text "$(printf 'word %.0s' $(seq 38))" > typed 2>&1; echo "code $?" >> typed ) & t=$!; sleep 2.5; s=$(date +%s%N); esc; wait $t; took=$(( ($(date +%s%N)-s)/1000000 )); out=$(cat typed)
 ok "typing stops, and says why"                     'says STOPPED_BY_USER "pressed Esc twice" "Effect:" "code 130"'
