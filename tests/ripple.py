@@ -2,6 +2,7 @@
 """Watch the screen round a point for up to 4 s; exit 0 if the ripple's blue shows there and has gone by the end.
 usage: ripple.py X Y"""
 import sys, time, gi
+import os; os.environ["GDK_SCALE"] = "1"   # places on the screen are dots, at any size
 gi.require_version("Gdk", "3.0"); from gi.repository import Gdk
 x, y = int(sys.argv[1]), int(sys.argv[2]); root = Gdk.get_default_root_window()
 def blue():

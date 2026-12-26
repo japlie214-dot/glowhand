@@ -121,6 +121,8 @@ impl X {
         let Some(tree) = self.c.query_tree(self.root).ok().and_then(|c| c.reply().ok()) else { return vec![] };
         tree.children.into_iter().filter(|&w| self.is_popup(w)).collect()
     }
+    /// The window this one says it stands before, as dialogs and most menus do.
+    pub fn transient_for(&self, w: Window) -> Option<Window> { self.prop32(w, "WM_TRANSIENT_FOR").first().copied().filter(|&o| o != 0 && o != self.root) }
     pub fn active(&self) -> Window { self.prop32(self.root, "_NET_ACTIVE_WINDOW").first().copied().unwrap_or(0) }
     /// The monitor a point is on.
     pub fn monitor_at(&self, px: i32, py: i32) -> Option<Rect> {
@@ -557,10 +559,12 @@ impl X {
     }
     // ----- screenshots -----
     /// Another app's window lying over `w`.
-    pub fn covered_by(&self, w: Window) -> Option<Window> {
+    pub fn covered_by(&self, w: Window) -> Option<Window> { self.covered_at(w, self.geometry(w).ok()?) }
+    /// The same for a part of the screen: a panel over the edge of a window covers nothing of what is in its middle.
+    pub fn covered_at(&self, w: Window, g: Rect) -> Option<Window> {
         let a = self.atom("_NET_CLIENT_LIST_STACKING").ok()?;
         let list: Vec<u32> = self.c.get_property(false, self.root, a, AtomEnum::ANY, 0, 1024).ok()?.reply().ok()?.value32()?.collect();
-        let (g, pid) = (self.geometry(w).ok()?, self.pid(w));
+        let pid = self.pid(w);
         let at = list.iter().position(|&o| o == w)?;
         // a window that does not say whose it is (Tk) may be anybody's
         list[at + 1..].iter().copied().find(|&o| (pid == 0 || self.pid(o) != pid) && !self.minimized(o)

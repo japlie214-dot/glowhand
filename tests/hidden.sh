@@ -23,6 +23,16 @@ for kit in gtk3 qt; do
   ok "$kit: with --timeout it is waited for until its menu opens"    'says CLICKED'
   kill $p; wait $p 2>/dev/null
 done
+# a menu that is open, read by itself: its entries lie where they are, at double size as well
+for scale in 1 2; do for more in "" second; do
+  [ -z "$more" ] || { GDK_SCALE=$scale /usr/bin/python3 "$here/hidden.py" gtk3 2>/dev/null & q=$!; sleep 1.5; xdotool search --name hidden-gtk3 set_window --name other; }
+  GDK_SCALE=$scale /usr/bin/python3 "$here/hidden.py" gtk3 2>/dev/null & p=$!; W=$($D find --title hidden-gtk3 --timeout 30); $D wait --id "$W" >/dev/null
+  $D click --id "$W" --match Garden >/dev/null; M=$($D windows | awk -F'\t' '/popup/{print $1; exit}'); out=$($D tree --id "$M" --compact 2>&1)
+  ok "size $scale${more:+, with a second window}: an open menu lists its entries" 'says "Water the beans..." "\"Tools\"" && not "input"'
+  $D click --id "$M" --match "Water the beans..." >/dev/null 2>&1
+  ok "size $scale${more:+, with a second window}: and is clicked by its own number" 'came "pressed beans"'
+  kill $p $q 2>/dev/null; wait $p $q 2>/dev/null; q=
+done; done
 # a real app, whose entries came about in another way
 if command -v mousepad >/dev/null; then
   $D launch -- mousepad >/dev/null; W=$($D find --app mousepad --timeout 15)

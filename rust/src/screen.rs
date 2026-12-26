@@ -157,6 +157,10 @@ pub fn run(args: &[String]) -> R<i32> {
             // programs run here use the person's own settings, not the copy the panel works on
             vars.remove("XDG_CONFIG_HOME");
             if let Ok(c) = std::env::var("XDG_CONFIG_HOME") { vars.insert("XDG_CONFIG_HOME".into(), c); }
+            // `hand` there is this very program, not another one that is installed
+            if let Some(dir) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf())).filter(|d| d.join("hand").exists()) {
+                std::env::set_var("PATH", format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default()));
+            }
             let status = Command::new(&args[1]).args(&args[2..]).env_clear().envs(&vars)
                 .envs(std::env::vars().filter(|(k, _)| KEPT.contains(&k.as_str())))
                 .current_dir(std::env::current_dir().unwrap_or_else(|_| "/".into()))

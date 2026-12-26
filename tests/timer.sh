@@ -50,6 +50,8 @@ printf '#!/bin/bash\n# task: 日報\necho x\n' > jp.sh; $D task add jp.sh >/dev/
 ok "a name in other letters"                                     'has TIMER_SET "the last day of every month" && [ "$(ls "$U" | LC_ALL=C grep -vc "^[a-z0-9.-]*$")" = 0 ] && $D task due 日報 | grep -q DONE'
 ok "every calendar is one the system knows"                      '! command -v systemd-analyze >/dev/null || ( for w in "7:00" "weekends 09:00" "mon, thu 09:00" "monthly 31 09:00" "monthly last 18:00" "every 5 minutes" "every 12 hours" hourly; do $D task at 日報 "$w" >/dev/null && systemd-analyze calendar "$(sed -n s/^OnCalendar=//p "$U"/glowhand-????????????????.timer)" >/dev/null || { echo "$w"; exit 1; }; done )'
 $D task remove 日報 >/dev/null 2>&1
+out=$($D screen -- hand task at $S "weekdays 06:45" who=A to=. 2>&1; echo; $D screen -- bash -c 'readlink -f "$(command -v hand)"'; $D screen stop)
+ok "set from the second screen: with the person's timers, by this very program" 'has TIMER_SET "$(readlink -f "$D")" && [ "$(cat where)" = "$XDG_RUNTIME_DIR" ] || { cat where; false; }'
 
 # rows side by side
 cat > side.sh <<'S'

@@ -423,6 +423,7 @@ fn access_drawn(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
 
 /// Every control of a window, those that are scrolled out of view as well.
 fn hidden_too(s: &X, w: u32, ax: &A11y) -> Vec<a11y::Node> {
+    let w = frame_of(s, w);
     let Ok(view) = s.content(w) else { return vec![] };
     ax.include_hidden.set(true);
     let root = ax.root(&s.title(w), s.pid(w), (view.x, view.y, view.w, view.h)).ok().flatten();
@@ -439,6 +440,18 @@ fn root_of(s: &X, w: u32) -> R<(A11y, *mut std::os::raw::c_void)> {
     Ok((a, root))
 }
 
+/// The window an open menu belongs to, for anything else itself. Apps tell of a menu as a part of that window: its size and place are
+/// what theirs are to be compared with, and at double size the menu's own would make everything half as large.
+fn frame_of(s: &X, w: u32) -> u32 {
+    if !s.is_popup(w) { return w }
+    let pid = s.pid(w);
+    let same = |o: &u32| pid != 0 && *o != w && s.pid(*o) == pid;
+    let all = s.windows();
+    // the window it says it stands before; else the one in use
+    let before = s.transient_for(w).filter(|o| all.contains(o) && same(o));
+    before.or_else(|| Some(s.active()).filter(|o| all.contains(o) && same(o))).or_else(|| all.iter().copied().rev().find(same)).unwrap_or(w)
+}
+
 fn read_access(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
     let owner = s.pid(w);
     let state = std::fs::read_to_string(format!("/proc/{owner}/stat")).ok().and_then(|t| t.rsplit(')').next().and_then(|r| r.trim().chars().next()));
@@ -447,8 +460,9 @@ fn read_access(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
             .next("ask the user to resume it, or close it if they agree"));
     }
     let a = A11y::load()?;
-    let title = s.title(w);
-    let g = s.content(w)?;
+    let frame = frame_of(s, w);
+    let title = s.title(frame);
+    let g = s.content(frame)?;
     let found = a.root(&title, s.pid(w), (g.x, g.y, g.w, g.h)).map_err(|()| Fail::new("TWIN_WINDOWS", format!("two windows of this app are both titled {title:?} and cannot be told apart, so none was read"))
         .next("use `shot` and `click`, or `move` one of them elsewhere and retry"))?;
     let Some(root) = found else {
@@ -1653,7 +1667,7 @@ fn read_back(field: Option<(A11y, a11y::Node, String)>, sent: &str) -> R<&'stati
             .found(format!("focused {} {:?} still holds the same text", n.role, n.name))
             .next("`shot` the window: the focus may be somewhere else, or the field is read-only or full"));
     }
-    Ok("not verified: the field changed but reads differently (the app may reformat input), check with shot")
+    Ok("not verified: the field changed, but reads differently; the app may write it in its own way. `tree --match` or `shot` shows what it holds")
 }
 
 /// A window as it looks, coarsely: every 4th pixel each way as grey, and where the glow was (never a change).

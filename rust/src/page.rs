@@ -662,6 +662,19 @@ const PLACE: &str = r#"(() => {
   return JSON.stringify({ title: document.title, right: n(innerWidth - r.left), up: n(innerHeight - r.top), w: n(r.width), h: n(r.height), wide: n(innerWidth), high: n(innerHeight) });
 })()"#;
 
+/// Waits until a page that glides to its field stands still: how long that takes depends on the way, the size and the computer.
+fn settled(t: &mut Tab) {
+    let (start, mut last, mut same) = (std::time::Instant::now(), String::new(), 0);
+    // it may need a moment before it begins to move at all
+    while start.elapsed().as_secs() < 4 && (same < 3 || start.elapsed().as_millis() < 400) {
+        std::thread::sleep(Duration::from_millis(60));
+        let Ok(now) = t.script(PLACE) else { return };
+        let now = format!("{now:?}");
+        same = if now == last { same + 1 } else { 0 };
+        last = now;
+    }
+}
+
 /// Frames the field on the person's screen, when its tab is the one in sight. The page fills its window to the lower right corner;
 /// where it does not (a side bar, tools of the developer), its place is not known and nothing is framed.
 fn point_out(t: &mut Tab) {
@@ -680,7 +693,7 @@ fn on_screen(s: &crate::x::X, p: &J) -> Option<(u32, crate::x::Rect)> {
     // some browsers draw a thin edge round the page, as wide on each side
     let edge = (c.w - wide) / 2;
     let area = crate::x::Rect { x: c.x + c.w - edge - right, y: c.y + c.h - edge - up, w, h };
-    (w > 1 && h > 1 && c.has(area.x + w / 2, area.y + h / 2) && s.covered_by(o).is_none()).then_some((o, area))
+    (w > 1 && h > 1 && c.has(area.x + w / 2, area.y + h / 2) && s.covered_at(o, area).is_none()).then_some((o, area))
 }
 
 /// Looks for a link to an address in the page in front, and says where the first line of it shows. One further down is scrolled
@@ -930,7 +943,7 @@ pub fn act(port: u16, tab: Option<usize>, into: Option<&str>, nth: usize, text: 
     if !firefox { let _ = t.call("Emulation.setFocusEmulationEnabled", r#"{"enabled":true}"#)?; }
     if let Some(want) = into {
         let r = t.script(&format!("{}({}, {nth})", FOCUS.replace("NAME", NAME).replace("CALM", if crate::follow::calm() { "true" } else { "false" }), quote(want)))?;
-        if matches!(r.get("moving"), Some(J::Bool(true))) { std::thread::sleep(Duration::from_millis(900)) }
+        if matches!(r.get("moving"), Some(J::Bool(true))) { settled(&mut t) }
         let names = r.get("names").and_then(J::arr).unwrap_or_default().iter().filter_map(J::str).map(|n| format!("{:?}", crate::brief::name(n, 60))).collect::<Vec<_>>();
         let names = crate::brief::list(&names, 20, ", ");
         match r.get("found") {
