@@ -25,6 +25,7 @@ mod screen;
 mod session;
 mod sheets;
 mod shortcuts;
+mod sound;
 mod spots;
 mod tasks;
 mod term;
@@ -80,6 +81,10 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   shot ... --pointer                   with a dot where the pointer is
   text    [--id ID] [--region x,y,w,h] [--match T] [--lang eng]
                                        read text off the screen (needs tesseract): for what `tree` cannot see
+  sound                                which apps play sound now
+  sound   --record SECONDS [--app A | --id ID] [--timeout S] [--out F.wav]
+                                       write what that app plays to a file (without --app: all that is heard), for a program
+                                       that can hear; --timeout waits until it plays. Never the microphone
   panes   [--pane %N] [--lines N]      tmux panes, or what one shows
   send    --pane %N (--text T | --keys K)     type into a tmux pane without taking the focus
   page    [--tab N] [--full] [--max N]   read a Chromium page as Markdown through its DevTools port (--port 9222)
@@ -129,7 +134,7 @@ A window may be given as --title TEXT instead of --id: part of its title, or its
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
-    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
+    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
@@ -2078,6 +2083,18 @@ fn dispatch(a: &Args) -> R<()> {
             if fit.is_empty() { println!("NO_MATCH among the {} apps in the menu", apps.len()) }
             return Ok(());
         }
+        "sound" => {
+            if a.get("record").is_none() {
+                if let Some(o) = ["app", "id", "title", "timeout", "out"].iter().find(|o| a.get(o).is_some()) { return Err(Fail::new("MISSING_OPTION", format!("--{o} goes with --record; nothing was recorded")).next("`hand sound` alone lists what plays; `hand sound --record 30 --app NAME` records")) }
+                return sound::list();
+            }
+            let seconds = a.num("record")?;
+            if !(1..=3600).contains(&seconds) { return Err(Fail::new("BAD_LENGTH", format!("--record takes 1 to 3600 seconds, not {seconds}; nothing was recorded")).next("for longer, record in parts")) }
+            let whose = if let Some(app) = a.get("app") { sound::Whose::App(app.into()) }
+                else if a.get("id").is_some() || a.get("title").is_some() { let s = X::open()?; let w = target(&s, a)?; sound::Whose::Window { pid: s.pid(w), app: app_of(&s, w) } }
+                else { sound::Whose::All };
+            return sound::record(&whose, seconds as u64, if a.get("timeout").is_some() { a.num("timeout")?.clamp(1, 3600) as u64 } else { 0 }, a.get("out"));
+        }
         "panes" => return term::panes(a.get("pane"), if a.get("lines").is_some() { a.num("lines")? } else { 0 }),
         "page" => {
             let port = if a.get("port").is_some() { u16::try_from(a.num("port")?).unwrap_or(0) } else { page::default_port() };
@@ -2562,10 +2579,10 @@ fn main() {
         _ => Args::parse(v).and_then(|a| {
             held::watch_signals();
             // nothing may hang for ever; long texts and long waits get longer
-            let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0);
+            let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0) + a.get("record").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0).min(3600);
             let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
-            unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() { 3600 } else { 300 })) };
-            acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes");
+            unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else { 300 })) };
+            acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); }
             let r = dispatch(&a);

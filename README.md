@@ -25,6 +25,8 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   browser tab or a tmux pane included. A fast blink first warns you; at the end it fades out with a countdown.
   Each click leaves a short blue ripple where it landed, so you can follow along.
   Only reading the screen and working on the second screen leave it off.
+- `hand sound` lists which apps play sound, and `hand sound --record 30 --app firefox` writes just that app's sound to a file, for
+  a program that can hear. It never records the microphone, not even when the app stops halfway.
 - `hand page`: a tab as Markdown, also one in the background. Crossed-out prices are marked, and so are words in the page that
   you cannot see, so a page cannot whisper to the agent.
 - `hand page https://example.org`: reads an address in the shared browser, but in no tab: nothing on your screen changes, no
