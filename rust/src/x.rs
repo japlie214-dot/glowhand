@@ -224,6 +224,7 @@ impl X {
     }
     pub fn focus(&self, w: Window) -> R<()> {
         // an open menu already holds the keyboard; activating anything would close it
+        crate::film::worked_in(w);
         if self.active() == w || self.is_popup(w) { return Ok(()) }
         // what they write would go into another window
         if crate::turn::theirs() { return Err(crate::turn::fail()) }

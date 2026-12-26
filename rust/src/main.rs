@@ -5,7 +5,9 @@ mod brief;
 mod clip;
 mod unseen;
 mod error;
+mod farewell;
 mod fill;
+mod film;
 mod follow;
 mod glow;
 mod held;
@@ -148,7 +150,7 @@ A window may be given as --title TEXT instead of --id: part of its title, or its
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &["job"]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
-    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
+    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("film", &["out"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
@@ -2328,6 +2330,7 @@ fn launch(args: &[String]) -> R<()> {
     if !added.is_empty() { println!("NOTE started as the application menu does, with {}", added.join(" ")); }
     match new {
         Some((w, g, t)) => {
+            film::worked_in(w);
             println!("LAUNCHED window {w}  {}  {t:?}", g.text());
             notes::show(&app_of(&s, w));
             for (w, g, t) in also { println!("ALSO OPENED {w}  {}  {t:?} (a dialog may need attention first)", g.text()) }
@@ -2355,10 +2358,11 @@ fn dispatch(a: &Args) -> R<()> {
         // the desk as it was: what they worked in themselves meanwhile is in front again
         if !screen::private() { if let Ok(s) = X::open() { if let Some(w) = turn::own(&s) { if s.focus(w).is_ok() { println!("FRONT {w} {:?}, which the person used meanwhile", brief::name(&s.title(w), 60)) } } } }
         println!("RELEASED (glow off in 5s)");
+        if !screen::private() { if let Ok(s) = X::open() { farewell::tell(&s) } }
         return Ok(());
     }
     if cmd == "begin" {
-        X::open()?; glow::after_stop()?; turn::begin(); glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
+        X::open()?; glow::after_stop()?; turn::begin(); if !glow::held() { film::begin() } glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
         println!("IN_CONTROL (call end when finished)");
         // the card for the person: `exec` writes the steps on it
         let mut work = if std::env::var_os("HAND_MCP").is_some() { sign::Work::read() } else { Default::default() };
@@ -2390,6 +2394,7 @@ fn dispatch(a: &Args) -> R<()> {
             println!("YES the person agreed, to this one thing");
             return Ok(());
         }
+        "film" => return film::save(a.get("out")),
         "sound" => {
             if a.get("record").is_none() {
                 if let Some(o) = ["app", "id", "title", "timeout", "out"].iter().find(|o| a.get(o).is_some()) { return Err(Fail::new("MISSING_OPTION", format!("--{o} goes with --record; nothing was recorded")).next("`hand sound` alone lists what plays; `hand sound --record 30 --app NAME` records")) }
@@ -2961,12 +2966,15 @@ fn main() {
             let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let extra = if a.cmd == "ask" || a.get("ask").is_some() { 700 } else { extra };
             unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "ask" || a.get("ask").is_some() { 700 } else { 300 })) };
-            acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound");
+            acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound" | "film");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); } else if let Some(c) = looking(&a).filter(|_| glow::held()) { glow::doing(&c); }
             let r = dispatch(&a);
             turn::tell();
-            glow::idle(r.as_ref().err().map(|e| e.plainly()));
+            // what only looked, and looked in the wrong place, is no news for the person
+            let did = acting && a.cmd != "shot" || matches!(a.cmd.as_str(), "wait" | "find");
+            glow::idle(r.as_ref().err().filter(|_| did).map(|e| e.plainly()));
+            if did { glow::did(r.is_ok()) }
             let code = r.as_ref().map(|_| "ok").unwrap_or_else(|e| e.code);
             log(&a, code);
             if let Some(picture) = run::step(&a.cmd, &described(&a), started.elapsed().as_millis() as u64, code) { failure_picture(&a, &picture); }

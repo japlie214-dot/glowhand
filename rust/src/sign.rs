@@ -12,25 +12,25 @@ use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
 
 type Colour = [u8; 3];
-const GROUND: Colour = [27, 29, 33];
-const BLUE: Colour = [24, 104, 200];
-const AMBER: Colour = [168, 92, 12];
-const GREY: Colour = [84, 90, 100];
-const WHITE: Colour = [250, 250, 250];
-const PALE: Colour = [160, 166, 176];
-const BRIGHT: Colour = [122, 190, 255];
+pub const GROUND: Colour = [27, 29, 33];
+pub const BLUE: Colour = [24, 104, 200];
+pub const AMBER: Colour = [168, 92, 12];
+pub const GREY: Colour = [84, 90, 100];
+pub const WHITE: Colour = [250, 250, 250];
+pub const PALE: Colour = [160, 166, 176];
+pub const BRIGHT: Colour = [122, 190, 255];
 
 /// A picture with see-through parts, as the compositor wants it: BGRA, colours already dimmed by how see-through they are.
-pub struct Sheet { pub w: i32, pub h: i32, px: Vec<u8> }
+pub struct Sheet { pub w: i32, pub h: i32, pub px: Vec<u8> }
 impl Sheet {
-    fn new(w: i32, h: i32) -> Sheet { Sheet { w: w.max(1), h: h.max(1), px: vec![0; (w.max(1) * h.max(1) * 4) as usize] } }
+    pub fn new(w: i32, h: i32) -> Sheet { Sheet { w: w.max(1), h: h.max(1), px: vec![0; (w.max(1) * h.max(1) * 4) as usize] } }
     fn blend(&mut self, x: i32, y: i32, c: Colour, a: f64) {
         if x < 0 || y < 0 || x >= self.w || y >= self.h || a <= 0.0 { return }
         let i = ((y * self.w + x) * 4) as usize;
         for (n, v) in [c[2], c[1], c[0], 255].into_iter().enumerate() { let p = &mut self.px[i + n]; *p = (f64::from(*p) * (1.0 - a) + f64::from(v) * a).round() as u8; }
     }
     /// A box with round corners, each with its own: top left, top right, bottom left, bottom right.
-    fn plate(&mut self, r: &Rect, corners: [i32; 4], c: Colour, a: f64) {
+    pub fn plate(&mut self, r: &Rect, corners: [i32; 4], c: Colour, a: f64) {
         for y in r.y.max(0)..(r.y + r.h).min(self.h) { for x in r.x.max(0)..(r.x + r.w).min(self.w) {
             let (left, top) = (2 * (x - r.x) < r.w, 2 * (y - r.y) < r.h);
             let k = f64::from(corners[match (top, left) { (true, true) => 0, (true, false) => 1, (false, true) => 2, _ => 3 }].clamp(0, r.w.min(r.h) / 2));
@@ -38,16 +38,24 @@ impl Sheet {
             self.blend(x, y, c, a * (k + 0.5 - from(x, r.x, r.w).hypot(from(y, r.y, r.h))).clamp(0.0, 1.0));
         } }
     }
-    fn words(&mut self, t: &Words, x: i32, y: i32) {
+    pub fn words(&mut self, t: &Words, x: i32, y: i32) {
         for row in 0..t.h { for col in 0..t.w {
             let (tx, ty, i) = (x + col, y + row, ((row * t.w + col) * 4) as usize);
             if tx >= 0 && ty >= 0 && tx < self.w && ty < self.h { let o = ((ty * self.w + tx) * 4) as usize; self.px[o..o + 4].copy_from_slice(&t.px[i..i + 4]); }
         } }
     }
+    /// The dark ground of a card, all over it.
+    pub fn panel(&mut self, em: i32) {
+        let (all, round, rim) = (Rect { x: 0, y: 0, w: self.w, h: self.h }, em * 3 / 4, (em / 16).max(1));
+        self.plate(&all, [round; 4], [70, 78, 92], 1.0);
+        self.plate(&Rect { x: rim, y: rim, w: all.w - 2 * rim, h: all.h - 2 * rim }, [round - rim; 4], GROUND, 1.0);
+    }
     /// A filled shape with smooth edges, its corners given in dots.
     fn shape(&mut self, p: &[(f64, f64)], c: Colour) {
         let inside = |x: f64, y: f64| { let mut odd = false; for i in 0..p.len() { let (a, b) = (p[i], p[(i + 1) % p.len()]); if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 { odd = !odd } } odd };
-        for y in 0..self.h { for x in 0..self.w {
+        let ends = |v: &dyn Fn(&(f64, f64)) -> f64, most: i32| (p.iter().map(v).fold(f64::MAX, f64::min).floor().max(0.0) as i32, (p.iter().map(v).fold(0.0, f64::max).ceil() as i32 + 1).min(most));
+        let ((left, right), (top, bottom)) = (ends(&|p| p.0, self.w), ends(&|p| p.1, self.h));
+        for y in top..bottom { for x in left..right {
             let n = (0..16).filter(|k| inside(f64::from(x) + f64::from(k % 4) / 4.0 + 0.125, f64::from(y) + f64::from(k / 4) / 4.0 + 0.125)).count();
             self.blend(x, y, c, n as f64 / 16.0);
         } }
@@ -69,12 +77,15 @@ fn arrow(em: i32) -> Sheet {
 }
 
 /// The tag beside the pointer.
-fn tag(text: &str, em: i32, ground: Colour) -> R<Sheet> {
-    let t = mark::words(text, f64::from(em), 26 * em, false, ground, WHITE)?;
+pub fn tag(text: &str, em: i32, ground: Colour) -> R<Sheet> { plaque(text, em, ground, 26 * em, em / 8) }
+/// The same without the corner that points at something, for a film.
+pub fn caption(text: &str, em: i32, ground: Colour) -> R<Sheet> { plaque(text, em, ground, 40 * em, em * 3 / 5) }
+fn plaque(text: &str, em: i32, ground: Colour, wrap: i32, corner: i32) -> R<Sheet> {
+    let t = mark::words(text, f64::from(em), wrap, false, ground, WHITE)?;
     let (px, py) = (em * 3 / 5, em * 3 / 10);
     let mut s = Sheet::new(t.w + 2 * px, t.h + 2 * py);
     let round = em * 3 / 5;
-    s.plate(&Rect { x: 0, y: 0, w: s.w, h: s.h }, [em / 8, round, round, round], ground, 1.0);
+    s.plate(&Rect { x: 0, y: 0, w: s.w, h: s.h }, [corner, round, round, round], ground, 1.0);
     s.words(&t, px, py);
     Ok(s)
 }
@@ -110,7 +121,7 @@ const SHOWN: usize = 3;
 impl Work {
     fn file() -> std::path::PathBuf { dir().join("work") }
     pub fn read() -> Work { std::fs::read_to_string(Work::file()).map(|t| Work::from(&t)).unwrap_or_default() }
-    fn from(t: &str) -> Work {
+    pub fn from(t: &str) -> Work {
         let mut w = Work::default();
         for (kind, text) in t.lines().filter_map(|l| l.split_once('\t')) { let text = text.to_string(); match kind {
             "job" => w.job = text, "done" => w.done.push((true, text)), "not" => w.done.push((false, text)), "now" => w.now = text, "next" => w.next.push(text), _ => {} } }
@@ -152,20 +163,14 @@ fn card(k: &Work, em: i32, hint: &str) -> R<Sheet> {
     let wide = rows.iter().map(|r| r.2.w + left(r.0)).max().unwrap_or(1).max(15 * em);
     let high: i32 = rows.iter().map(|r| r.2.h + r.3).sum();
     let mut s = Sheet::new(wide + 2 * pad, high + 2 * pad * 4 / 5);
-    let (all, round) = (Rect { x: 0, y: 0, w: s.w, h: s.h }, em * 3 / 4);
-    s.plate(&all, [round; 4], [70, 78, 92], 1.0);
-    let rim = (em / 16).max(1);
-    s.plate(&Rect { x: rim, y: rim, w: all.w - 2 * rim, h: all.h - 2 * rim }, [round - rim; 4], GROUND, 1.0);
+    s.panel(em);
     let mut y = pad * 4 / 5;
     for (mark, ink, t, above) in &rows {
         y += above;
         let (mx, my, e) = (f64::from(pad), f64::from(y) + size * 0.22, size);
         let thick = e * 0.13;
-        let stroke = |a: (f64, f64), b: (f64, f64)| { let (dx, dy) = (b.0 - a.0, b.1 - a.1); let l = dx.hypot(dy).max(0.01); let (nx, ny) = (-dy / l * thick / 2.0, dx / l * thick / 2.0);
-            [(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)] };
         match *mark {
-            "tick" => for p in [stroke((mx + e * 0.05, my + e * 0.42), (mx + e * 0.3, my + e * 0.68)), stroke((mx + e * 0.26, my + e * 0.68), (mx + e * 0.72, my + e * 0.12))] { s.shape(&p, BRIGHT) },
-            "cross" => for p in [stroke((mx + e * 0.12, my + e * 0.16), (mx + e * 0.6, my + e * 0.64)), stroke((mx + e * 0.6, my + e * 0.16), (mx + e * 0.12, my + e * 0.64))] { s.shape(&p, [232, 160, 84]) },
+            "tick" | "cross" => check(&mut s, *mark == "tick", (mx, my), e),
             "now" => s.shape(&[(mx + e * 0.1, my), (mx + e * 0.68, my + e * 0.4), (mx + e * 0.1, my + e * 0.8)], *ink),
             "next" => { let d = (e * 0.5) as i32; let r = Rect { x: pad + (e * 0.12) as i32, y: my as i32 + (e * 0.15) as i32, w: d, h: d }; let t = (thick as i32).max(1); s.plate(&r, [d; 4], *ink, 1.0); s.plate(&Rect { x: r.x + t, y: r.y + t, w: d - 2 * t, h: d - 2 * t }, [d; 4], GROUND, 1.0); }
             _ => {}
@@ -176,14 +181,53 @@ fn card(k: &Work, em: i32, hint: &str) -> R<Sheet> {
     Ok(s)
 }
 
+/// The first and the last picture of a film: the job in large letters; at the end what was done as well, and how long it took.
+pub fn poster(job: &str, end: Option<(&Work, &str)>, em: i32, w: i32) -> R<Sheet> {
+    let ground = GROUND;
+    let wrap = w * 7 / 10;
+    let mut parts: Vec<(Option<bool>, Words, i32)> = vec![];
+    let big = f64::from(em) * if end.is_some() { 1.7 } else { 2.3 };
+    if !job.is_empty() { parts.push((None, mark::words(job, big, wrap, true, ground, WHITE)?, 0)); }
+    if let Some((k, took)) = end {
+        let many = k.done.len();
+        for (well, d) in k.done.iter().skip(many.saturating_sub(6)) { parts.push((Some(*well), mark::words(d, f64::from(em) * 1.15, wrap, false, ground, PALE)?, em * 3 / 5)); }
+        parts.push((None, mark::words(took, f64::from(em) * 1.15, wrap, true, ground, BRIGHT)?, em * 8 / 5));
+    }
+    parts.push((None, mark::words(if end.is_some() { "glowhand" } else { "done by an agent, with glowhand" }, f64::from(em), wrap, false, ground, PALE)?, em * 6 / 5));
+    let high: i32 = parts.iter().map(|p| p.1.h + p.2).sum();
+    let wide = parts.iter().map(|p| p.1.w + if p.0.is_some() { em * 2 } else { 0 }).max().unwrap_or(1);
+    let (left, mut y) = (em * 2, em * 2);
+    let mut s = Sheet::new(wide + em * 4, high + em * 4);
+    let all = Rect { x: 0, y: 0, w: s.w, h: s.h };
+    s.plate(&all, [em; 4], ground, 1.0);
+    for (mark, t, above) in &parts {
+        y += above;
+        if let Some(well) = mark { let e = f64::from(em) * 1.1; check(&mut s, *well, (f64::from(left), f64::from(y) + e * 0.25), e); }
+        s.words(t, left + if mark.is_some() { em * 2 } else { 0 }, y);
+        y += t.h;
+    }
+    Ok(s)
+}
+/// A tick for what went well, a cross for what did not.
+pub fn check(s: &mut Sheet, well: bool, (x, y): (f64, f64), e: f64) {
+    let thick = e * 0.13;
+    let stroke = |a: (f64, f64), b: (f64, f64)| { let (dx, dy) = (b.0 - a.0, b.1 - a.1); let l = dx.hypot(dy).max(0.01); let (nx, ny) = (-dy / l * thick / 2.0, dx / l * thick / 2.0);
+        [(x + a.0 + nx, y + a.1 + ny), (x + b.0 + nx, y + b.1 + ny), (x + b.0 - nx, y + b.1 - ny), (x + a.0 - nx, y + a.1 - ny)] };
+    let (lines, ink) = if well { ([((0.05, 0.42), (0.3, 0.68)), ((0.26, 0.68), (0.72, 0.12))], BRIGHT) } else { ([((0.12, 0.16), (0.6, 0.64)), ((0.6, 0.16), (0.12, 0.64))], [232, 160, 84]) };
+    for (a, b) in lines { s.shape(&stroke((a.0 * e, a.1 * e), (b.0 * e, b.1 * e)), ink) }
+}
+
 /// What is needed to put a picture on the screen as a window.
 pub struct Kit<'a> { pub s: &'a X, pub depth: u8, pub visual: u32, pub cmap: u32, pub gc: Gcontext, pub composited: bool }
 
 /// One such window: it is drawn anew only when it shows something else.
 #[derive(Default)]
-struct Plate { win: Option<Window>, shows: String, at: (i32, i32), size: (i32, i32) }
+pub struct Plate { win: Option<Window>, shows: String, at: (i32, i32), size: (i32, i32) }
 impl Plate {
-    fn put(&mut self, k: &Kit, shows: String, make: impl FnOnce() -> R<Sheet>, place: impl FnOnce(i32, i32) -> (i32, i32)) -> R<()> {
+    pub fn is(&self, w: Window) -> bool { self.win == Some(w) }
+    pub fn window(&self) -> Option<Window> { self.win }
+    /// Whether it had to be drawn, as a new window.
+    pub fn put(&mut self, k: &Kit, shows: String, make: impl FnOnce() -> R<Sheet>, place: impl FnOnce(i32, i32) -> (i32, i32)) -> R<bool> {
         let c = &k.s.c;
         if self.win.is_none() || self.shows != shows {
             let doing = "drawing a sign";
@@ -211,14 +255,15 @@ impl Plate {
             x(c.map_window(win), doing)?;
             if let Some(old) = self.win.replace(win) { let _ = c.destroy_window(old); }
             (self.shows, self.at, self.size) = (shows, at, (sheet.w, sheet.h));
+            return Ok(true);
         } else {
             let at = place(self.size.0, self.size.1);
             if at != self.at { if let Some(w) = self.win { let _ = c.configure_window(w, &ConfigureWindowAux::new().x(at.0).y(at.1)); } self.at = at; }
         }
-        Ok(())
+        Ok(false)
     }
-    fn raise(&self, k: &Kit) { if let Some(w) = self.win { let _ = k.s.c.map_window(w); let _ = k.s.c.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE)); } }
-    fn gone(&mut self, k: &Kit) { if let Some(w) = self.win.take() { let _ = k.s.c.destroy_window(w); } }
+    pub fn raise(&self, k: &Kit) { if let Some(w) = self.win { let _ = k.s.c.map_window(w); let _ = k.s.c.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE)); } }
+    pub fn gone(&mut self, k: &Kit) { if let Some(w) = self.win.take() { let _ = k.s.c.destroy_window(w); } }
 }
 
 /// How things stand, as the glow sees it.

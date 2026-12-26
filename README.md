@@ -13,7 +13,7 @@ shows when the agent is in control. One native program written in Rust; no Pytho
 - `hand shortcuts`: the desktop's or an app's keyboard shortcuts, in the form `hand key` takes. It lists what is
   published through accessibility, accelerator files and the desktop's settings; apps that publish nothing show nothing.
 - You can follow it. What is used is scrolled into view and framed first, the pointer travels instead of jumping, text is
-  typed where you can read it, and when you take the mouse it stops. The way, the spot on a button and the length of a press
+  typed where you can read it, and when you take the mouse it waits. The way, the spot on a button and the length of a press
   differ a little each time, as with a hand. The same on every screen; `hand pace quick` turns it off.
 - `hand task add script.sh`: a saved task becomes a small app in the menu. Its window asks for this time's values, or takes a
   whole table (.xlsx, .ods or CSV) and does it row by row, with progress and a stop button. It goes on where it stopped, never does a row twice
@@ -21,10 +21,16 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   that it does not disturb you.
 - `hand run --check ... -- script`: records each step, says whether the task worked, notifies (with a small chart only
   when a step failed or was unusually slow), and `hand report` builds an HTML page of the journey.
-- The blue glow means "hands off": it is on whenever the agent changes something on your screen, typing into a
-  browser tab or a tmux pane included. A fast blink first warns you; at the end it fades out with a countdown.
-  Each click leaves a short blue ripple where it landed, so you can follow along.
-  Only reading the screen and working on the second screen leave it off.
+- **You can share one desk.** Take the mouse or type whenever you like: the agent waits where it is, a pointer of its own holds its place, and
+  it goes on by itself once you have been still for a while, at the very letter where it stopped. Nothing of yours is typed over, and your window is in
+  front again at the end.
+- **You see what it does**: a tag beside the pointer says it in words, and a card in the corner shows the job, the steps done, the one now and the
+  next. When something did not work, it says why. The blue glow is on whenever the agent changes something on your screen, typing into a browser tab or a
+  tmux pane included; a fast blink warns you first.
+- **A film of the job**: at the end a card says what was done and how long it took, and one click keeps a film to send to somebody. It
+  goes near to where something happens and hurries through the waits. Nothing is saved unless you ask; your own turns are not on it, password
+  boxes are black, and windows that were not used are out of focus. Needs ffmpeg or GStreamer with x264; one picture with a panel for each step
+  (`hand film --out job.png`) needs neither.
 - **Esc twice stops everything**: the command, the script it belongs to and what that has started. Keys that were held are let go,
   and nothing is pressed again until the agent has asked for control anew, which a script cannot do by itself right away.
 - **It can ask you on the screen**, so that you need not go back to the chat: a small form with up to four answers to choose from,

@@ -1,4 +1,4 @@
-# Windows for two at one desk. usage: desk.py form|mine|drop|plain     What happens in them is written to KIND.log
+# Windows for two at one desk. usage: desk.py form|mine|drop|plain|member     What happens in them is written to KIND.log
 import sys, gi; gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")
 kind = sys.argv[1]
 log = lambda t: open(kind + ".log", "a").write(t + "\n")
@@ -15,6 +15,10 @@ if kind == "form":
         e = Gtk.Entry(); e.get_accessible().set_name(n); box.pack_start(e, False, False, 0)
     for n in ("Save", "Delete"):
         b = Gtk.Button(label=n); b.connect("clicked", lambda b: log(b.get_label())); box.pack_start(b, False, False, 0)
+elif kind == "member":   # one box whose words are a password, in plain sight
+    w.set_default_size(480, 300)
+    for n, v in (("Name", "Rosa Lind"), ("Password", "Tulip-99x"), ("Town", "")):
+        l = Gtk.Label(label=n, xalign=0); e = Gtk.Entry(text=v); l.set_mnemonic_widget(e); e.get_accessible().set_name(n); box.pack_start(l, False, False, 0); box.pack_start(e, False, False, 0)
 elif kind == "mine":
     w.set_default_size(700, 500); w.move(1100, 300)
     t = Gtk.TextView(); t.get_accessible().set_name("My notes"); s = Gtk.ScrolledWindow(vexpand=True); s.add(t); box.add(s)

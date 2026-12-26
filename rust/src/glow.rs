@@ -52,6 +52,10 @@ pub fn idle(why: Option<String>) {
     let _ = match why { Some(w) => fs::write(dir().join("why"), w), None => fs::remove_file(dir().join("why")) };
     let _ = fs::write(dir().join("idle"), "");
 }
+/// How the last thing went that this step of the job did, or waited for.
+pub fn did(well: bool) { if running("until") || held() { let _ = fs::write(dir().join("did"), if well { "1" } else { "0" }); } }
+/// The same, for the card: None when the step has only looked. Asking begins it anew.
+pub fn went() -> Option<bool> { let r = fs::read_to_string(dir().join("did")).ok().map(|t| t == "1"); let _ = fs::remove_file(dir().join("did")); r }
 pub const IN_CONTROL: &str = "An agent is in control";
 /// What the caption under the glow says. Never anything typed.
 pub fn doing(text: &str) {
@@ -253,6 +257,8 @@ fn lead() {
     let _ = fs::remove_file(dir().join("waiting"));
 }
 
+/// Whether the glow is away for a picture just now.
+pub fn picture_being_taken() -> bool { capture_lock(false).is_none() }
 /// Held while the screen is being photographed; the glow stays off meanwhile. The kernel lets go if the holder dies.
 fn capture_lock(block: bool) -> Option<fs::File> {
     let f = fs::OpenOptions::new().create(true).append(true).open(dir().join("capture.lock")).ok()?;
@@ -291,8 +297,10 @@ pub fn acquire() -> R<()> {
     let _ = fs::remove_file(dir().join("ended"));
     stamp("until", 60.0)?;
     if held() { stamp("hold", HOLD)?; }
-    let waiting = dir().join("waiting");
+    let (waiting, resting) = (dir().join("waiting"), dir().join("resting"));
     // already glowing; but a command stopped during the warning leaves it unfinished, and it is due again
+    // or it is there only for the card of the job before
+    if resting.exists() { let _ = fs::write(&waiting, ""); }
     if lock().is_none() { if waiting.exists() { lead() } return crate::turn::give_way().map(drop) }
     let _ = fs::write(&waiting, "");
     let ready = dir().join("ready");
@@ -409,7 +417,25 @@ pub fn run() -> R<()> {
         .unwrap_or(crate::x::Rect { x: 0, y: 0, w: screen.width_in_pixels.into(), h: screen.height_in_pixels.into() });
     let kit = crate::sign::Kit { s: &s, depth, visual, cmap, gc, composited };
     let mut signs = crate::sign::Signs::default();
-    while now() < deadline() {
+    if !crate::screen::private() { std::thread::spawn(move || { if let Err(e) = crate::film::watch(monitor) { eprintln!("{e}") } }); }
+    let mut bye: Option<crate::farewell::Farewell> = None;
+    let mut said_bye = false;
+    let _ = fs::remove_file(dir().join("resting"));
+    while now() < deadline() || bye.is_some() {
+        let ended = dir().join("ended").exists() && !stopped();
+        if !ended { if let Some(mut b) = bye.take() { b.gone(&kit) } said_bye = false; }
+        else if !said_bye && crate::turn::clock().is_none() { said_bye = true; bye = crate::farewell::Farewell::new(); }
+        if let Some(b) = &mut bye {
+            // both the edge and the label go when their time is over; the card may stay longer
+            let on = if now() >= deadline() && !dir().join("resting").exists() {
+                for &w in wins.iter().chain(caption.iter()) { let _ = c.unmap_window(w); }
+                let _ = fs::write(dir().join("resting"), "");
+                true
+            } else { match capture_lock(false) { Some(_capture) => { signs.gone(&kit); b.step(&kit, &monitor) }, None => true } };
+            if !on { bye = None }
+            if now() >= deadline() { sleep(40); continue }
+        }
+        let _ = fs::remove_file(dir().join("resting"));
         let asked = fs::read_to_string(dir().join("frame")).unwrap_or_default();
         if frame.as_ref().is_some_and(|f| f.1 != asked || f.2.elapsed().as_millis() > f.1.rsplit(' ').next().and_then(|v| v.parse().ok()).unwrap_or(FRAME_MS)) {
             if let Some((w, was, _)) = frame.take() { let _ = c.destroy_window(w); if was == asked { unframe() } }
@@ -534,6 +560,7 @@ pub fn run() -> R<()> {
         }
     }
     crate::turn::over();
+    let _ = fs::remove_file(dir().join("resting"));
     Ok(())
 }
 

@@ -386,6 +386,8 @@ struct Watcher {
     run: Option<Step>, last_click: Option<(u32, i32, i32, u8)>, last_input: Instant, alive: Vec<u32>, pill: u32, skipped: usize, locked: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// A window that no picture is kept of, such as a password manager's.
+pub fn is_private(class: &str, title: &str) -> bool { let t = format!("{class} {title}").to_lowercase(); PRIVATE.iter().any(|p| t.contains(p)) }
 fn is_any(hay: &Seen, list: &[&str]) -> bool { let t = format!("{} {} {}", hay.class, hay.app.to_lowercase(), hay.title.to_lowercase()); list.iter().any(|p| t.contains(p)) }
 fn of_desktop(w: &Seen) -> bool { let t = format!("{} {}", w.class, w.app.to_lowercase()); DESKTOP.iter().any(|p| t.contains(p)) }
 

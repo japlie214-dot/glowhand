@@ -212,7 +212,7 @@ fn call(params: Option<&J>, request: &str) -> String {
     let background = matches!(args.and_then(|a| a.get("run_in_background")), Some(J::Bool(true)));
     let said = |k: &str| args.and_then(|a| a.get(k)).and_then(J::str).map(crate::sign::line).filter(|t| !t.is_empty());
     // a step on the person's screen: not what only runs on the second one, or without `hand`
-    let step = said("description").filter(|_| command.contains("hand ") && !command.trim_start().starts_with("hand screen "));
+    let step = said("description").filter(|_| command.contains("hand ") && !command.trim_start().starts_with("hand screen ") && command.trim() != "hand end");
     if let Some(now) = &step { begin_step(now, said("next")) }
     let done = run_shell(command, limit, background, request);
     if step.is_some() && !background { end_step(done.as_ref().is_ok_and(|r| !r.ends_with(r#""isError":true}"#))) }
@@ -223,6 +223,7 @@ fn call(params: Option<&J>, request: &str) -> String {
 fn begin_step(now: &str, next: Option<String>) {
     let going = crate::glow::held() || crate::glow::running("until");
     let mut w = if going { crate::sign::Work::read() } else { Default::default() };
+    let _ = crate::glow::went();
     w.now = now.into();
     w.next = next.into_iter().collect();
     w.write();
@@ -231,6 +232,8 @@ fn end_step(well: bool) {
     let mut w = crate::sign::Work::read();
     if w.now.is_empty() { return }
     let now = std::mem::take(&mut w.now);
+    // a picture taken after a click that failed does not make it a success, nor does an empty search after one that worked spoil it
+    let well = crate::glow::went().unwrap_or(well);
     // the same step tried once more is one step
     if w.done.last().is_some_and(|d| d.1 == now) { w.done.pop(); }
     w.done.push((well, now));
