@@ -81,6 +81,8 @@ any of this yourself: prefer `click`, `fill` and `type`, which can be followed, 
   (`set`, `press`, `--direct`) only when the ordinary way fails or cannot reach, and say that you did.
 - `tree` coordinates go straight into `click`. A point you read off a `shot` goes in as it is on the picture:
   `click --id ID --pic 508,35`.
+- `IN_CLOSED_MENU` names the menu to open first; `OUT_OF_SIGHT` is on another tab or folded away.
+- An open menu is a window as well: `tree --id ITS_ID --compact` lists its entries.
 - Something further down a list or a page: `scroll --id ID --to "Part 117"` goes there and says where it is. Do not hunt
   for it with pictures.
 - `type`, `paste` and `set` read the field back and say whether it was verified. None of them presses Enter.

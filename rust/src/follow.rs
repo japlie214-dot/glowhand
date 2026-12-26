@@ -218,6 +218,7 @@ pub fn bring(s: &X, w: u32, ax: &a11y::A11y, n: &a11y::Node) -> R<Option<Rect>> 
     // where it is now, as the window tells it afresh; what is scrolled away is not told, or lies outside
     let now = || crate::access_drawn(s, w).ok().and_then(|(_, all)| all.into_iter().find(|m| m.obj == n.obj)).map(|m| area(m.rect)).filter(&seen);
     if let Some(at) = Some(area(n.rect)).filter(&seen).or_else(now) { return Ok(Some(at)) }
+    if ax.closed_menu(n).is_some() { return Ok(None) }
     glow::acquire()?;
     for way in 0..2 {
         if way == 0 { crate::quietly(|| ax.reveal(n, (view.x, view.y, view.w, view.h))) } else if !ax.focus(n) { break }

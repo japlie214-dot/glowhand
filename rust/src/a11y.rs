@@ -279,7 +279,7 @@ impl A11y {
     }
     /// Gives a control the focus, which most toolkits bring into view for it.
     pub fn focus(&self, n: &Node) -> bool {
-        unsafe { let c = (self.component)(n.obj); !c.is_null() && { crate::held::mark_sent(); (self.grab_focus)(c, std::ptr::null_mut()) != 0 } }
+        unsafe { let c = (self.component)(n.obj); !c.is_null() && { crate::held::mark_shown(); (self.grab_focus)(c, std::ptr::null_mut()) != 0 } }
     }
     /// Ask for a control to be scrolled into view: the toolkit's own request first, else its scroll bars.
     pub fn reveal(&self, n: &Node, view: (i32, i32, i32, i32)) {
@@ -297,7 +297,7 @@ impl A11y {
                     let r = self.rect(n.obj);
                     let at = if axis == 1 { r.1 } else { r.0 };
                     if at > -1_000_000 { break }
-                    crate::held::mark_sent();
+                    crate::held::mark_shown();
                     (self.set_value)(value, to, std::ptr::null_mut());
                     crate::x::sleep(60);
                     if to >= max { break }
@@ -313,7 +313,7 @@ impl A11y {
                 let off = at * k + size * k / 2 - middle;
                 if off.abs() > span / 3 {
                     let now = (self.get_value)(value, std::ptr::null_mut());
-                    crate::held::mark_sent();
+                    crate::held::mark_shown();
                     let to = (now + (off / k) as f64).clamp(min, max);
                     // in steps that can be followed
                     let steps = if crate::follow::calm() { 15 } else { 1 };
@@ -325,6 +325,23 @@ impl A11y {
             }
         }
     }
+    /// The menus a control stands in, from the outside in, when they are closed: nothing brings it into view until they are opened.
+    pub fn closed_menu(&self, n: &Node) -> Option<Vec<String>> {
+        let (mut at, mut nearest, mut path) = (n.obj, None, vec![]);
+        unsafe {
+            for _ in 0..24 {
+                at = (self.parent)(at, std::ptr::null_mut());
+                if at.is_null() { break }
+                if !matches!(take((self.role)(at, std::ptr::null_mut())).as_str(), "menu" | "popup menu") { continue }
+                nearest.get_or_insert(at);
+                let name = self.label(at);
+                if !name.trim().is_empty() && path.first() != Some(&name) { path.insert(0, name) }
+            }
+        }
+        // of a long menu that is open, some of it shows
+        nearest.filter(|&m| !self.children_of(m).into_iter().any(|c| self.has_state(c, SHOWING))).map(|_| path)
+    }
+    fn children_of(&self, n: O) -> Vec<O> { unsafe { self.children(n) } }
     /// The nearest scroll bar of that direction around a control.
     unsafe fn scroll_bar(&self, from: O, direction: c_int) -> Option<O> {
         let mut at = from;

@@ -720,7 +720,7 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
         let f = Fail::new("CONTROL_NOT_FOUND", format!("no usable control is named exactly {name:?}"));
         if let Some(what) = unfit { return Err(f.found(format!("{what} has that name, but `{}` cannot act on it", a.cmd)).next(if a.cmd == "set" { "click it, then `key --keys ctrl+a` and `type`, or use `fill`" } else { "`click` it instead" })) }
         let f = if near.is_empty() { f.found("nothing similar is showing") } else { f.found(format!("candidates: {}", brief::list(&near, 10, "; "))) };
-        return Err(f.next("use an exact name from `tree --compact`, or `scroll` to bring it into view"));
+        return Err(f.next("use an exact name from `tree --compact`; or `scroll` to bring it into view, or open the menu it is in"));
     }
     let n = hits.remove(0);
     if !ax.has_state(n.obj, a11y::SENSITIVE) {
@@ -806,6 +806,14 @@ fn click_action(s: &X, w: u32, a: &Args) -> R<bool> {
     Ok(true)
 }
 
+fn in_closed_menu(w: u32, name: &str, menus: &[String]) -> Fail {
+    let f = Fail::new("IN_CLOSED_MENU", format!("{:?} is in {}, which is closed", brief::name(name.trim(), 80), if menus.is_empty() { "a menu".into() } else { format!("the menu {}", menus.iter().map(|m| format!("{m:?}")).collect::<Vec<_>>().join(" > ")) }));
+    match menus.first() {
+        Some(m) => f.next(format!("open it: `click --id {w} --match '{}'`, then the same command again", m.replace('\'', "'\\''"))),
+        None => f.next("open that menu, as a rule with the right mouse button (`click --button right`), then the same command again"),
+    }
+}
+
 /// Where a named control is right now; waits for it to stop moving.
 fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     refuse_claude(s, w)?;
@@ -826,10 +834,13 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
                 let all = hidden_too(s, w, &ax);
                 match find(s, w, &ax, all, a, &|_| true) {
                     Ok(n) if !revealed => {
+                        if let Some(menus) = ax.closed_menu(&n) { return Err(in_closed_menu(w, &n.name, &menus)) }
                         follow::bring(s, w, &ax, &n)?;
                         revealed = true;
                         continue;
                     }
+                    Ok(n) if first.is_err() => return Err(Fail::new("OUT_OF_SIGHT", format!("{:?} is in the window, but not on the screen, and asking the app to bring it into view did not help", brief::name(n.name.trim(), 80)))
+                        .next(format!("it may be on another tab or in a part that is folded away: `shot --id {w}`, open that, then try again"))),
                     other => first.and(other)?,
                 }
             }
@@ -855,7 +866,7 @@ fn spot(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     let start = std::time::Instant::now();
     loop {
         match spot_now(s, w, a) {
-            Err(e) if matches!(e.code, "CONTROL_NOT_FOUND" | "CONTROL_DISABLED" | "CONTROL_MOVING" | "NO_ACCESSIBILITY" | "WORDS_NOT_SEEN") && start.elapsed().as_secs() < limit => sleep(150),
+            Err(e) if matches!(e.code, "CONTROL_NOT_FOUND" | "IN_CLOSED_MENU" | "OUT_OF_SIGHT" | "CONTROL_DISABLED" | "CONTROL_MOVING" | "NO_ACCESSIBILITY" | "WORDS_NOT_SEEN") && start.elapsed().as_secs() < limit => sleep(150),
             other => return other,
         }
     }
@@ -873,7 +884,7 @@ fn spot_now(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     if let Some(words) = a.get("ocr") { return written(s, w, words) }
     if !named(a) { let p = (a.num("x")?, a.num("y")?); if a.get("framed").is_none() { follow::point_at(s, p.0, p.1) } return Ok(p) }
     match locate(s, w, a) {
-        Err(e) if matches!(e.code, "CONTROL_NOT_FOUND" | "NO_ACCESSIBILITY") => {
+        Err(e) if matches!(e.code, "CONTROL_NOT_FOUND" | "IN_CLOSED_MENU" | "OUT_OF_SIGHT" | "NO_ACCESSIBILITY") => {
             // a context menu is a window of its own, with its own controls
             for m in s.menus_of(w) { if let Ok(p) = locate(s, m, a) { return Ok(p) } }
             Err(e)
@@ -2535,8 +2546,7 @@ fn main() {
     if let Err(e) = r {
         eprint!("{e}");
         if acting {
-            eprintln!("Effect: {}", if held::sent() { "input had already been sent, so part or all of it may have happened. Check with tree or shot before retrying; do not resend blindly." }
-                else { "nothing was sent." });
+            eprintln!("Effect: {}", held::effect());
         }
         std::process::exit(e.exit)
     }

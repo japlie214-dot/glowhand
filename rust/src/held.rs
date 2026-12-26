@@ -17,6 +17,15 @@ static SENT: AtomicBool = AtomicBool::new(false);
 static PIPE: AtomicI32 = AtomicI32::new(-1);
 
 pub fn mark_sent() { SENT.store(true, Ordering::SeqCst) }
+/// True once an app was asked to bring something into view: it may have scrolled, and nothing was pressed or written.
+static SHOWN: AtomicBool = AtomicBool::new(false);
+pub fn mark_shown() { SHOWN.store(true, Ordering::SeqCst) }
+/// What a command that failed has done until then.
+pub fn effect() -> &'static str {
+    if sent() { "input had already been sent, so part or all of it may have happened. Check with tree or shot before retrying; do not resend blindly." }
+    else if SHOWN.load(Ordering::SeqCst) { "nothing was pressed or typed; the app was only asked to bring a control into view, so it may have scrolled." }
+    else { "nothing was sent." }
+}
 pub fn sent() -> bool { SENT.load(Ordering::SeqCst) }
 
 fn encode(h: &Held) -> String {
