@@ -158,8 +158,9 @@ pub fn told(names: &[&str]) {
 pub fn after(s: &X, w: u32, written: &[(&str, &str)], since: std::time::SystemTime) {
     let hands = turn::hands(w, since);
     if hands.0.is_empty() && !hands.1 { return }
+    let known = |name: &str| CHANGES.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|c| plain(&c.0) == plain(name));
     let new: Vec<Field> = fields(s, w).into_iter()
-        .filter(|f| written.iter().any(|(n, v)| plain(n) == plain(&f.name) && *v != f.holds && v.trim() != f.holds) && theirs(&f.name).is_none() && whose(f, None, &hands) == Whose::Theirs).collect();
+        .filter(|f| written.iter().any(|(n, v)| plain(n) == plain(&f.name) && *v != f.holds && v.trim() != f.holds) && !known(&f.name) && whose(f, None, &hands) == Whose::Theirs).collect();
     add(new, w, since, |_| Some(None));
 }
 /// What they have put into the field of this name, or may have, if it has just changed. What a page did by itself does not count.
@@ -171,7 +172,7 @@ pub fn theirs(name: &str) -> Option<String> {
 pub fn tell() {
     let all = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
     for (name, holds, by) in all.iter() {
-        let word = match by { Whose::Theirs => "THEY_CHANGED", Whose::Maybe => "CHANGED_MEANWHILE", Whose::Itself => "CHANGED_BY_ITSELF" };
+        let word = match by { Whose::Theirs => "THEY_CHANGED", Whose::Maybe => "MAYBE_THEIRS", Whose::Itself => "CHANGED_BY_ITSELF" };
         println!("{word} {:?}: it held {:?} when they were done", brief::name(name, 60), brief::text(holds, 60, None));
     }
     if all.iter().any(|c| c.2 != Whose::Itself) && !STOPPED_AT.load(Ordering::Relaxed) { drop(all); told(&[]); return note() }
@@ -185,7 +186,7 @@ fn note() {
     let all = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
     let any = |w: Whose| all.iter().any(|c| c.2 == w);
     if any(Whose::Theirs) { println!("NOTE the person did that with their own mouse and keyboard, after they gave the order, so it takes the place of what was ordered. Go on with it without asking, and mention it at the end") }
-    if any(Whose::Maybe) { println!("NOTE the person was writing in this window, but was not seen in that field: ask them whether CHANGED_MEANWHILE is theirs") }
+    if any(Whose::Maybe) { println!("NOTE the person was writing in this window, but was not seen in that field: ask them whether what is MAYBE_THEIRS was their doing") }
     if any(Whose::Itself) { println!("NOTE nobody touched what is CHANGED_BY_ITSELF: the page or the program did it. The order stands: see that it holds what was asked for") }
 }
 

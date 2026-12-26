@@ -133,6 +133,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
                                        off ends it, and without WHEN it tells when it runs next and what came of it last
   record  start [--name N] | wait | stop | list | show [ID] | draft [ID] [--out F] | forget ID|all
                                        watch the user do a task once, then draft a script that does it
+  film    [--out FILE.mp4 | FILE.png] [--wide]   the last job as a film for a phone (or a large screen), or on one picture
   diary   [--days N] [--match WORD]    what was done on this computer, day by day (off, on, forget)
   pace    [calm | quick]               calm (as it comes): what is used is scrolled into view and framed, the pointer travels
                                        and text is typed, so that the user can follow; quick leaves that out. HAND_PACE=quick

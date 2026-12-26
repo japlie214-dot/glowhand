@@ -38,7 +38,7 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
         done.push(format!("{name:?}"));
     }
     // also one that was written already, and changed by them after that
-    if crate::turn::waited() != waited { crate::noticed::after(s, w, &all.iter().filter(|f| !kept.contains(&f.0)).copied().collect::<Vec<_>>(), began) }
+    if crate::turn::waited() != waited { crate::noticed::after(s, w, &all, began) }
     for (name, value) in &all { if !kept.contains(name) && crate::noticed::theirs(name).is_some_and(|t| t != *value) { kept.push(name) } }
     let all: Vec<(&str, &str)> = all.into_iter().filter(|f| !kept.contains(&f.0)).collect();
     // the person was here meanwhile: a field that got only a part of its text, and nothing of theirs, is written once more

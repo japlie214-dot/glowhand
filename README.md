@@ -28,8 +28,10 @@ change a number or write to it on the card while it works.
   it goes on by itself once you have been still for a while, at the very letter where it stopped. Nothing of yours is typed over, not even when you write in
   the same document, and your window is in front again at the end.
 - **Tell it something on the spot.** While you have the mouse, the card in the corner has a button: write "make it Thursday", and the agent stops and
-  hears it before its next step. Only your own mouse and keyboard can do that, no program can speak for you.
+  hears it before its next step. Only your own mouse and keyboard count there, not what another program types.
 - **Correct it with your own hands.** Change a day or a number in the form it is filling in: it notices, leaves yours alone, and goes on with it.
+- **Ask it the day after.** "What did you do on my computer yesterday?" `hand diary` keeps every job on this computer only: when, the steps, the files
+  and what became of them, and nothing that was typed. `hand diary off` ends it, `hand diary forget` empties it.
 - **You see what it does**: a tag beside the pointer says it in words, and a card in the corner shows the job, the steps done, the one now and the
   next. When something did not work, it says why. The blue glow is on whenever the agent changes something on your screen, typing into a browser tab or a
   tmux pane included; a fast blink warns you first.

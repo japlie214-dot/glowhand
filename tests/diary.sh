@@ -26,7 +26,7 @@ ok "nothing that was typed is in it, and only they can read it"    '! grep -qiE 
 rm rosa.txt; say --match letter
 ok "one job is found by a word, and a file that is gone is told"   'yes_ "Write a letter" "rosa.txt (not there any more)" && no "on the list" || { echo "$out"; false; }'
 # what is done after the end without a new job is not part of it
-$D click --id "$F" --match Name >/dev/null 2>&1; pkill -f "hand-x86_64 __glow"; sleep 0.5; say
+$D click --id "$F" --match Name >/dev/null 2>&1; kill $(mine "__glow"); sleep 0.5; say
 ok "what comes after the end does not change it"                   '[ "$(grep -cE "^[0-9]{2}:[0-9]{2}  " <<<"$out")" = 2 ] && no "without an end" || { echo "$out"; false; }'
 # what they told and changed is theirs
 cat > three <<X

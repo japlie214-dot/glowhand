@@ -20,6 +20,11 @@ if own_browser; then
   ok "web: what the page changed is not taken for their word"      '[[ $out != *THEY_CHANGED* && $out != *KEPT* ]] && [ "$(now Quantity)" = 24 ] && [ "$(now Insurance)" != on ] || { echo "$out"; now Quantity; now Insurance; false; }'
   sleep 1; they to $((${q%,*}+60)),$((${q#*,}+330)) click; agent click --id "$W" --match Name; done_
   ok "web: but it is told, as what it is"                          'says "CHANGED_BY_ITSELF \"Quantity\"" "\"240\"" || { echo "$out"; false; }'
+  # they write in one field, and the page changes another one by it: nobody can know whether they meant that
+  echo '<!doctype html><meta charset=utf-8><title>linked web</title><body style="font:20px sans-serif;margin:30px"><p><label>Name <input size=50></label><p><label>Quantity <input id=q size=50></label><p><label>Boxes <input id=b size=50></label><script>b.oninput=()=>{q.value=b.value*12}</script>' > linked.html
+  $D browser "file://$PWD/linked.html" >/dev/null 2>&1; W=$($D find --title "linked web" --timeout 30); for _ in $(seq 40); do [ -n "$(at Quantity)" ] && break; sleep 0.3; done
+  $D fill --id "$W" "Name=Rosa" "Quantity=24" >/dev/null; sleep 1.2; they to "$(at Boxes)" click type 4; agent click --id "$W" --match Name; done_
+  ok "web: what followed from their writing is asked about"        'says "THEY_CHANGED \"Boxes\"" "MAYBE_THEIRS \"Quantity\"" "ask them" || { echo "$out"; false; }'
   # an offer that lies over the page when they are done, and a real number field
   echo '<!doctype html><meta charset=utf-8><title>offer web</title><body style="font:20px sans-serif;margin:30px"><p><label>Name <input size=50></label><p><label>Quantity <input id=q type=number style="width:300px"></label><p><label>Note <input size=50></label><dialog id=d><p>Ten per cent off</p><button onclick="d.close()">No thanks</button></dialog><script>q.oninput=()=>{if(q.value==36)setTimeout(()=>d.showModal(),300)}</script>' > offer.html
   $D browser "file://$PWD/offer.html" >/dev/null 2>&1; W=$($D find --title "offer web" --timeout 30); for _ in $(seq 40); do [ -n "$(at Quantity)" ] && break; sleep 0.3; done; q=$(at Quantity)

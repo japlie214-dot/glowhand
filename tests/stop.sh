@@ -17,8 +17,8 @@ ok "two that are far apart stop nothing"            '[ ! -e $S ]'
 sleep 1.1; xdotool key Escape a Escape; sleep 0.3;  ok "nor with another key between"                 '[ ! -e $S ]'
 sleep 1.1; xdotool keydown Escape; sleep 1.2; xdotool keyup Escape; sleep 0.3; ok "nor when it is held down" '[ ! -e $S ]'
 # a busy computer: the glow comes to hear the keys late. It is halted for a while, as if others had the processor
-glow_of(){ for g in $(pgrep -u "$(id -u)" -f "__glow"); do tr '\0' '\n' < /proc/$g/environ 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" && echo $g; done; }
-halt(){ local g; g=$(glow_of); kill -STOP $g; sleep "$1"; kill -CONT $g; }
+glow_of(){ for g in $(pgrep -u "$(id -u)" -f "__glow"); do { tr '\0' '\n' < /proc/$g/environ; } 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" && echo $g; done; }
+halt(){ local g; g=$(glow_of); [ -n "$g" ] || { echo "no glow is running"; ls -la --time-style=full-iso "$XDG_RUNTIME_DIR/glowhand"; date; cat "$XDG_RUNTIME_DIR/glowhand/glow.err"; return; }; kill -STOP $g; sleep "$1"; kill -CONT $g; }
 $D click --id "$W" --x 5 --y 5 >/dev/null 2>&1; sleep 1.2; halt 2.2 & h=$!; sleep 0.2; esc 1.5; wait $h; sleep 0.5
 ok "busy: two that were far apart still stop nothing" '[ ! -e $S ]'
 sleep 1.1; xdotool key Escape; sleep 0.15; halt 1.6 & h=$!; sleep 0.15; xdotool key Escape; wait $h; sleep 0.5

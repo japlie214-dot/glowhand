@@ -94,7 +94,7 @@ When something no longer fits, the command says so (`CHANGED_MEANWHILE`, `INTERR
 **They can tell you something on the screen**: in their turn the card has a button and a field. You get it as `THEY_SPOKE` before your next step, and what you
 were doing stops for it. It comes from their own mouse and keyboard only, so it counts like their words in the chat: do as they say, from where the work stands.
 **What they change in your window** with their own hands comes as `THEY_CHANGED`, and `fill` leaves it alone (`KEPT`). That is their newest word on it: go on with
-it, do not ask whether they meant it, and mention it at the end. `CHANGED_BY_ITSELF` was the page or the program, not they: what they ordered still stands.
+it, do not ask whether they meant it, and mention it at the end. `MAYBE_THEIRS`: ask them. `CHANGED_BY_ITSELF` was the page or the program, not they: what they ordered still stands.
 **At the end** a card tells them what was done, and one click on it keeps a film of the job. When they ask you for it: `hand film` (about 10 s) makes an
 .mp4 in their folder for films, tall for a phone (`--wide` for a large screen), `hand film --out job.png` at once one picture with a panel for each step, good for a chat. It is of the last job between
 `begin` and `end`, kept in memory only; the next job takes its place. Their own turns are not on it, password boxes are black, and
