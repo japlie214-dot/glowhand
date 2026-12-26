@@ -109,6 +109,54 @@ pub fn draw(rgb: &mut [u8], width: i32, height: i32, origin: (i32, i32), k: f64,
     Ok(())
 }
 
+/// Some words as a picture, BGRA, broken into lines where they are wider than `wrap`.
+pub struct Words { pub w: i32, pub h: i32, pub px: Vec<u8> }
+pub fn words(text: &str, size: f64, wrap: i32, bold: bool, ground: [u8; 3], ink: [u8; 3]) -> R<Words> {
+    let missing = |e: String| Fail::new("CANNOT_DRAW", "the drawing libraries are not available").found(e).next("install libpangocairo-1.0-0");
+    let text = CString::new(text.replace('\0', "")).unwrap_or_default();
+    unsafe {
+        let cairo = libloading::Library::new("libcairo.so.2").map_err(|e| missing(e.to_string()))?;
+        let pango = libloading::Library::new("libpango-1.0.so.0").map_err(|e| missing(e.to_string()))?;
+        let pc = libloading::Library::new("libpangocairo-1.0.so.0").map_err(|e| missing(e.to_string()))?;
+        let gobject = libloading::Library::new("libgobject-2.0.so.0").map_err(|e| missing(e.to_string()))?;
+        macro_rules! f { ($l:ident, $n:literal, $t:ty) => { *$l.get::<$t>($n).map_err(|e| missing(e.to_string()))? } }
+        let on = f!(cairo, b"cairo_image_surface_create_for_data", unsafe extern "C" fn(*mut u8, c_int, c_int, c_int, c_int) -> P);
+        let create = f!(cairo, b"cairo_create", unsafe extern "C" fn(P) -> P);
+        let (end, finish) = (f!(cairo, b"cairo_destroy", unsafe extern "C" fn(P)), f!(cairo, b"cairo_surface_destroy", unsafe extern "C" fn(P)));
+        let lay = f!(pc, b"pango_cairo_create_layout", unsafe extern "C" fn(P) -> P);
+        let unref = f!(gobject, b"g_object_unref", unsafe extern "C" fn(P));
+        let font = f!(pango, b"pango_font_description_from_string", unsafe extern "C" fn(*const c_char) -> P)(if bold { c"Sans Bold" } else { c"Sans" }.as_ptr());
+        f!(pango, b"pango_font_description_set_absolute_size", unsafe extern "C" fn(P, c_double))(font, size * 1024.0);
+        // laid out twice: once to know its size, once to draw it
+        let (mut w, mut h, mut px) = (1, 1, vec![0u8; 4]);
+        for draw in [false, true] {
+            if draw { px = [ground[2], ground[1], ground[0], 255].repeat((w * h) as usize); }
+            let surface = on(px.as_mut_ptr(), 1, w, h, w * 4);
+            let cr = create(surface);
+            let layout = lay(cr);
+            f!(pango, b"pango_layout_set_font_description", unsafe extern "C" fn(P, P))(layout, font);
+            f!(pango, b"pango_layout_set_width", unsafe extern "C" fn(P, c_int))(layout, wrap.max(1) * 1024);
+            // a word that is wider than a line is broken as well
+            f!(pango, b"pango_layout_set_wrap", unsafe extern "C" fn(P, c_int))(layout, 2);
+            f!(pango, b"pango_layout_set_text", unsafe extern "C" fn(P, *const c_char, c_int))(layout, text.as_ptr(), -1);
+            if draw {
+                let part = |c: u8| f64::from(c) / 255.0;
+                f!(cairo, b"cairo_set_source_rgb", unsafe extern "C" fn(P, c_double, c_double, c_double))(cr, part(ink[0]), part(ink[1]), part(ink[2]));
+                f!(pc, b"pango_cairo_show_layout", unsafe extern "C" fn(P, P))(cr, layout);
+                f!(cairo, b"cairo_surface_flush", unsafe extern "C" fn(P))(surface);
+            } else {
+                f!(pango, b"pango_layout_get_pixel_size", unsafe extern "C" fn(P, *mut c_int, *mut c_int))(layout, &mut w, &mut h);
+                (w, h) = (w.clamp(1, wrap.max(1)), h.max(1));
+            }
+            unref(layout); end(cr); finish(surface);
+        }
+        f!(pango, b"pango_font_description_free", unsafe extern "C" fn(P))(font);
+        // the libraries keep state of their own, so they stay loaded until the command ends
+        std::mem::forget((cairo, pango, pc, gobject));
+        Ok(Words { w, h, px })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -40,6 +40,8 @@ pub fn stamp(name: &str, secs: f64) -> R<()> {
     }).map_err(|e| Fail::new("STATE_NOT_WRITABLE", format!("cannot write the control state in {}", d.display())).found(e.to_string())
         .next("check the folder's owner; if it belongs to root, someone ran this with sudo: ask the user to delete that folder, then run without sudo"))
 }
+/// What the caption says now.
+pub fn said() -> String { fs::read_to_string(dir().join("doing")).unwrap_or_default() }
 pub const IN_CONTROL: &str = "An agent is in control";
 /// What the caption under the glow says. Never anything typed.
 pub fn doing(text: &str) {

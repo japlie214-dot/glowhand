@@ -4,7 +4,7 @@ version = "0.26.0"
 edition = "2021"
 
 [dependencies]
-x11rb = { version = "0.13", features = ["xtest", "shape", "randr", "composite", "screensaver", "record", "xkb"] }
+x11rb = { version = "0.13", features = ["xtest", "shape", "randr", "composite", "screensaver", "record", "xkb", "xinput"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 libloading = "0.8"
 # in the program already, through the pictures; named here for spreadsheet files

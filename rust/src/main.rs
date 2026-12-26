@@ -1,4 +1,5 @@
 mod a11y;
+mod ask;
 mod brief;
 mod clip;
 mod unseen;
@@ -83,6 +84,9 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   shot ... --pointer                   with a dot where the pointer is
   text    [--id ID] [--region x,y,w,h] [--match T] [--lang eng]
                                        read text off the screen (needs tesseract): for what `tree` cannot see
+  ask     --text \"QUESTION\" [--timeout S]   yes or no from the person, in a small window on their screen: YES, or an error when they
+                                       say no or do not answer within 60 s. Only their own mouse can press Yes
+  click|key ... --ask \"QUESTION\"        the same beside what is to be pressed, which is then pressed only after a yes
   sound                                which apps play sound now
   sound   --record SECONDS [--app A | --id ID] [--timeout S] [--out F.wav]
                                        write what that app plays to a file (without --app: all that is heard), for a program
@@ -137,10 +141,10 @@ A window may be given as --title TEXT instead of --id: part of its title, or its
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
-    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
+    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
-    ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
-    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
+    ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
+    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
     ("move", &["id", "title", "x", "y", "width", "height"]), ("focus", &["id", "title"]),
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
@@ -1761,6 +1765,31 @@ fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
     Ok(found.and_then(|n| quietly(|| ax.field_text(n.obj)).map(|before| (ax, n, before))))
 }
 
+/// Asks the person before this point is pressed, and tells them what is there. What they agreed to is what they saw: when it looks
+/// different after their answer, it is not pressed.
+fn agreed(s: &X, w: u32, (px, py): (i32, i32), question: &str) -> R<()> {
+    let at = quietly(|| access_drawn(s, w).ok()).and_then(|(_, nodes)| nodes.into_iter().filter(|n| kind_of(&n.role).is_some() && Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }.has(px, py))
+        .min_by_key(|n| i64::from(n.rect.2) * i64::from(n.rect.3)).map(|n| (n.name.trim().to_string(), Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 })));
+    let what = match &at { Some((name, _)) if !name.is_empty() => format!("{:?}", brief::name(name, 60)), _ => "the framed place".into() };
+    let near = at.map(|a| a.1).filter(|r| r.h < s.screen_size().1 / 5).unwrap_or(Rect { x: px - 40, y: py - 24, w: 80, h: 48 });
+    let part = Rect { x: px - 40, y: py - 24, w: 80, h: 48 };
+    let photo = || quietly(|| s.picture(part, None)).ok().map(|(r, p)| (r, spot::keep(&p)));
+    let before = photo();
+    let framed = glow::frame_for(&near, u128::from(ask::SECONDS) * 1000 + 2000);
+    let what = if framed { what } else { what.replace("the framed place", &format!("a place at {px},{py}")) };
+    let r = ask::question(s, &format!("The agent wants to press {what} in {:?}", brief::name(&s.title(w), 60)), question, Some(near), ask::SECONDS);
+    glow::unframe();
+    r?;
+    println!("YES the person agreed");
+    sleep(120);
+    if let (Some((a, was)), Some((b, now))) = (before, photo()) {
+        if (a.x, a.y, a.w, a.h) != (b.x, b.y, b.w, b.h) || !was.same_as(&now) {
+            return Err(Fail::new("CHANGED_MEANWHILE", "what is to be pressed looks different than when the person was asked; nothing was sent").next(format!("look with `shot --id {w}`, and ask again")));
+        }
+    }
+    Ok(())
+}
+
 /// Frames the control that a plain key, such as space, enter or an arrow, acts on. A shortcut acts on the app, and the caption names
 /// it. What cannot be told is left out: the key is sent all the same.
 fn acts_on(s: &X, w: u32, keys: &str) {
@@ -2215,6 +2244,12 @@ fn dispatch(a: &Args) -> R<()> {
             if fit.is_empty() { println!("NO_MATCH among the {} apps in the menu", apps.len()) }
             return Ok(());
         }
+        "ask" => {
+            let _turn = glow::input_lock()?;
+            ask::question(&X::open()?, "The agent asks:", a.need("text")?, None, if a.get("timeout").is_some() { a.num("timeout")?.clamp(5, 600) as u64 } else { ask::SECONDS })?;
+            println!("YES the person agreed, to this one thing");
+            return Ok(());
+        }
         "sound" => {
             if a.get("record").is_none() {
                 if let Some(o) = ["app", "id", "title", "timeout", "out"].iter().find(|o| a.get(o).is_some()) { return Err(Fail::new("MISSING_OPTION", format!("--{o} goes with --record; nothing was recorded")).next("`hand sound` alone lists what plays; `hand sound --record 30 --app NAME` records")) }
@@ -2470,6 +2505,12 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
         }
         "key" => {
             s.focus(w)?;
+            if let Some(q) = a.get("ask") {
+                let keys = a.need("keys")?.split_whitespace().map(masked).collect::<Vec<_>>().join(" ");
+                ask::question(s, &format!("The agent wants to press {keys} in {:?}", brief::name(&s.title(w), 60)), q, None, ask::SECONDS)?;
+                println!("YES the person agreed");
+                s.focus(w)?;
+            }
             acts_on(s, w, a.need("keys")?);
             for combo in a.need("keys")?.split_whitespace() {
                 s.focus(w).ok();
@@ -2495,11 +2536,13 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             if a.get("double").is_some() && a.get("triple").is_some() {
                 return Err(Fail::new("OPTIONS_CONFLICT", "--double and --triple cannot both be given").next("pick one"));
             }
+            if a.get("direct").is_some() && a.get("ask").is_some() { return Err(Fail::new("OPTIONS_CONFLICT", "--ask is about a click with the pointer, which the person can see").next("leave out --direct")) }
             if a.get("direct").is_some() && named && a.get("button").is_none() && a.get("double").is_none() && click_action(s, w, a)? { return Ok(()) }
             if already(s, w, a)? { println!("ALREADY {} (not clicked)", a.get("want").unwrap_or_default()); return Ok(()) }
             s.focus(w)?;
             let (px, py) = spot(s, w, a)?;
             on_target(s, w, px, py)?;
+            if let Some(q) = a.get("ask") { agreed(s, w, (px, py), q)?; s.focus(w)?; on_target(s, w, px, py)?; }
             let b = button(a)?;
             let mods = modifiers(a)?;
             let hold = if a.get("hold").is_some() { Some(a.num("hold")?.clamp(1, 60) as u64) } else { None };
@@ -2622,6 +2665,7 @@ fn caption(a: &Args) -> Option<String> {
     Some(match a.cmd.as_str() {
         "begin" => glow::IN_CONTROL.into(),
         "end" => "The agent has finished".into(),
+        "ask" => return None,
         "click" | "hover" | "press" | "set" => format!("{} {}", a.cmd, target()),
         "type" => format!("typing {}", characters(count("text"))),
         "paste" => if a.get("file").is_some() { "pasting a file".into() } else { format!("pasting {}", characters(count("text"))) },
@@ -2718,7 +2762,8 @@ fn main() {
             // nothing may hang for ever; long texts and long waits get longer
             let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0) + a.get("record").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0).min(3600);
             let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
-            unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else { 300 })) };
+            let extra = extra + if a.get("ask").is_some() || a.cmd == "ask" { 90 } else { 0 };
+            unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "ask" { 700 } else { 300 })) };
             acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); }

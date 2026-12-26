@@ -27,6 +27,10 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   Only reading the screen and working on the second screen leave it off.
 - **Esc twice stops everything**: the command, the script it belongs to and what that has started. Keys that were held are let go,
   and nothing is pressed again until the agent has asked for control anew, which a script cannot do by itself right away.
+- **It can ask you on the screen**: a small window beside the button it wants to press says what that is, in its own words and in
+  the agent's, with Yes and No (`hand click ... --ask "Send this to Ann?"`). Only your own mouse can press Yes, not a program; Esc,
+  or no answer within a minute, means no. If the button looks different after your answer, it is not pressed. A press through a
+  remote desktop counts as a program's, so answer in the chat then.
 - Typing stops when the text cursor goes to another field on the way, because you clicked or the app moved it, so that nothing
   ends up in the wrong place. The parts of a date, which go on by themselves, are filled as usual.
 - Screenshots have the boxes for passwords and card numbers blacked out, also when a password is shown, wherever the app
