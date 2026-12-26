@@ -116,4 +116,8 @@ ok "it runs from the window, and says so"                 'grep -q "^Fancy no" o
 $D close --id "$W" >/dev/null 2>&1; $D end >/dev/null
 out=$($D task remove greeting-cards 2>&1)
 ok "removed: gone from the menu and the list"             '[ ! -e ~/.local/share/applications/glowhand-greeting-cards.desktop ] && [[ $($D task list) == *NONE* ]] || { echo "$out"; false; }'
+# a session writes its copy of the program only for tasks that are there
+for t in $($D task list 2>/dev/null | grep -oE '^[a-z0-9-]+'); do $D task remove "$t" >/dev/null 2>&1; done; copy=$HOME/.local/share/glowhand/hand; mkdir -p "${copy%/*}/tasks"; echo other > "$copy"
+$D mcp < /dev/null >/dev/null 2>&1; now=$(head -c 5 "$copy"); $D task add quiet.sh >/dev/null 2>&1; echo other > "$copy"; $D mcp < /dev/null >/dev/null 2>&1
+ok "with no task saved, the copy of the program is left"  '[ "$now" = other ] && cmp -s "$copy" "$(readlink -f "$D")-x86_64" || { echo "$now"; ls -la "${copy%/*}"; $D task list; false; }'
 echo "$pass passed, $fail failed"; [ $fail = 0 ]
