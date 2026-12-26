@@ -225,6 +225,8 @@ impl X {
     pub fn focus(&self, w: Window) -> R<()> {
         // an open menu already holds the keyboard; activating anything would close it
         if self.active() == w || self.is_popup(w) { return Ok(()) }
+        // what they write would go into another window
+        if crate::turn::theirs() { return Err(crate::turn::fail()) }
         self.tell_wm(w, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0])?;
         for _ in 0..40 { sleep(25); if self.active() == w { sleep(150); return Ok(()) } }
         let a = self.active();
@@ -319,6 +321,7 @@ impl X {
         let p = x(x(self.c.query_pointer(self.root), "reading the pointer")?.reply(), "reading the pointer")?;
         let (ax, ay) = (i32::from(p.root_x), i32::from(p.root_y));
         if (ax - px).abs() > 3 || (ay - py).abs() > 3 {
+            if crate::turn::theirs_soon() { return Err(crate::turn::fail()) }
             return Err(Fail::new("POINTER_MOVED", format!("the pointer was sent to {px},{py} but is at {ax},{ay}; nothing was pressed"))
                 .next("the person is probably using the mouse: wait, or ask them").next("if they are not, check that the point is on the screen"));
         }
@@ -354,11 +357,21 @@ impl X {
     /// password, an open menu, a remote desktop. Asked by trying to seize it with a window that is not shown: the server says
     /// who comes first, and nothing else happens.
     pub fn seized(&self) -> bool {
-        use std::sync::atomic::Ordering::Relaxed;
-        let mut w = self.probe.load(Relaxed);
-        if w == 0 { let Ok(new) = self.helper_window() else { return false }; w = new; self.probe.store(w, Relaxed); }
+        let Some(w) = self.unseen_window() else { return false };
         let keys = self.c.grab_keyboard(false, w, x11rb::CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC);
         keys.ok().and_then(|k| k.reply().ok()).is_some_and(|r| r.status == GrabStatus::ALREADY_GRABBED)
+    }
+    /// The same for the mouse: the list of a browser takes that alone.
+    pub fn mouse_seized(&self) -> bool {
+        let Some(w) = self.unseen_window() else { return false };
+        let mouse = self.c.grab_pointer(false, w, EventMask::NO_EVENT, GrabMode::ASYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, x11rb::CURRENT_TIME);
+        mouse.ok().and_then(|k| k.reply().ok()).is_some_and(|r| r.status == GrabStatus::ALREADY_GRABBED)
+    }
+    fn unseen_window(&self) -> Option<Window> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut w = self.probe.load(Relaxed);
+        if w == 0 { w = self.helper_window().ok()?; self.probe.store(w, Relaxed); }
+        Some(w)
     }
     /// The same, but not for a moment only, as when the window manager looks at a shortcut.
     fn stays_seized(&self) -> bool { (0..6).all(|i| { if i > 0 { sleep(50) } self.seized() }) }
@@ -394,7 +407,9 @@ impl X {
             .found(format!("most likely {by} ({:?})", if self.title(by).is_empty() { self.class(by).split(' ').next().unwrap_or("").to_string() } else { self.title(by) }))
             .next(format!("see what it wants: tree --id {by} --compact, or `shot`. A password is the person's to type: ask them, then go on"))
     }
-    /// Just before each press: nobody has come between since `unseized`.
+    /// Just before something is pressed, never in the middle of it: it is still the agent's turn, and nobody has come between.
+    fn may_press(&self) -> R<()> { if crate::turn::theirs() { return Err(crate::turn::fail()) } self.still_ours() }
+    /// Nobody has seized the keyboard since `unseized`.
     fn still_ours(&self) -> R<()> {
         let w = self.ours.load(std::sync::atomic::Ordering::Relaxed);
         if w == 0 || !self.seized() || self.own_menu(w) || !self.stays_seized() { return Ok(()) }
@@ -407,7 +422,7 @@ impl X {
     fn fake(&self, kind: u8, detail: u8, px: i32, py: i32) -> R<()> {
         // record a press before it is sent, forget a release after
         let press = match kind { KEY_PRESS_EVENT => Some(Held::Key(detail)), BUTTON_PRESS_EVENT => Some(Held::Button(detail)), _ => None };
-        if let Some(h) = press { self.still_ours()?; held::mark_sent(); held::set(h, true); }
+        if let Some(h) = press { held::mark_sent(); held::set(h, true); }
         x(self.c.xtest_fake_input(kind, detail, 0, self.root, px as i16, py as i16, 0), "sending input")?;
         x(x(self.c.get_input_focus(), "sending input")?.reply(), "sending input")?;
         match kind { KEY_RELEASE_EVENT => held::set(Held::Key(detail), false), BUTTON_RELEASE_EVENT => held::set(Held::Button(detail), false), _ => {} }
@@ -415,7 +430,15 @@ impl X {
     }
     pub fn pointer(&self, px: i32, py: i32) -> R<()> { self.fake(MOTION_NOTIFY_EVENT, 0, px, py) }
     pub fn button(&self, b: u8, down: bool) -> R<()> {
+        if down { self.may_press()?; }
         self.fake(if down { BUTTON_PRESS_EVENT } else { BUTTON_RELEASE_EVENT }, b, 0, 0)
+    }
+    /// Ends a drag as if it had never begun.
+    pub fn put_back(&self, b: u8) -> R<()> {
+        held::put_back(&self.c, self.root, b);
+        x(x(self.c.get_input_focus(), "letting go")?.reply(), "letting go")?;
+        held::set(Held::Button(b), false);
+        Ok(())
     }
     /// One notch of the wheel, which nobody can hold down.
     pub fn wheel(&self, b: u8) -> R<()> { self.button(b, true)?; self.button(b, false) }
@@ -467,7 +490,7 @@ impl X {
     /// Hold these keys down, or let them go (in reverse order). Anything held is released if we are stopped.
     pub fn hold(&self, syms: &[u32], down: bool) -> R<()> {
         if syms.is_empty() { return Ok(()) }
-        if down { self.check_keyboard()?; }
+        if down { self.may_press()?; self.check_keyboard()?; }
         if syms.contains(&0xff1b) { crate::glow::own_escape() }
         let (map, group) = (self.keymap()?, self.group()?);
         let mut codes = vec![];
@@ -482,6 +505,7 @@ impl X {
     }
     /// Press the last keysym while holding the ones before it.
     pub fn chord(&self, syms: &[u32]) -> R<()> {
+        self.may_press()?;
         self.check_keyboard()?;
         let (map, group) = (self.keymap()?, self.group()?);
         let mut codes = vec![];

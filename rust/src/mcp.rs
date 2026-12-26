@@ -111,7 +111,7 @@ pub fn handle(line: &str) -> Option<String> {
             ok(format!(r#"{{"protocolVersion":{},"capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"glowhand","version":{}}}}}"#, quote(version), quote(env!("CARGO_PKG_VERSION"))))
         }
         Some("ping") => ok("{}".into()),
-        Some("tools/list") => ok(format!(r#"{{"tools":[{{"name":"exec","description":{},"inputSchema":{{"type":"object","properties":{{"command":{{"type":"string","description":"The bash command to run"}},"description":{{"type":"string","description":"What this command does, in a few words"}},"timeout":{{"type":"number","description":"Milliseconds, default 120000, at most 600000"}},"run_in_background":{{"type":"boolean","description":"Return at once; output goes to a file"}}}},"required":["command"]}},"annotations":{{"title":"Run a command on the desktop","readOnlyHint":false,"destructiveHint":true}}}},{{"name":"more","annotations":{{"title":"Next page of a long output","readOnlyHint":true}},"description":"Another page of an output that came in pages. The line PAGE under it says which numbers to give. Nothing is run again.","inputSchema":{{"type":"object","properties":{{"output":{{"type":"number","description":"The number of the output"}},"page":{{"type":"number","description":"The page, from 1"}}}},"required":["output","page"]}}}},{{"name":"help","annotations":{{"title":"How to use hand","readOnlyHint":true}},"description":"How to use `hand`: its commands, or the guide for operating the desktop yourself or for writing automations.","inputSchema":{{"type":"object","properties":{{"topic":{{"type":"string","enum":["commands","operate","automate"]}}}}}}}}]}}"#, quote(ABOUT))),
+        Some("tools/list") => ok(format!(r#"{{"tools":[{{"name":"exec","description":{},"inputSchema":{{"type":"object","properties":{{"command":{{"type":"string","description":"The bash command to run"}},"description":{{"type":"string","description":"What this command does, in a few words. The person beside the screen reads it while you work"}},"next":{{"type":"string","description":"What you expect to do after this, in a few words: they see it as the next step. Leave it out at the last one"}},"timeout":{{"type":"number","description":"Milliseconds, default 120000, at most 600000"}},"run_in_background":{{"type":"boolean","description":"Return at once; output goes to a file"}}}},"required":["command"]}},"annotations":{{"title":"Run a command on the desktop","readOnlyHint":false,"destructiveHint":true}}}},{{"name":"more","annotations":{{"title":"Next page of a long output","readOnlyHint":true}},"description":"Another page of an output that came in pages. The line PAGE under it says which numbers to give. Nothing is run again.","inputSchema":{{"type":"object","properties":{{"output":{{"type":"number","description":"The number of the output"}},"page":{{"type":"number","description":"The page, from 1"}}}},"required":["output","page"]}}}},{{"name":"help","annotations":{{"title":"How to use hand","readOnlyHint":true}},"description":"How to use `hand`: its commands, or the guide for operating the desktop yourself or for writing automations.","inputSchema":{{"type":"object","properties":{{"topic":{{"type":"string","enum":["commands","operate","automate"]}}}}}}}}]}}"#, quote(ABOUT))),
         Some("tools/call") => ok(call(msg.get("params"), &id)),
         _ => Some(format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32601,"message":"method not found"}}}}"#)),
     }
@@ -210,7 +210,32 @@ fn call(params: Option<&J>, request: &str) -> String {
     let Some(command) = args.and_then(|a| a.get("command")).and_then(J::str) else { return fail("`command` is required: a bash command as one string".into()) };
     let limit = match args.and_then(|a| a.get("timeout")) { Some(J::Num(n)) if *n > 0.0 => (*n as u64).min(600_000), _ => 120_000 };
     let background = matches!(args.and_then(|a| a.get("run_in_background")), Some(J::Bool(true)));
-    run_shell(command, limit, background, request).unwrap_or_else(|e| fail(format!("could not run bash: {e}")))
+    let said = |k: &str| args.and_then(|a| a.get(k)).and_then(J::str).map(crate::sign::line).filter(|t| !t.is_empty());
+    // a step on the person's screen: not what only runs on the second one, or without `hand`
+    let step = said("description").filter(|_| command.contains("hand ") && !command.trim_start().starts_with("hand screen "));
+    if let Some(now) = &step { begin_step(now, said("next")) }
+    let done = run_shell(command, limit, background, request);
+    if step.is_some() && !background { end_step(done.as_ref().is_ok_and(|r| !r.ends_with(r#""isError":true}"#))) }
+    done.unwrap_or_else(|e| fail(format!("could not run bash: {e}")))
+}
+
+/// The card beside the agent's work: its own words for each step, so that nobody has to remember to write them anywhere else.
+fn begin_step(now: &str, next: Option<String>) {
+    let going = crate::glow::held() || crate::glow::running("until");
+    let mut w = if going { crate::sign::Work::read() } else { Default::default() };
+    w.now = now.into();
+    w.next = next.into_iter().collect();
+    w.write();
+}
+fn end_step(well: bool) {
+    let mut w = crate::sign::Work::read();
+    if w.now.is_empty() { return }
+    let now = std::mem::take(&mut w.now);
+    // the same step tried once more is one step
+    if w.done.last().is_some_and(|d| d.1 == now) { w.done.pop(); }
+    w.done.push((well, now));
+    if w.done.len() > 50 { w.done.remove(0); }
+    w.write();
 }
 
 fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std::io::Result<String> {
@@ -247,7 +272,7 @@ fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std:
         halted = crate::glow::stopped_since(begun);
         if halted || start.elapsed().as_millis() as u64 >= limit_now || cancelled(request) { break None }
         if looked.elapsed().as_millis() >= 250 {
-            if crate::ask::waiting_in(group) { limit_now += looked.elapsed().as_millis() as u64 }
+            if crate::ask::waiting_in(group) || crate::turn::waiting_in(group) { limit_now += looked.elapsed().as_millis() as u64 }
             looked = std::time::Instant::now();
         }
         std::thread::sleep(std::time::Duration::from_millis(5));

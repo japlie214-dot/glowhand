@@ -9,6 +9,7 @@ pub fn command(cmd: &str, w: u32, opt: &[(&str, &str)]) -> Args {
 }
 
 pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
+    let waited = crate::turn::waited();
     let mut done = vec![];
     let mut unsure: Vec<&str> = vec![];
     let all: Vec<(&str, &str)> = fields.split('\u{1f}').map(|f| f.split_once('=').map(|(n, v)| (n.trim(), v)).filter(|p| !p.0.is_empty())
@@ -16,6 +17,7 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     // before the first is written: a form is not left half done for a field that was never to be filled in
     for (name, _) in &all { refuse_name(s, w, name)? }
     for (name, value) in &all {
+        glow::doing(&format!("filling in “{}”", brief::name(name, 40)));
         match one(s, w, name, value) {
             Ok(true) => {}
             Ok(false) => unsure.push(*name),
@@ -26,9 +28,18 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
         }
         done.push(format!("{name:?}"));
     }
+    // the person was here meanwhile: a field that got only a part of its text, and nothing of theirs, is written once more
+    if crate::turn::waited() != waited {
+        for (name, value) in &all {
+            let part = access_drawn(s, w).ok().and_then(|(ax, nodes)| field(&nodes, name).first().filter(|n| matches!(kind_of(&n.role), Some("input"))).and_then(|n| ax.field_text(n.obj)))
+                .is_some_and(|t| t != *value && part_of(&t, value));
+            if part { one(s, w, name, value)?; }
+        }
+    }
     let right = tell(s, w, &all, &mut unsure);
     if !right { return Err(Fail::new("NOT_FILLED", "a field does not hold what was asked for").next("look with `shot`; some fields take only their own format, or complete what is typed")) }
     if let Some(p) = press {
+        glow::doing(&format!("click {:?}", brief::name(p, 40)));
         let by = if access(s, w).is_ok_and(|(_, n)| n.iter().any(|n| n.name.trim().eq_ignore_ascii_case(p.trim()))) { "match" } else { "seen" };
         dispatch(&command("click", w, &[(by, p)]))?;
     }
@@ -38,6 +49,9 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     if !unsure.is_empty() { println!("NOT_VERIFIED {}: written to, but not certain to hold just that{clicked}. Look with `hand shot --id {w}`", unsure.iter().map(|n| format!("{n:?}")).collect::<Vec<_>>().join(", ")) }
     Ok(())
 }
+
+/// Whether all these letters stand in the text in this order: then some went missing, and none was added.
+fn part_of(t: &str, whole: &str) -> bool { let mut all = whole.chars(); t.trim_matches('\u{fffc}').chars().all(|c| all.any(|w| w == c)) }
 
 /// A step on the way: nobody reads what it says, and so it does not wait to see what came of it either.
 fn go(a: &Args) -> R<()> { silently(|| dispatch(a)) }
@@ -188,12 +202,26 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
                     if ax.has_state(n.obj, a11y::CHECKED) == (want == "on") { return Ok(true) }
                     go(&command("click", w, &[&by[..], &[("want", want)]].concat()))?
                 }
-                "combo" if ax.settable(n).is_none() || !ax.has_state(n.obj, a11y::EDITABLE) => pick(s, w, name, value, to)?,
+                "combo" if ax.settable(n).is_none() || !ax.has_state(n.obj, a11y::EDITABLE) => {
+                    let waited = crate::turn::waited();
+                    match pick(s, w, name, value, to) {
+                        // a press of the person's closed the list
+                        Err(e) if e.code != "PERSON_BUSY" && (crate::turn::theirs() || crate::turn::waited() != waited) => {
+                            crate::turn::give_way()?;
+                            s.focus(w)?;
+                            // still open from the first time, a click would only close it
+                            if !s.menus_of(w).is_empty() { go(&command("key", w, &[("keys", "escape")]))?; sleep(200); }
+                            pick(s, w, name, value, to)?
+                        }
+                        r => r?,
+                    }
+                }
                 // a field in a web page takes no value from outside: click it, select what is there and type, as a person does
                 _ if ax.settable(n).is_none() => {
                     if !ax.has_state(n.obj, a11y::SENSITIVE) || !ax.has_state(n.obj, a11y::EDITABLE) { return Err(Fail::new("CONTROL_DISABLED", format!("{exact:?} cannot be written in")).next("fill in or select whatever it depends on first")) }
                     follow::show(s, w, &ax, n)?;
-                    typed(s, w, to, value)?
+                    // what is right already is left alone: written over with the same, nobody could tell that anything had arrived
+                    if value.is_empty() || ax.field_text(n.obj).is_none_or(|t| t != value) { typed(s, w, to, value)? }
                 }
                 // in the open, as a person does it, where the field takes that; else, and for what it makes of it, its value is set
                 _ if follow::calm() && ax.settable(n) == Some(true) && !matches!(role.as_str(), "spin button" | "slider") && ax.has_state(n.obj, a11y::EDITABLE) && ax.has_state(n.obj, a11y::SENSITIVE) => {
@@ -205,7 +233,11 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
                         _ => go(&command("set", w, &[&by[..], &[("value", value)]].concat()))?,
                     }
                 }
-                _ => go(&command("set", w, &[&by[..], &[("value", value)]].concat()))?,
+                k => match go(&command("set", w, &[&by[..], &[("value", value)]].concat())) {
+                    // a number field in a web page says that it takes a value, and does not: then as a person does it
+                    Err(e) if e.code == "VALUE_NOT_SET" && k == "spin" => { follow::show(s, w, &ax, n)?; typed(s, w, to, value)? }
+                    r => r?,
+                },
             }
             return Ok(true);
         }
@@ -219,6 +251,19 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
 
 /// Clicks a field, selects what is there and writes over it.
 fn typed(s: &X, w: u32, to: &[(&str, &str)], value: &str) -> R<()> {
+    let waited = crate::turn::waited();
+    match typed_once(s, w, to, value) {
+        // the person came between the click and the letters: what they pressed took the cursor out of the field, and it is chosen again
+        Err(e) if matches!(e.code, "INTERRUPTED_MIDSEND" | "KEYS_INTERRUPTED" | "FIELD_CHANGED") && crate::turn::waited() != waited && holds_none_of_theirs(s, w, value) => typed_once(s, w, to, value),
+        r => r,
+    }
+}
+/// Whether the field in use holds nothing of the person's: it is empty, or has a part of what is being written.
+fn holds_none_of_theirs(s: &X, w: u32, value: &str) -> bool {
+    let Ok((ax, nodes)) = access_drawn(s, w) else { return false };
+    nodes.iter().filter(|n| ax.has_state(n.obj, a11y::FOCUSED)).filter_map(|n| ax.field_text(n.obj)).all(|t| part_of(&t, value))
+}
+fn typed_once(s: &X, w: u32, to: &[(&str, &str)], value: &str) -> R<()> {
     go(&command("click", w, to))?;
     follow::rest(120);
     // the click may have gone to something else, whose text is not to be written over
@@ -414,6 +459,11 @@ fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_text_with_letters_missing_is_a_part_and_one_with_others_is_not() {
+        assert!(part_of("osa Lind", "Rosa Lind") && part_of("", "x") && part_of("Rosa", "Rosa Lind"));
+        assert!(!part_of("Rosa HALLO", "Rosa Lind") && !part_of("Lind Rosa", "Rosa Lind"));
+    }
     #[test]
     fn secrets_are_known_however_they_are_written() {
         for n in ["Card number", "Card-number", "card_number", "CardNumber", "Credit card no.", "PIN", "Your PIN:", "New Password", "API key", "CVV2 / CVC", "Pass", "pass:", "pwd"] { assert!(refuse_secret(n).is_err(), "{n}") }

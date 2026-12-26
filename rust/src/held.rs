@@ -45,6 +45,34 @@ pub fn set(h: Held, on: bool) {
     persist(&v);
 }
 
+/// Where a drag began, for as long as it lasts: what is dragged goes back there when it is cut short, and is not dropped on whatever lies
+/// under the pointer by then.
+pub fn dragging(from: Option<(i32, i32)>) {
+    let file = glow::dir().join("dragged");
+    let _ = match from { Some((x, y)) => std::fs::write(file, format!("{x} {y}")), None => std::fs::remove_file(file) };
+}
+/// Esc ends a drag from one place to another in every toolkit; a slider or a window is brought back by going there.
+pub fn put_back(c: &x11rb::rust_connection::RustConnection, root: Window, button: u8) {
+    let Some((px, py)) = std::fs::read_to_string(glow::dir().join("dragged")).ok().and_then(|t| { let (a, b) = t.split_once(' ')?; Some((a.parse::<i16>().ok()?, b.parse::<i16>().ok()?)) }) else {
+        let _ = c.xtest_fake_input(BUTTON_RELEASE_EVENT, button, 0, root, 0, 0, 0); return
+    };
+    let owned = || { let a = c.intern_atom(false, b"XdndSelection").ok()?.reply().ok()?.atom; Some(c.get_selection_owner(a).ok()?.reply().ok()?.owner != 0) };
+    if owned() == Some(true) {
+        let s = c.setup();
+        let map = c.get_keyboard_mapping(s.min_keycode, s.max_keycode - s.min_keycode + 1).ok().and_then(|r| r.reply().ok());
+        if let Some(i) = map.and_then(|m| m.keysyms.chunks(m.keysyms_per_keycode as usize).position(|k| k[0] == 0xff1b)) {
+            glow::own_escape();
+            for kind in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] { let _ = c.xtest_fake_input(kind, s.min_keycode + i as u8, 0, root, 0, 0, 0); }
+            let _ = c.get_input_focus().ok().and_then(|r| r.reply().ok());
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+    }
+    // together, so that the person's hand cannot come between
+    let _ = c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, px, py, 0);
+    let _ = c.xtest_fake_input(BUTTON_RELEASE_EVENT, button, 0, root, 0, 0, 0);
+    dragging(None);
+}
+
 fn undo(items: &[Held]) -> bool {
     let Ok((c, screen)) = x11rb::connect(None) else { return false };
     let root = c.setup().roots[screen].root;
@@ -52,7 +80,7 @@ fn undo(items: &[Held]) -> bool {
     for h in items.iter().rev() {
         match *h {
             Held::Key(k) => fake(KEY_RELEASE_EVENT, k),
-            Held::Button(b) => fake(BUTTON_RELEASE_EVENT, b),
+            Held::Button(b) => put_back(&c, root, b),
             Held::Borrowed(k) => { let _ = c.change_keyboard_mapping(1, k, 2, &[0, 0]); }
             Held::CapsOff => {
                 let s = c.setup();

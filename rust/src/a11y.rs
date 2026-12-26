@@ -513,6 +513,9 @@ impl A11y {
             if !(self.edit_iface)(n.obj).is_null() { Some(true) } else if !(self.value_iface)(n.obj).is_null() { Some(false) } else { None }
         }
     }
+    /// Where the text cursor stands in a field, and setting it there again.
+    pub fn caret(&self, n: &Node) -> Option<i32> { unsafe { let t = (self.text_iface)(n.obj); (!t.is_null()).then(|| (self.caret)(t, std::ptr::null_mut())).filter(|c| *c >= 0) } }
+    pub fn put_caret(&self, n: &Node, at: i32) -> bool { unsafe { let t = (self.text_iface)(n.obj); !t.is_null() && (self.set_caret)(t, at, std::ptr::null_mut()) != 0 } }
     /// Put text in at the caret without any key events. False when this field cannot take it that way:
     /// read-only, or with a selection (keys would replace it, an insert would not).
     pub fn insert_at_caret(&self, n: &Node, text: &str) -> bool {

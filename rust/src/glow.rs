@@ -44,10 +44,19 @@ pub fn stamp(name: &str, secs: f64) -> R<()> {
 }
 /// What the caption says now.
 pub fn said() -> String { fs::read_to_string(dir().join("doing")).unwrap_or_default() }
+/// The name of the field that is written in, for the sign beside the pointer.
+pub fn field(name: &str) { let _ = fs::write(dir().join("field"), crate::brief::name(name, 40)); }
+/// The command is done. `why` tells the person what kept it from doing what it was to do.
+pub fn idle(why: Option<String>) {
+    if !running("until") && !held() { return }
+    let _ = match why { Some(w) => fs::write(dir().join("why"), w), None => fs::remove_file(dir().join("why")) };
+    let _ = fs::write(dir().join("idle"), "");
+}
 pub const IN_CONTROL: &str = "An agent is in control";
 /// What the caption under the glow says. Never anything typed.
 pub fn doing(text: &str) {
     let _ = fs::create_dir_all(dir());
+    for old in ["why", "field"] { let _ = fs::remove_file(dir().join(old)); }
     let _ = fs::write(dir().join("doing"), text);
 }
 /// Where a click landed, for the glow to draw a ripple there. Only when the glow is on: nobody is shown otherwise.
@@ -176,6 +185,8 @@ fn listen_for_stop() -> R<()> {
     Ok(())
 }
 
+/// Whether no glow is on the screen any more, as when its program was stopped.
+pub fn gone() -> bool { lock().is_some() }
 fn lock() -> Option<fs::File> {
     let f = fs::OpenOptions::new().create(true).append(true).open(dir().join("lock")).ok()?;
     (unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(f)
@@ -282,7 +293,7 @@ pub fn acquire() -> R<()> {
     if held() { stamp("hold", HOLD)?; }
     let waiting = dir().join("waiting");
     // already glowing; but a command stopped during the warning leaves it unfinished, and it is due again
-    if lock().is_none() { if waiting.exists() { lead() } return Ok(()) }
+    if lock().is_none() { if waiting.exists() { lead() } return crate::turn::give_way().map(drop) }
     let _ = fs::write(&waiting, "");
     let ready = dir().join("ready");
     let _ = fs::remove_file(&ready);
@@ -293,7 +304,7 @@ pub fn acquire() -> R<()> {
     let mut child = Command::new(exe).arg("__glow").stdin(Stdio::null()).stdout(Stdio::null()).stderr(err)
         .spawn().map_err(|e| fail(format!("could not start the glow process: {e}")))?;
     for _ in 0..60 {
-        if ready.exists() { lead(); return Ok(()) }
+        if ready.exists() { lead(); return crate::turn::give_way().map(drop) }
         if let Ok(Some(st)) = child.try_wait() {
             return Err(fail(format!("glow process exited with {st}: {}", fs::read_to_string(&log).unwrap_or_default().trim()))
                 .next("run `doctor` and fix what it reports"));
@@ -303,9 +314,10 @@ pub fn acquire() -> R<()> {
     Err(fail("the glow process did not become ready within 3 s".into()).next("run `doctor`; a hung X server or compositor is the likely cause"))
 }
 
-fn label(s: &X, text: &str, (mx, my, mw): (i32, i32, i32), depth: u8, visual: u32, cmap: u32) -> R<Window> {
+fn label(s: &X, text: &str, theirs: bool, (mx, my, mw): (i32, i32, i32), depth: u8, visual: u32, cmap: u32) -> R<Window> {
     let c = &s.c;
-    let (w, h, pixels) = crate::mark::pill(text, mw, (RGB.0 / 255.0 * 0.6, RGB.1 / 255.0 * 0.6, RGB.2 / 255.0 * 0.6))?;
+    let bar = s.workarea().y - my;
+    let (w, h, pixels) = crate::sign::banner(text, mw, theirs, bar)?;
     let win = x(c.generate_id(), "making the caption")?;
     let pix = x(c.generate_id(), "making the caption")?;
     x(c.create_pixmap(depth, pix, s.root, w, h), "making the caption")?;
@@ -313,7 +325,9 @@ fn label(s: &X, text: &str, (mx, my, mw): (i32, i32, i32), depth: u8, visual: u3
     x(c.create_gc(gc, pix, &CreateGCAux::new()), "drawing the caption")?;
     x(c.put_image(ImageFormat::Z_PIXMAP, pix, gc, w, h, 0, 0, 0, depth, &pixels), "drawing the caption")?;
     let aux = CreateWindowAux::new().override_redirect(1).border_pixel(0).colormap(cmap).background_pixmap(pix);
-    let (left, top) = (mx + (mw - i32::from(w)) / 2, my + 40);
+    // in the bar of the desktop, if there is one at the top: titles and buttons of windows stay free
+    let inside = (bar - i32::from(h)) / 2;
+    let (left, top) = (mx + (mw - i32::from(w)) / 2, my + if inside >= -2 && bar < 200 { inside.max(0) } else { 12 });
     x(c.create_window(depth, win, s.root, left as i16, top as i16, w, h, 0, WindowClass::INPUT_OUTPUT, visual, &aux), "making the caption")?;
     x(c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, TITLE.as_bytes()), "naming the caption")?;
     x(c.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, &[]), "making the caption click-through")?;
@@ -389,6 +403,12 @@ pub fn run() -> R<()> {
     let mut frame: Option<(Window, String, std::time::Instant)> = None;
     unframe();
     std::thread::spawn(|| { if let Err(e) = listen_for_stop() { eprintln!("{e}") } });
+    std::thread::spawn(|| { if let Err(e) = crate::turn::watch() { eprintln!("{e}"); crate::turn::over() } });
+    let monitor = c.randr_get_monitors(s.root, true).ok().and_then(|k| k.reply().ok())
+        .and_then(|r| r.monitors.iter().find(|m| m.primary).or(r.monitors.first()).map(|m| crate::x::Rect { x: m.x.into(), y: m.y.into(), w: m.width.into(), h: m.height.into() }))
+        .unwrap_or(crate::x::Rect { x: 0, y: 0, w: screen.width_in_pixels.into(), h: screen.height_in_pixels.into() });
+    let kit = crate::sign::Kit { s: &s, depth, visual, cmap, gc, composited };
+    let mut signs = crate::sign::Signs::default();
     while now() < deadline() {
         let asked = fs::read_to_string(dir().join("frame")).unwrap_or_default();
         if frame.as_ref().is_some_and(|f| f.1 != asked || f.2.elapsed().as_millis() > f.1.rsplit(' ').next().and_then(|v| v.parse().ok()).unwrap_or(FRAME_MS)) {
@@ -450,18 +470,31 @@ pub fn run() -> R<()> {
         // blinking fast before it starts, solid while an agent is in control, fading out while it cools down
         let warming = dir().join("waiting").exists();
         let left = deadline() - now();
-        let cooling = !warming && left <= LINGER;
+        // while it is their turn the blue edge, which means hands off, is away
+        let theirs = if stopped() { crate::turn::over(); None } else { crate::turn::clock().filter(|_| !crate::ask::open() && (!dir().join("ended").exists() || crate::turn::waited_for())) };
+        let cooling = !warming && theirs.is_none() && left <= LINGER;
         // a label near the top saying what the agent is doing
         let hint = if LISTENS.load(std::sync::atomic::Ordering::Relaxed) { TELL } else { "" };
         let says = if stopped() { "Stopped. The computer is yours".to_string() }
+            else if let Some(left) = theirs {
+                if left > crate::turn::COUNTED { "Your turn. The agent waits until you are done; click here to let it go on".to_string() }
+                else { format!("Your turn. The agent goes on in {} s, unless you move", left.as_secs_f64().ceil() as u32) }
+            }
             else if warming { format!("An agent is about to use this computer{hint}") }
             else if cooling { format!("Done: yours again in {} s", left.ceil().max(1.0)) }
-            else { let what = fs::read_to_string(dir().join("doing")).unwrap_or_default(); if what == IN_CONTROL { what + hint } else { what } };
+            // what it does stands beside the pointer, and how to stop it on the card
+            else if dir().join("work").exists() { String::new() } else { format!("{IN_CONTROL}{hint}") };
         if says != said {
             if let Some(w) = caption.take() { let _ = c.destroy_window(w); }
             said = says;
             // the caption is a courtesy: the glow goes on without it
-            if !said.is_empty() { caption = label(&s, &said, middle, depth, visual, cmap).ok(); shade = None; }
+            if !said.is_empty() { caption = label(&s, &said, theirs.is_some(), middle, depth, visual, cmap).ok(); shade = None; }
+            // only in their turn it takes a click: "go on"
+            crate::turn::sign(None);
+            if let (Some(_), Some(w)) = (theirs, caption) {
+                let _ = c.shape_mask(shape::SO::SET, shape::SK::INPUT, w, 0, 0, x11rb::NONE);
+                crate::turn::sign(s.geometry(w).ok());
+            }
         }
         // the compositor dims the windows: in twenty steps, so the property is not rewritten every time round
         let want = if cooling { fade(left) } else { 20 };
@@ -474,12 +507,18 @@ pub fn run() -> R<()> {
         }
         // asked every time round, as a screenshot unmaps the glow itself
         if let Some(_capture) = capture_lock(false) {
-            let show = !warming || (start.elapsed().as_millis() / BLINK_MS) % 2 == 0;
+            let show = theirs.is_none() && (!warming || (start.elapsed().as_millis() / BLINK_MS) % 2 == 0);
             for &w in wins.iter().chain(caption.iter()) {
-                let _ = if show { c.map_window(w) } else { c.unmap_window(w) };
+                let _ = if show || theirs.is_some() && Some(w) == caption { c.map_window(w) } else { c.unmap_window(w) };
                 let _ = c.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
             }
             let _ = c.get_input_focus().ok().and_then(|c| c.reply().ok()); // done before the lock is let go
+        }
+        let turn = if stopped() || warming || cooling || crate::ask::open() { crate::sign::Turn::Nobody } else { theirs.map_or(crate::sign::Turn::Agent, crate::sign::Turn::Theirs) };
+        if let Some(_capture) = capture_lock(false) {
+            let place = s.pointer_at().and_then(|p| s.monitor_at(p.0, p.1)).unwrap_or(monitor);
+            signs.show(&kit, turn, &place, if hint.is_empty() { "glowhand" } else { "Esc twice stops it  ·  glowhand" });
+            let _ = c.get_input_focus().ok().and_then(|c| c.reply().ok());
         }
         // a command killed mid-action leaves keys or a button down: let go as soon as its lock is free
         if fs::metadata(dir().join("held")).map(|m| m.len() > 0).unwrap_or(false) {
@@ -488,8 +527,13 @@ pub fn run() -> R<()> {
             }
         }
         let _ = c.flush();
-        sleep(if cooling || frame.is_some() { 50 } else { 100 });
+        // the tag goes along with the pointer, as smoothly as the screen is drawn
+        for _ in 0..if cooling || frame.is_some() || theirs.is_some() { 3 } else { 6 } {
+            sleep(16);
+            if turn == crate::sign::Turn::Agent { if let Some(_capture) = capture_lock(false) { signs.follow(&kit, &monitor); } }
+        }
     }
+    crate::turn::over();
     Ok(())
 }
 

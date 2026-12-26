@@ -70,18 +70,27 @@ Every error states its diagnosis, next step, and whether anything was sent. Foll
 see, and what you need from them.
 
 ## Control session
-Tell the user you are taking the keyboard and mouse, then `hand begin`, work, and `hand end`.
-A blue glow tells the user to keep their hands off the keyboard and mouse. It is on whenever you change something on
-their screen, also by `page` typing and `send`. Only reading and the second screen leave it off. It blinks for 2 s before you start (up to 15 s while the user is using the
-computer), stays solid while you work, and fades out over the 5 s after your last action, counting down. Each click leaves a short ripple where it landed. A label at the top of the screen
-says what you are doing, without any text you type. Open apps only with `hand launch -- program args`, so the warning comes first.
+Tell the user you are taking the keyboard and mouse, then `hand begin "What the job is, in a few words"`, work, and `hand end`.
+A blue glow shows that you are at work. It is on whenever you change something on their screen, also by `page` typing and `send`;
+only reading and the second screen leave it off. It blinks for 2 s before you start (up to 15 s while the user is using the computer),
+stays solid while you work, and fades out over the 5 s after your last action, counting down.
+Open apps only with `hand launch -- program args`, so the warning comes first.
+
+**They read along.** A card on their screen shows the job, the steps done, the step now and the next one; a tag beside the pointer says
+what is happening, without any text you type. The steps are your own words: give each `exec` call that uses the screen a `description` such as "Fill in the order
+form", and in `next` what you expect to do after it. One call for each step they would name, not one for each click.
+
+**They may take the mouse at any time.** A command under way then waits where it is, and goes on by itself once they have been still for
+a while, at the very letter where it stopped. You need not do anything; a `NOTE` tells you that it waited, and how long. What they opened or moved meanwhile is theirs.
+When something no longer fits, the command says so (`CHANGED_MEANWHILE`, `INTERRUPTED_MIDSEND`): look, then go on from there.
 To keep what a program prints: `hand launch -- sh -c 'program > file'`.
 
 ## Pace
 The user watches, and has to see what you are at. So by itself each action brings its control into view, frames it, lets the
 pointer travel there, and types text letter by letter (up to 200 characters; longer text is pasted). You need not do
 any of this yourself: prefer `click`, `fill` and `type`, which can be followed, to `set`, `press` and `--direct`.
-- `POINTER_MOVED` means that the person took the mouse: stop, wait, and ask before you go on.
+- `POINTER_MOVED` means that something moved the mouse on the way: look, then try once more. `PERSON_BUSY`: they have been at work for
+  ten minutes; tell them how far you are, and go on when they say so.
 - `click --hold 5` keeps the button down for 5 s; with `--until Done` until that word is in the window.
 - The way, the spot on a button and the length of a press differ a little each time, as with a hand. A point you give yourself
   (`--at`, `--x`, `--pic`) is hit exactly, and a drag is straight.

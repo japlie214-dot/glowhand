@@ -18,6 +18,28 @@ impl Fail {
     pub fn next(mut self, s: impl Into<String>) -> Fail { self.next.push(s.into()); self }
 }
 
+impl Fail {
+    /// The same for the person who looks on: what is in the way, in a few plain words.
+    pub fn plainly(&self) -> String {
+        let quoted = || self.found.iter().chain([&self.what]).filter_map(|t| t.split('"').nth(1)).find(|t| !t.trim().is_empty()).map(|t| format!(" “{}”", crate::brief::name(t, 40))).unwrap_or_default();
+        match self.code {
+            "KEYBOARD_TAKEN" | "KEYBOARD_TAKEN_MIDSEND" => format!("Another window{} wants an answer first", quoted()),
+            "DIALOG_IN_FRONT" => format!("A dialog{} is in the way", quoted()),
+            "COVERED" | "FOCUS_FAILED" | "FOCUS_LOST_MIDSEND" => format!("Another window{} is in the way", quoted()),
+            "CONTROL_NOT_FOUND" | "WINDOW_NOT_FOUND" | "NO_SUCH_WINDOW" | "WORDS_NOT_FOUND" | "NOT_SEEN" | "WINDOW_GONE" => "That is not here; looking again".into(),
+            "AMBIGUOUS_CONTROL" | "AMBIGUOUS_TITLE" | "AMBIGUOUS_WORDS" | "AMBIGUOUS_APP" => "There are several of these; looking closer".into(),
+            "WAIT_TIMEOUT" => "That took too long; looking what is there".into(),
+            "PASSWORD_FIELD" | "PASSWORD_PROMPT" | "SECRET_FIELD" | "CARD_FIELD" => "This is for a password or a card number: yours to type".into(),
+            "REFUSED" => "This is yours to decide".into(),
+            "DECLINED" => "You said no; this is not done".into(),
+            "NO_ANSWER" => "No answer; this is not done".into(),
+            "CHANGED_MEANWHILE" | "PICTURE_OUTDATED" | "STALE_INDEX" | "CONTROL_MOVING" => "This looks different now; looking again".into(),
+            "INTERRUPTED_MIDSEND" | "KEYS_INTERRUPTED" | "FIELD_CHANGED" | "FIELD_CHANGED_MIDSEND" => "Something changed here; looking before going on".into(),
+            _ => "That did not work; looking for another way".into(),
+        }
+    }
+}
+
 impl fmt::Display for Fail {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         writeln!(f, "ERROR {}: {}", self.code, self.what)?;

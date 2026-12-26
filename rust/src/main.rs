@@ -25,6 +25,7 @@ mod places;
 mod run;
 mod screen;
 mod session;
+mod sign;
 mod sheets;
 mod shortcuts;
 mod sound;
@@ -33,6 +34,7 @@ mod spots;
 mod tasks;
 mod term;
 mod timer;
+mod turn;
 mod view;
 mod visit;
 mod x;
@@ -143,7 +145,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
 After click, press, key and type a line says what it did: OPENED, CLOSED, CHANGED x,y,w,h, NO_CHANGE, or BUSY (it does not answer yet: wait, do not repeat).
 A window may be given as --title TEXT instead of --id: part of its title, or its app where no title fits.";
 
-const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
+const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &["job"]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
@@ -194,6 +196,8 @@ impl Args {
         while i < v.len() {
             // a form's fields need no --field before each
             if cmd == "fill" && !v[i].starts_with("--") && v[i].contains('=') { v.insert(i, "--field".into()) }
+            // nor do the words that say what the job is
+            if cmd == "begin" && !v[i].starts_with("--") { let words = v.split_off(i).join(" "); v.extend(["--job".into(), words]); }
             // nor does an address to read
             if cmd == "page" && !v[i].starts_with("--") && (v[i].contains(['.', '/']) || v[i].starts_with("localhost")) { v.insert(i, "--open".into()) }
             let Some(k) = v[i].strip_prefix("--").filter(|k| allowed.contains(k)) else {
@@ -1707,6 +1711,7 @@ fn type_patiently(s: &X, w: u32, text: &str) -> R<usize> {
     let opens: Vec<bool> = { let c: Vec<char> = text.chars().collect(); (0..c.len()).map(|i| i + 1 < c.len() && (i == 0 || c[i] == '\t' || c[i - 1] == '\t')).collect() };
     let before = std::cell::RefCell::new(look(s, w));
     s.type_text(w, text, &|n| {
+        if turn::theirs() { resume(s, w, None, n + 1, text)?; *before.borrow_mut() = look(s, w); }
         if !opens[n] { if opens.get(n + 1) == Some(&true) { *before.borrow_mut() = look(s, w) } return Ok(()) }
         let start = std::time::Instant::now();
         let mut last = None;
@@ -1726,6 +1731,47 @@ fn type_patiently(s: &X, w: u32, text: &str) -> R<usize> {
 
 /// The most digits in one part of a date or a time.
 const PART: usize = 4;
+
+/// The person took the computer in the middle of a text. When they are done it goes on at the very letter it had reached, in the same field
+/// and at the same place in it. If they changed the field meanwhile, or that cannot be told, it is theirs, and the rest is not typed.
+fn resume(s: &X, w: u32, field: Option<(&A11y, &a11y::Node)>, done: usize, text: &str) -> R<()> {
+    let (since, total) = (std::time::SystemTime::now(), text.chars().count());
+    // the last letters may still be on their way
+    sleep(80);
+    let read = || field.and_then(|(ax, n)| quietly(|| ax.field_text(n.obj)));
+    let (held, caret) = (read(), field.and_then(|(ax, n)| quietly(|| ax.caret(n))));
+    turn::give_way()?;
+    let stop = |why: String| Err(Fail::new("INTERRUPTED_MIDSEND", format!("after {done} of {total} characters the person took the computer, and {why}; the rest was not typed"))
+        .next(format!("read the field with `tree --id {w} --compact`, and type only what is missing, if it is still wanted")));
+    if done == total { return Ok(()) }
+    if !s.windows().contains(&w) { return stop("the window is closed".into()) }
+    let used = turn::used_since(w, since - std::time::Duration::from_millis(300));
+    s.focus(w)?;
+    s.unseized(w)?;
+    if let Some((ax, n)) = field {
+        if !quietly(|| ax.has_state_now(n.obj, a11y::FOCUSED)) { quietly(|| ax.focus(n)); sleep(150); }
+        if !quietly(|| ax.has_state_now(n.obj, a11y::FOCUSED)) && used { return stop("the text cursor is not in the field any more".into()) }
+        if held.is_some() && read() != held { return stop("the field was changed".into()) }
+        // what was typed stands before the cursor, wherever they pressed in it
+        if let Some(c) = caret { if quietly(|| ax.caret(n)) != Some(c) { quietly(|| ax.put_caret(n, c)); sleep(40); if quietly(|| ax.caret(n)) != Some(c) { return stop("the text cursor is somewhere else in the field".into()) } } }
+        point_out_field(n);
+        // a letter that was on its way when they pressed elsewhere may have gone nowhere: the field tells how far it really got
+        if let Some(t) = &held {
+            // a field that has just lost the cursor may not say where it was: then all of it counts
+            let (before, sent): (String, Vec<char>) = (t.chars().take(caret.map_or(usize::MAX, |c| c as usize)).collect(), text.chars().take(done).collect());
+            let Some(got) = arrived(&before, &sent) else { return stop("the field does not hold what was typed".into()) };
+            if got < done { s.type_text(w, &sent[got..].iter().collect::<String>(), &|_| Ok(()))?; }
+        }
+    }
+    if used && held.is_none() { return stop("used this window, and this app does not tell where the text cursor is".into()) }
+    Ok(())
+}
+/// How many of the characters sent stand before the cursor. No more than three can have been on their way; else it is not known.
+fn arrived(before: &str, sent: &[char]) -> Option<usize> {
+    let least = sent.len().saturating_sub(3);
+    (least..=sent.len()).rev().find(|&k| (k > 0 || before.is_empty()) && before.ends_with(&sent[..k].iter().collect::<String>()))
+}
+fn point_out_field(n: &a11y::Node) { follow::point_out(&Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }) }
 
 /// Types into this field for as long as it keeps the cursor: a press of the person's or the app itself can take it to another
 /// one, which may be for a password. An app that does not say where the cursor is now gets all of it, as before.
@@ -1751,6 +1797,7 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
             .next("read both with `tree --compact`, put right what went wrong, and type only what is missing")
     };
     let check = |done: usize| -> R<()> {
+        if done > 0 && turn::theirs() { return match &*moved_to.borrow() { Some((ax, n)) => resume(s, w, Some((ax, n)), done, text), None => resume(s, w, Some((ax, n)), done, text) } }
         let start = std::time::Instant::now();
         if start < next.get() { return Ok(()) }
         // an app that is slow to answer is asked less often, so that typing keeps its pace
@@ -2305,12 +2352,18 @@ fn dispatch(a: &Args) -> R<()> {
     if cmd == "end" {
         glow::drop_hold(); glow::stamp("until", glow::LINGER)?;
         let _ = std::fs::write(glow::dir().join("ended"), "");
+        // the desk as it was: what they worked in themselves meanwhile is in front again
+        if !screen::private() { if let Ok(s) = X::open() { if let Some(w) = turn::own(&s) { if s.focus(w).is_ok() { println!("FRONT {w} {:?}, which the person used meanwhile", brief::name(&s.title(w), 60)) } } } }
         println!("RELEASED (glow off in 5s)");
         return Ok(());
     }
     if cmd == "begin" {
-        X::open()?; glow::after_stop()?; glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
+        X::open()?; glow::after_stop()?; turn::begin(); glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
         println!("IN_CONTROL (call end when finished)");
+        // the card for the person: `exec` writes the steps on it
+        let mut work = if std::env::var_os("HAND_MCP").is_some() { sign::Work::read() } else { Default::default() };
+        match a.get("job") { Some(j) => work.job = sign::line(j), None if !screen::private() => println!("NOTE the person beside you reads along: `hand begin \"What the job is, in a few words\"` puts it on their screen"), None => {} }
+        if !screen::private() && (!work.job.is_empty() || std::env::var_os("HAND_MCP").is_some()) { work.write() } else { sign::Work::forget() }
         if let Ok(s) = X::open() { orient(&s) }
         return Ok(());
     }
@@ -2439,15 +2492,44 @@ fn dispatch(a: &Args) -> R<()> {
             if w != 0 && cmd != "shot" && cmd != "text" { keep_look(&s, w) }
             if w != 0 { await_control(&s, w, a)?; }
             if matches!(cmd, "type" | "paste" | "key" | "click" | "drag" | "scroll" | "hover") { s.unseized(w)? }
-            let open = watched(&s, cmd);
-            let unseen = open.as_ref().map(|_| unseen::before(&s, w, a));
-            let r = act(&s, w, a);
+            let mut open = watched(&s, cmd);
+            let mut unseen = open.as_ref().map(|_| unseen::before(&s, w, a));
+            let mut r = act(&s, w, a);
+            // the person took the mouse before anything was pressed: when they are done it begins again
+            while matches!(&r, Err(e) if e.code == turn::CODE) {
+                let was = as_planned(&s, w, a);
+                turn::give_way()?;
+                if w != 0 && !s.windows().contains(&w) && !s.is_popup(w) { return Err(Fail::new("WINDOW_GONE", format!("window {w} was closed while the person used the computer; nothing was pressed")).next("see what is open with `windows`, and ask them if you still need it")) }
+                still_as_planned(&s, w, was)?;
+                if w != 0 { await_control(&s, w, a)?; s.unseized(w)?; keep_look(&s, w); }
+                open = watched(&s, cmd);
+                unseen = open.as_ref().map(|_| unseen::before(&s, w, a));
+                r = act(&s, w, a);
+            }
             if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o); count_repeats(a, w, worked) }
             if let (Ok(()), Some(u)) = (&r, unseen) { unseen::say(&s, w, &u) }
             let _ = glow::stamp("until", glow::LINGER);
             r
         }
     }
+}
+
+/// A place and what it showed.
+type Spot = (Rect, spot::Kept);
+/// A point that was given by its place, and not by the name of a control, means what is there now: when the person moves the window or the
+/// page meanwhile, something else may be at it.
+fn as_planned(s: &X, w: u32, a: &Args) -> Option<(Rect, Option<Spot>)> {
+    if w == 0 || !["x", "pic", "seen", "at", "cell"].iter().any(|k| a.get(k).is_some()) { return None }
+    let part = follow::aim().map(|(px, py)| Rect { x: px - 40, y: py - 24, w: 80, h: 48 });
+    Some((s.geometry(w).ok()?, part.and_then(|p| quietly(|| s.picture(p, None)).ok()).map(|(r, p)| (r, spot::keep(&p)))))
+}
+fn still_as_planned(s: &X, w: u32, was: Option<(Rect, Option<Spot>)>) -> R<()> {
+    let Some((place, spot)) = was else { return Ok(()) };
+    s.focus(w)?;
+    sleep(120);
+    let same = s.geometry(w)? == place && spot.is_none_or(|(r, kept)| quietly(|| s.picture(r, None)).is_ok_and(|(now, p)| now == r && kept.same_as(&spot::keep(&p))));
+    if same { return Ok(()) }
+    Err(Fail::new("CHANGED_MEANWHILE", "the person used the computer, and that place looks different now; nothing was pressed").next(format!("look again with `look --id {w}` or `shot --id {w}`, and go on from there")))
 }
 
 /// A name of its own for every picture, so that one never replaces another still to be looked at.
@@ -2566,7 +2648,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
         "type" => {
             s.focus(w)?;
             let field = focused_field(s, w)?;
-            if let Some((ax, n, _)) = &field { follow::show(s, w, ax, n)? }
+            if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? }
             let text = a.need("text")?;
             // straight into the field where that is safe: faster, and no keyboard layout or held key can garble it
             let direct = a.get("direct").is_some() && !text.contains('\t') && put_directly(s, w, &field, text);
@@ -2584,7 +2666,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             };
             s.focus(w)?;
             let field = focused_field(s, w)?;
-            if let Some((ax, n, _)) = &field { follow::show(s, w, ax, n)? }
+            if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? }
             let direct = a.get("direct").is_some() && put_directly(s, w, &field, &text);
             if !direct { paste(s, w, &text, a.get("keys"))?; }
             let check = read_back(field, &text)?;
@@ -2593,14 +2675,24 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
         }
         "key" => {
             s.focus(w)?;
-            if let Some(q) = a.get("ask") {
+            if let Some(q) = a.get("ask").filter(|_| !turn::agreed()) {
                 let keys = a.need("keys")?.split_whitespace().map(masked).collect::<Vec<_>>().join(" ");
                 ask::question(s, &format!("The agent wants to press {keys} in {:?}", brief::name(&s.title(w), 60)), q, None, ask::patience(s))?;
                 println!("YES the person agreed");
+                turn::agree();
+                turn::give_way()?;
                 s.focus(w)?;
             }
             acts_on(s, w, a.need("keys")?);
-            for combo in a.need("keys")?.split_whitespace() {
+            for (i, combo) in a.need("keys")?.split_whitespace().enumerate() {
+                if i > 0 && turn::theirs() {
+                    let since = std::time::SystemTime::now();
+                    turn::give_way()?;
+                    if turn::used_since(w, since) || !s.windows().contains(&w) {
+                        return Err(Fail::new("KEYS_INTERRUPTED", format!("after {i} of {} keys the person used this window; the others were not sent", a.need("keys")?.split_whitespace().count()))
+                            .next(format!("look what they did, with `tree --id {w} --compact`, before you send the rest")));
+                    }
+                }
                 s.focus(w).ok();
                 let syms = parts(combo).into_iter().map(keysym).collect::<R<Vec<_>>>()?;
                 if s.taken_by_desktop(&syms) { println!("NOTE {combo} is a shortcut of the desktop: it acts on that, and the app does not see it") }
@@ -2630,7 +2722,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             s.focus(w)?;
             let (px, py) = spot(s, w, a)?;
             on_target(s, w, px, py)?;
-            if let Some(q) = a.get("ask") { agreed(s, w, (px, py), q)?; s.focus(w)?; on_target(s, w, px, py)?; }
+            if let Some(q) = a.get("ask").filter(|_| !turn::agreed()) { agreed(s, w, (px, py), q)?; turn::agree(); turn::give_way()?; s.focus(w)?; on_target(s, w, px, py)?; }
             let b = button(a)?;
             let mods = modifiers(a)?;
             let hold = if a.get("hold").is_some() { Some(a.num("hold")?.clamp(1, 60) as u64) } else { None };
@@ -2671,6 +2763,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             let button = match (a.get("sideways").is_some(), n > 0) { (false, true) => 4, (false, false) => 5, (true, true) => 7, (true, false) => 6 };
             s.hold(&mods, true)?;
             let done: R<()> = (0..steps).try_for_each(|i| {
+                if turn::give_way()? { s.focus(w)?; on_target(s, w, px, py)?; follow::glide(s, w, px, py)?; }
                 if i > 0 && i % 5 == 0 { on_target(s, w, px, py)?; } // a popup may have opened under the pointer
                 s.wheel(button)?; sleep(if follow::calm() { (1500 / steps.max(1) as u64).clamp(20, 70) } else { 20 }); Ok(())
             });
@@ -2685,10 +2778,12 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             let b = button(a)?;
             follow::glide(s, w, x1, y1)?; sleep(40); follow::rest(140); s.still_over(w, x1, y1)?; glow::unframe(); s.button(b, true)?;
             // conux measured that GTK follows a drag of 20 moves, 30 ms apart
-            let moved = follow::carry(s, (x1, y1), (x2, y2));
+            held::dragging(Some((x1, y1)));
+            if let Err(e) = follow::carry(s, (x1, y1), (x2, y2)) { s.put_back(b)?; return Err(e) }
             sleep(100);
             if s.atom("XdndSelection").map(|x| s.owner(x) != 0).unwrap_or(false) { sleep(450); }
-            s.button(b, false)?; moved?;
+            if turn::theirs() { s.put_back(b)?; return Err(turn::fail()) }
+            s.button(b, false)?; held::dragging(None);
             println!("DRAGGED {x1},{y1} -> {x2},{y2}");
         }
         "tile" => {
@@ -2762,6 +2857,20 @@ fn caption(a: &Args) -> Option<String> {
         "workspace" => "switching workspace".into(),
         "send" => "typing into a terminal".into(),
         "page" if a.get("type").is_some() || a.get("keys").is_some() || a.get("into").is_some() => "typing into a browser tab".into(),
+        _ => return None,
+    })
+}
+/// What a command that only looks does, for the person: while it waits, for what.
+fn looking(a: &Args) -> Option<String> {
+    let name = |k: &str| a.get(k).filter(|v| !v.trim().is_empty()).map(|v| format!("“{}”", brief::name(v, 40)));
+    Some(match a.cmd.as_str() {
+        "wait" => match (name("text"), name("gone")) {
+            (Some(t), _) => format!("waiting for {t}"), (_, Some(t)) => format!("waiting until {t} is gone"),
+            _ if a.get("closed").is_some() => "waiting until the window closes".into(),
+            _ if a.get("notification").is_some() => "waiting for a message".into(), _ => "waiting until it is ready".into() },
+        "find" => "waiting for a window".into(),
+        "fill" => "filling in a form".into(),
+        "shot" | "look" | "tree" | "text" | "windows" | "page" => "looking".into(),
         _ => return None,
     })
 }
@@ -2854,8 +2963,10 @@ fn main() {
             unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "ask" || a.get("ask").is_some() { 700 } else { 300 })) };
             acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound");
             let started = std::time::Instant::now();
-            if let Some(c) = caption(&a) { glow::doing(&c); }
+            if let Some(c) = caption(&a) { glow::doing(&c); } else if let Some(c) = looking(&a).filter(|_| glow::held()) { glow::doing(&c); }
             let r = dispatch(&a);
+            turn::tell();
+            glow::idle(r.as_ref().err().map(|e| e.plainly()));
             let code = r.as_ref().map(|_| "ok").unwrap_or_else(|e| e.code);
             log(&a, code);
             if let Some(picture) = run::step(&a.cmd, &described(&a), started.elapsed().as_millis() as u64, code) { failure_picture(&a, &picture); }
@@ -2912,6 +3023,15 @@ mod tests {
         // numbers by their size, or letter by letter
         assert_eq!(side(&at(&["Part 8", "Part 9", "Part 10", "Part 11", "Part 12", "Part 13"], 1), &[], None, "Part 117"), Some(Greater));
         assert_eq!(side(&at(&["Part 1", "Part 10", "Part 100", "Part 101", "Part 11", "Part 12"], 1), &[], None, "Part 9"), Some(Greater));
+    }
+    #[test]
+    fn letters_that_went_nowhere_are_known() {
+        let sent: Vec<char> = "Rosa Li".chars().collect();
+        assert_eq!(arrived("Rosa Li", &sent), Some(7));
+        assert_eq!(arrived("so Rosa L", &sent), Some(6));
+        assert_eq!(arrived("Rosa", &sent), Some(4));
+        assert_eq!(arrived("Ros", &sent), None);
+        assert_eq!((arrived("", &sent[..1]), arrived("old text", &sent[..1])), (Some(0), None));
     }
     #[test]
     fn a_whole_name_counts_before_a_part() {

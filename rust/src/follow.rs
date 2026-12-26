@@ -131,8 +131,14 @@ fn travel_ms(d: f64) -> f64 { if d < 4.0 { 0.0 } else { (140.0 + 85.0 * (d / 50.
 /// Slow at both ends, so that the eye sees it leave and arrive. `t` from 0 to 1.
 pub fn eased(t: f64) -> f64 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
+/// Where the pointer was last sent to.
+static AIM: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
+pub fn aim() -> Option<(i32, i32)> { *AIM.lock().unwrap_or_else(|e| e.into_inner()) }
+
 /// Takes the pointer to a point. When the person moves the mouse meanwhile it is theirs, and nothing more is sent.
 pub fn glide(s: &X, w: u32, px: i32, py: i32) -> R<()> {
+    *AIM.lock().unwrap_or_else(|e| e.into_inner()) = Some((px, py));
+    if crate::turn::theirs() { return Err(crate::turn::fail()) }
     let from = s.pointer_at();
     let Some((x, y)) = from.filter(|_| calm()) else { return s.pointer(px, py) };
     // over an open menu the straight way would cross other entries, which open their own menu and close this one
@@ -161,7 +167,9 @@ fn line(s: &X, from: (i32, i32), to: (i32, i32), room: Option<Rect>) -> R<()> {
         // a busy computer gets fewer places, not a slower pointer
         if now > due + each && i + 1 < points.len() { continue }
         if now < due { std::thread::sleep(std::time::Duration::from_secs_f64((due - now) / 1000.0)) }
+        if crate::turn::theirs() { return Err(crate::turn::fail()) }
         if let Some(now) = s.pointer_at().filter(|p| (p.0 - sent.0).abs() > 3 || (p.1 - sent.1).abs() > 3) {
+            if crate::turn::theirs_soon() { return Err(crate::turn::fail()) }
             return Err(Fail::new("POINTER_MOVED", format!("the mouse was moved while the pointer was on its way to {},{}; it is at {},{} now", to.0, to.1, now.0, now.1))
                 .next("the person is probably using the mouse: wait, or ask them").next("nothing was pressed at the end of the way"));
         }
@@ -179,8 +187,10 @@ pub fn carry(s: &X, from: (i32, i32), to: (i32, i32)) -> R<()> {
     let mut sent = from;
     for i in 1..=steps {
         sleep(if calm() { 20 } else { 30 });
+        if crate::turn::theirs() { return Err(crate::turn::fail()) }
         if calm() && s.pointer_at().is_some_and(|p| (p.0 - sent.0).abs() > 3 || (p.1 - sent.1).abs() > 3) {
-            return Err(Fail::new("POINTER_MOVED", "the mouse was moved during the drag, so the button was let go where it is").next("the person is probably using the mouse: wait, or ask them").next("look with `shot`: something may have been dropped there"));
+            if crate::turn::theirs_soon() { return Err(crate::turn::fail()) }
+            return Err(Fail::new("POINTER_MOVED", "the mouse was moved during the drag, so what was dragged was put back where it was taken").next("the person is probably using the mouse: wait, or ask them").next("look with `shot` before you drag again"));
         }
         let t = f64::from(i) / f64::from(steps);
         let e = if calm() { eased(t) } else { t };

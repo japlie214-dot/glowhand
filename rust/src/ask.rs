@@ -89,6 +89,8 @@ pub fn idle(s: &X) -> Option<Duration> {
 
 /// The file that says which command is waiting for the person, so that its time limit does not run meanwhile.
 const ASKING: &str = "asking";
+/// Whether a question is on the screen now.
+pub fn open() -> bool { glow::dir().join(ASKING).exists() }
 /// Whether a command of this process group is showing a question.
 pub fn waiting_in(group: i32) -> bool {
     std::fs::read_to_string(glow::dir().join(ASKING)).ok().and_then(|p| p.trim().parse::<i32>().ok()).is_some_and(|p| p > 0 && unsafe { libc::getpgid(p) } == group)

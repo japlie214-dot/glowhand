@@ -1,0 +1,340 @@
+//! What the person beside the agent sees of its work: a name tag that goes with the pointer and says what it does, as in a document that
+//! two write in at once, and a card with what was done, what is done now and what comes next. While the person has the mouse, a pointer of the agent's own
+//! holds its place. All of it lets clicks through, and none of it is in the agent's pictures.
+use crate::error::{x, R};
+use crate::glow::{self, dir, TITLE};
+use crate::mark::{self, Words};
+use crate::x::{Rect, X};
+use std::time::Duration;
+use x11rb::connection::Connection;
+use x11rb::protocol::shape::{self, ConnectionExt as _};
+use x11rb::protocol::xproto::*;
+use x11rb::wrapper::ConnectionExt as _;
+
+type Colour = [u8; 3];
+const GROUND: Colour = [27, 29, 33];
+const BLUE: Colour = [24, 104, 200];
+const AMBER: Colour = [168, 92, 12];
+const GREY: Colour = [84, 90, 100];
+const WHITE: Colour = [250, 250, 250];
+const PALE: Colour = [160, 166, 176];
+const BRIGHT: Colour = [122, 190, 255];
+
+/// A picture with see-through parts, as the compositor wants it: BGRA, colours already dimmed by how see-through they are.
+pub struct Sheet { pub w: i32, pub h: i32, px: Vec<u8> }
+impl Sheet {
+    fn new(w: i32, h: i32) -> Sheet { Sheet { w: w.max(1), h: h.max(1), px: vec![0; (w.max(1) * h.max(1) * 4) as usize] } }
+    fn blend(&mut self, x: i32, y: i32, c: Colour, a: f64) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h || a <= 0.0 { return }
+        let i = ((y * self.w + x) * 4) as usize;
+        for (n, v) in [c[2], c[1], c[0], 255].into_iter().enumerate() { let p = &mut self.px[i + n]; *p = (f64::from(*p) * (1.0 - a) + f64::from(v) * a).round() as u8; }
+    }
+    /// A box with round corners, each with its own: top left, top right, bottom left, bottom right.
+    fn plate(&mut self, r: &Rect, corners: [i32; 4], c: Colour, a: f64) {
+        for y in r.y.max(0)..(r.y + r.h).min(self.h) { for x in r.x.max(0)..(r.x + r.w).min(self.w) {
+            let (left, top) = (2 * (x - r.x) < r.w, 2 * (y - r.y) < r.h);
+            let k = f64::from(corners[match (top, left) { (true, true) => 0, (true, false) => 1, (false, true) => 2, _ => 3 }].clamp(0, r.w.min(r.h) / 2));
+            let from = |v: i32, start: i32, size: i32| { let v = f64::from(v - start) + 0.5; (k - v).max(v - (f64::from(size) - k)).max(0.0) };
+            self.blend(x, y, c, a * (k + 0.5 - from(x, r.x, r.w).hypot(from(y, r.y, r.h))).clamp(0.0, 1.0));
+        } }
+    }
+    fn words(&mut self, t: &Words, x: i32, y: i32) {
+        for row in 0..t.h { for col in 0..t.w {
+            let (tx, ty, i) = (x + col, y + row, ((row * t.w + col) * 4) as usize);
+            if tx >= 0 && ty >= 0 && tx < self.w && ty < self.h { let o = ((ty * self.w + tx) * 4) as usize; self.px[o..o + 4].copy_from_slice(&t.px[i..i + 4]); }
+        } }
+    }
+    /// A filled shape with smooth edges, its corners given in dots.
+    fn shape(&mut self, p: &[(f64, f64)], c: Colour) {
+        let inside = |x: f64, y: f64| { let mut odd = false; for i in 0..p.len() { let (a, b) = (p[i], p[(i + 1) % p.len()]); if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 { odd = !odd } } odd };
+        for y in 0..self.h { for x in 0..self.w {
+            let n = (0..16).filter(|k| inside(f64::from(x) + f64::from(k % 4) / 4.0 + 0.125, f64::from(y) + f64::from(k / 4) / 4.0 + 0.125)).count();
+            self.blend(x, y, c, n as f64 / 16.0);
+        } }
+    }
+}
+
+/// The size of the letters on this monitor.
+pub fn em(monitor: &Rect) -> i32 { (monitor.w / 110).min(monitor.h / 66).clamp(12, 30) }
+
+/// The agent's own pointer: an arrow in its colour with a light edge.
+fn arrow(em: i32) -> Sheet {
+    let k = f64::from(em) * 1.5 / 20.0;
+    let form: [(f64, f64); 7] = [(0.0, 0.0), (0.0, 17.2), (4.1, 13.4), (7.0, 20.0), (9.9, 18.8), (7.1, 12.3), (12.6, 12.3)];
+    let at = |grow: f64| form.iter().map(|p| ((p.0 + (p.0 - 4.5).signum() * grow + 2.0) * k, (p.1 + (p.1 - 9.0).signum() * grow + 2.0) * k)).collect::<Vec<_>>();
+    let mut s = Sheet::new((17.0 * k) as i32, (25.0 * k) as i32);
+    s.shape(&at(1.2), WHITE);
+    s.shape(&at(0.0), BLUE);
+    s
+}
+
+/// The tag beside the pointer.
+fn tag(text: &str, em: i32, ground: Colour) -> R<Sheet> {
+    let t = mark::words(text, f64::from(em), 26 * em, false, ground, WHITE)?;
+    let (px, py) = (em * 3 / 5, em * 3 / 10);
+    let mut s = Sheet::new(t.w + 2 * px, t.h + 2 * py);
+    let round = em * 3 / 5;
+    s.plate(&Rect { x: 0, y: 0, w: s.w, h: s.h }, [em / 8, round, round, round], ground, 1.0);
+    s.words(&t, px, py);
+    Ok(s)
+}
+
+/// The sign at the top of the screen, for what concerns the person: whose turn it is, and what is about to happen. Its size and its pixels.
+pub fn banner(text: &str, monitor_w: i32, theirs: bool, bar: i32) -> R<(u16, u16, Vec<u8>)> {
+    let em = (monitor_w / 96).clamp(13, 34);
+    // as high as the bar of the desktop, where it has room there and still can be read
+    let slim = theirs && (24..=em * 5 / 2).contains(&bar);
+    let em = if slim { em.min(bar * 11 / 20) } else { em };
+    let (ground, rim) = if theirs { (GROUND, [70, 78, 92]) } else { (BLUE, [90, 160, 240]) };
+    // the first sentence is the message, the rest explains it
+    let (head, rest) = text.split_once(". ").map_or((text, ""), |(h, r)| (h, r));
+    let a = mark::words(head, f64::from(em) * 1.05, monitor_w * 3 / 5, true, ground, WHITE)?;
+    let b = if rest.is_empty() { None } else { Some(mark::words(&line(rest), f64::from(em) * 0.95, monitor_w * 3 / 5, false, ground, if theirs { PALE } else { [214, 230, 250] })?) };
+    let (px, py, gap) = (em * 6 / 5, if slim { em / 8 } else { em * 3 / 5 }, em * 4 / 5);
+    let w = a.w + b.as_ref().map_or(0, |b| b.w + gap) + 2 * px;
+    let h = a.h.max(b.as_ref().map_or(0, |b| b.h)) + 2 * py;
+    let mut s = Sheet::new(w, h);
+    let line_w = (em / 14).max(1);
+    s.plate(&Rect { x: 0, y: 0, w, h }, [h / 2; 4], rim, 1.0);
+    s.plate(&Rect { x: line_w, y: line_w, w: w - 2 * line_w, h: h - 2 * line_w }, [h / 2; 4], ground, 1.0);
+    s.words(&a, px, (h - a.h) / 2);
+    if let Some(b) = &b { s.words(b, px + a.w + gap, (h - b.h) / 2) }
+    Ok((w as u16, h as u16, s.px))
+}
+
+/// What the card tells.
+#[derive(Default, Clone, PartialEq, Debug)]
+pub struct Work { pub job: String, pub done: Vec<(bool, String)>, pub now: String, pub next: Vec<String> }
+/// So many of the steps before are shown.
+const SHOWN: usize = 3;
+impl Work {
+    fn file() -> std::path::PathBuf { dir().join("work") }
+    pub fn read() -> Work { std::fs::read_to_string(Work::file()).map(|t| Work::from(&t)).unwrap_or_default() }
+    fn from(t: &str) -> Work {
+        let mut w = Work::default();
+        for (kind, text) in t.lines().filter_map(|l| l.split_once('\t')) { let text = text.to_string(); match kind {
+            "job" => w.job = text, "done" => w.done.push((true, text)), "not" => w.done.push((false, text)), "now" => w.now = text, "next" => w.next.push(text), _ => {} } }
+        w
+    }
+    fn text(&self) -> String {
+        let mut t = format!("job\t{}\n", self.job);
+        for (well, d) in &self.done { t += &format!("{}\t{d}\n", if *well { "done" } else { "not" }) }
+        t += &format!("now\t{}\n", self.now);
+        for n in &self.next { t += &format!("next\t{n}\n") }
+        t
+    }
+    pub fn write(&self) { let _ = std::fs::create_dir_all(dir()); let tmp = dir().join(format!("work.{}", std::process::id())); if std::fs::write(&tmp, self.text()).is_ok() { let _ = std::fs::rename(tmp, Work::file()); } }
+    pub fn forget() { let _ = std::fs::remove_file(Work::file()); }
+    fn is_empty(&self) -> bool { self.job.is_empty() && self.now.is_empty() && self.done.is_empty() && self.next.is_empty() }
+}
+/// One line, not too long, for the person to read.
+pub fn line(t: &str) -> String {
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = t.trim_end_matches('.');
+    let short: String = t.chars().filter(|c| !c.is_control()).take(90).collect();
+    let mut c = short.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() + if t.chars().count() > 90 { "…" } else { "" }
+}
+
+fn card(k: &Work, em: i32, hint: &str) -> R<Sheet> {
+    let (pad, wrap, small) = (em, 21 * em, f64::from(em) * 0.8);
+    let size = f64::from(em) * 0.92;
+    // what stands before a line, the line, and the room above it
+    let mut rows: Vec<(&str, Colour, Words, i32)> = vec![];
+    let w = |t: &str, size: f64, bold: bool, ink: Colour| mark::words(t, size, wrap, bold, GROUND, ink);
+    if !k.job.is_empty() { rows.push(("", WHITE, w(&k.job, size, true, WHITE)?, 0)); }
+    for (well, d) in k.done.iter().skip(k.done.len().saturating_sub(SHOWN)) { rows.push((if *well { "tick" } else { "cross" }, PALE, w(d, size, false, PALE)?, em / 3)); }
+    if !k.now.is_empty() { rows.push(("now", BRIGHT, w(&k.now, size, true, WHITE)?, em / 3)); }
+    for n in &k.next { rows.push(("next", PALE, w(n, size, false, PALE)?, em / 3)); }
+    rows.push(("", PALE, w(hint, small, false, PALE)?, em * 2 / 3));
+    let lead = em * 3 / 2;
+    let left = |mark: &str| if mark.is_empty() { 0 } else { lead };
+    let wide = rows.iter().map(|r| r.2.w + left(r.0)).max().unwrap_or(1).max(15 * em);
+    let high: i32 = rows.iter().map(|r| r.2.h + r.3).sum();
+    let mut s = Sheet::new(wide + 2 * pad, high + 2 * pad * 4 / 5);
+    let (all, round) = (Rect { x: 0, y: 0, w: s.w, h: s.h }, em * 3 / 4);
+    s.plate(&all, [round; 4], [70, 78, 92], 1.0);
+    let rim = (em / 16).max(1);
+    s.plate(&Rect { x: rim, y: rim, w: all.w - 2 * rim, h: all.h - 2 * rim }, [round - rim; 4], GROUND, 1.0);
+    let mut y = pad * 4 / 5;
+    for (mark, ink, t, above) in &rows {
+        y += above;
+        let (mx, my, e) = (f64::from(pad), f64::from(y) + size * 0.22, size);
+        let thick = e * 0.13;
+        let stroke = |a: (f64, f64), b: (f64, f64)| { let (dx, dy) = (b.0 - a.0, b.1 - a.1); let l = dx.hypot(dy).max(0.01); let (nx, ny) = (-dy / l * thick / 2.0, dx / l * thick / 2.0);
+            [(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)] };
+        match *mark {
+            "tick" => for p in [stroke((mx + e * 0.05, my + e * 0.42), (mx + e * 0.3, my + e * 0.68)), stroke((mx + e * 0.26, my + e * 0.68), (mx + e * 0.72, my + e * 0.12))] { s.shape(&p, BRIGHT) },
+            "cross" => for p in [stroke((mx + e * 0.12, my + e * 0.16), (mx + e * 0.6, my + e * 0.64)), stroke((mx + e * 0.6, my + e * 0.16), (mx + e * 0.12, my + e * 0.64))] { s.shape(&p, [232, 160, 84]) },
+            "now" => s.shape(&[(mx + e * 0.1, my), (mx + e * 0.68, my + e * 0.4), (mx + e * 0.1, my + e * 0.8)], *ink),
+            "next" => { let d = (e * 0.5) as i32; let r = Rect { x: pad + (e * 0.12) as i32, y: my as i32 + (e * 0.15) as i32, w: d, h: d }; let t = (thick as i32).max(1); s.plate(&r, [d; 4], *ink, 1.0); s.plate(&Rect { x: r.x + t, y: r.y + t, w: d - 2 * t, h: d - 2 * t }, [d; 4], GROUND, 1.0); }
+            _ => {}
+        }
+        s.words(t, pad + left(mark), y);
+        y += t.h;
+    }
+    Ok(s)
+}
+
+/// What is needed to put a picture on the screen as a window.
+pub struct Kit<'a> { pub s: &'a X, pub depth: u8, pub visual: u32, pub cmap: u32, pub gc: Gcontext, pub composited: bool }
+
+/// One such window: it is drawn anew only when it shows something else.
+#[derive(Default)]
+struct Plate { win: Option<Window>, shows: String, at: (i32, i32), size: (i32, i32) }
+impl Plate {
+    fn put(&mut self, k: &Kit, shows: String, make: impl FnOnce() -> R<Sheet>, place: impl FnOnce(i32, i32) -> (i32, i32)) -> R<()> {
+        let c = &k.s.c;
+        if self.win.is_none() || self.shows != shows {
+            let doing = "drawing a sign";
+            let sheet = make()?;
+            let at = place(sheet.w, sheet.h);
+            let win = x(c.generate_id(), doing)?;
+            let pix = x(c.generate_id(), doing)?;
+            x(c.create_pixmap(k.depth, pix, k.s.root, sheet.w as u16, sheet.h as u16), doing)?;
+            // a request holds only so much: a few rows at a time
+            let rows = ((200_000 / (sheet.w * 4)).max(1)) as usize;
+            for (n, part) in sheet.px.chunks(rows * sheet.w as usize * 4).enumerate() {
+                x(c.put_image(ImageFormat::Z_PIXMAP, pix, k.gc, sheet.w as u16, (part.len() / (sheet.w as usize * 4)) as u16, 0, (n * rows) as i16, 0, k.depth, part), doing)?;
+            }
+            let aux = CreateWindowAux::new().override_redirect(1).border_pixel(0).colormap(k.cmap).background_pixmap(pix);
+            x(c.create_window(k.depth, win, k.s.root, at.0 as i16, at.1 as i16, sheet.w as u16, sheet.h as u16, 0, WindowClass::INPUT_OUTPUT, k.visual, &aux), doing)?;
+            x(c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, TITLE.as_bytes()), doing)?;
+            x(c.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, &[]), doing)?;
+            if !k.composited {
+                // without a compositor nothing is see-through, so what is outside the shape is cut away
+                let spans: Vec<Rectangle> = (0..sheet.h).filter_map(|y| { let row = &sheet.px[(y * sheet.w * 4) as usize..((y + 1) * sheet.w * 4) as usize]; let on = |x: &i32| row[(x * 4 + 3) as usize] > 127; let a = (0..sheet.w).find(on)?; let b = (0..sheet.w).rev().find(on)?; Some(Rectangle { x: a as i16, y: y as i16, width: (b - a + 1) as u16, height: 1 }) }).collect();
+                x(c.shape_rectangles(shape::SO::SET, shape::SK::BOUNDING, ClipOrdering::UNSORTED, win, 0, 0, &spans), doing)?;
+            }
+            let _ = c.free_pixmap(pix);
+            // the new one stands before the old one goes, so that nothing flickers
+            x(c.map_window(win), doing)?;
+            if let Some(old) = self.win.replace(win) { let _ = c.destroy_window(old); }
+            (self.shows, self.at, self.size) = (shows, at, (sheet.w, sheet.h));
+        } else {
+            let at = place(self.size.0, self.size.1);
+            if at != self.at { if let Some(w) = self.win { let _ = c.configure_window(w, &ConfigureWindowAux::new().x(at.0).y(at.1)); } self.at = at; }
+        }
+        Ok(())
+    }
+    fn raise(&self, k: &Kit) { if let Some(w) = self.win { let _ = k.s.c.map_window(w); let _ = k.s.c.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE)); } }
+    fn gone(&mut self, k: &Kit) { if let Some(w) = self.win.take() { let _ = k.s.c.destroy_window(w); } }
+}
+
+/// How things stand, as the glow sees it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Turn { Agent, Theirs(Duration), Nobody }
+
+/// What the agent does, in words for the person. `doing` is what the command calls itself.
+pub fn words(doing: &str, field: &str, for_s: u64) -> String {
+    let quoted = |t: &str| t.trim().trim_matches('"').to_string();
+    let (verb, rest) = doing.split_once(' ').unwrap_or((doing, ""));
+    match verb {
+        "click" | "press" if rest.starts_with('"') => format!("Pressing “{}”", quoted(rest)),
+        "click" => "Pressing here".into(),
+        "press" => format!("Pressing {rest}"),
+        "hover" => if rest.starts_with('"') { format!("Pointing at “{}”", quoted(rest)) } else { "Pointing here".into() },
+        "set" => format!("Setting “{}”", quoted(rest)),
+        "typing" | "pasting" if rest.ends_with("character") || rest.ends_with("characters") => { let v = if verb == "typing" { "Typing" } else { "Pasting" }; if field.is_empty() { v.into() } else { format!("{v} into “{field}”") } }
+        "open" => format!("Opening {rest}"),
+        "scroll" => "Scrolling".into(), "drag" => "Dragging".into(), "focus" => "Going to a window".into(), "close" => "Closing a window".into(),
+        "maximize" | "unmaximize" | "fullscreen" | "minimize" | "tile" | "move" => "Arranging a window".into(),
+        "waiting" => { let t = line(doing); if for_s >= 2 { format!("{t}  ·  {for_s} s") } else { t } }
+        _ => line(doing),
+    }
+}
+
+#[derive(Default)]
+pub struct Signs { tag: Plate, arrow: Plate, card: Plate, corner: Option<(u32, usize)>, held: Option<(i32, i32)> }
+impl Signs {
+    /// All of it, as it should be now. Called a few times a second, and more often while the pointer moves.
+    pub fn show(&mut self, k: &Kit, turn: Turn, monitor: &Rect, hint: &str) {
+        let em = em(monitor);
+        let work = Work::read();
+        if turn == Turn::Nobody { self.gone(k); return }
+        if work.is_empty() { self.card.gone(k) } else {
+            let corner = self.corner(k, monitor);
+            let _ = self.card.put(k, work.text() + hint, || card(&work, em, hint), |w, h| {
+                let (v, gap) = (k.s.workarea(), em * 3 / 2);
+                let (l, r) = (v.x.max(monitor.x) + gap, (v.x + v.w).min(monitor.x + monitor.w) - gap - w);
+                let (t, b) = (v.y.max(monitor.y) + gap, (v.y + v.h).min(monitor.y + monitor.h) - gap - h);
+                [(r, b), (l, b), (r, t), (l, t)][corner]
+            });
+            self.card.raise(k);
+        }
+        let read = |n: &str| std::fs::read_to_string(dir().join(n)).unwrap_or_default();
+        let age = |n: &str| std::fs::metadata(dir().join(n)).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
+        let (doing, why) = (read("doing"), read("why"));
+        let busy = match (age("doing"), age("idle")) { (Some(d), Some(i)) => d < i, (Some(_), None) => true, _ => false };
+        let (text, ground) = match turn {
+            Turn::Theirs(_) => ("I wait here".to_string(), GREY),
+            _ if !why.is_empty() => (why, AMBER),
+            // between two commands the agent reads what came of the last one, and decides
+            _ if !busy && age("idle").is_some_and(|i| i.as_millis() > 900) || doing == glow::IN_CONTROL => ("Thinking".to_string(), BLUE),
+            _ => (words(&doing, &read("field"), age("doing").map_or(0, |a| a.as_secs())), BLUE),
+        };
+        let Some(pointer) = k.s.pointer_at() else { return };
+        // in their turn the agent's pointer stays where it was, and shows that it has a place to come back to
+        let at = match turn { Turn::Theirs(_) => *self.held.get_or_insert(self.last(pointer, em)), _ => { self.held = None; pointer } };
+        if matches!(turn, Turn::Theirs(_)) {
+            let _ = self.arrow.put(k, format!("{em}"), || Ok(arrow(em)), |_, _| (at.0 - em / 7, at.1 - em / 7));
+            self.arrow.raise(k);
+        } else { self.arrow.gone(k) }
+        let _ = self.tag.put(k, format!("{text}{ground:?}"), || tag(&text, em, ground), |w, h| beside(at, w, h, monitor, em));
+        self.tag.raise(k);
+    }
+    /// Only the tag goes along with the pointer.
+    pub fn follow(&mut self, k: &Kit, monitor: &Rect) {
+        if self.held.is_some() || self.tag.win.is_none() { return }
+        let Some(p) = k.s.pointer_at() else { return };
+        let to = beside(p, self.tag.size.0, self.tag.size.1, monitor, em(monitor));
+        if to != self.tag.at { if let Some(w) = self.tag.win { let _ = k.s.c.configure_window(w, &ConfigureWindowAux::new().x(to.0).y(to.1)); let _ = k.s.c.flush(); } self.tag.at = to; }
+    }
+    /// Where the agent's pointer was when the person took it: the tag was still beside it.
+    fn last(&self, now: (i32, i32), em: i32) -> (i32, i32) { if self.tag.win.is_some() { (self.tag.at.0 - em, self.tag.at.1 - em * 5 / 4) } else { now } }
+    pub fn gone(&mut self, k: &Kit) { self.tag.gone(k); self.arrow.gone(k); self.card.gone(k); self.held = None; }
+    /// The corner that covers least of the window that is worked in. It stays there until another window comes to the front.
+    fn corner(&mut self, k: &Kit, m: &Rect) -> usize {
+        let front = k.s.active();
+        if let Some((_, c)) = self.corner.filter(|c| c.0 == front) { return c }
+        let Ok(g) = k.s.geometry(front) else { return self.corner.map_or(0, |c| c.1) };
+        let (w, h) = if self.card.win.is_some() { self.card.size } else { (m.w / 5, m.h / 5) };
+        let over = |x: i32, y: i32| i64::from(((x + w).min(g.x + g.w) - x.max(g.x)).max(0)) * i64::from(((y + h).min(g.y + g.h) - y.max(g.y)).max(0));
+        let (r, b) = (m.x + m.w - w, m.y + m.h - h);
+        let at = [(r, b), (m.x, b), (r, m.y), (m.x, m.y)];
+        let was = self.corner.map(|c| c.1);
+        // the one it is in already, as long as another is not clearly better
+        let best = (0..4).min_by_key(|i| (over(at[*i].0, at[*i].1), Some(*i) != was, *i)).unwrap_or(0);
+        self.corner = Some((front, best));
+        best
+    }
+}
+/// Below the pointer and a little to its right; on the other side where the screen ends.
+fn beside(p: (i32, i32), w: i32, h: i32, m: &Rect, em: i32) -> (i32, i32) {
+    // clear of the spot itself: what is pressed there, and its ripple, stay in sight
+    let (x, y) = (p.0 + em * 8 / 5, p.1 + em * 8 / 5);
+    (if x + w > m.x + m.w { (p.0 - em / 2 - w).max(m.x) } else { x }, if y + h > m.y + m.h { (p.1 - em / 2 - h).max(m.y) } else { y })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn it_says_what_is_done_in_plain_words() {
+        for (doing, field, says) in [("click \"Save\"", "", "Pressing “Save”"), ("press ctrl+s", "", "Pressing ctrl+s"), ("typing 9 characters", "Name", "Typing into “Name”"), ("typing 1 character", "", "Typing"),
+            ("click at 4,5", "", "Pressing here"), ("open mousepad", "", "Opening mousepad"), ("filling in a form", "", "Filling in a form")] { assert_eq!(words(doing, field, 0), says) }
+        assert_eq!(words("waiting for “Done”", "", 7), "Waiting for “Done”  ·  7 s");
+    }
+    #[test]
+    fn the_work_reads_back() {
+        let w = Work { job: "Order pots".into(), done: vec![(true, "Open the shop".into()), (false, "Find the form".into())], now: "Fill it in".into(), next: vec!["Review it".into()] };
+        assert_eq!(Work::from(&w.text()), w);
+    }
+    #[test]
+    fn a_line_is_one_line() { assert_eq!(line("  open the\nshop. "), "Open the shop"); assert_eq!(line(&"x".repeat(200)).chars().count(), 91); }
+    #[test]
+    fn the_tag_stays_on_the_screen() {
+        let m = Rect { x: 0, y: 0, w: 1000, h: 800 };
+        for p in [(0, 0), (999, 799), (500, 790), (990, 10)] { let (x, y) = beside(p, 200, 30, &m, 16); assert!(x >= 0 && y >= 0 && x + 200 <= 1000 && y + 30 <= 800 && !(Rect { x, y, w: 200, h: 30 }).has(p.0, p.1), "{p:?} {x},{y}") }
+    }
+}
