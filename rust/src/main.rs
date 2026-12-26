@@ -658,7 +658,7 @@ fn compact(s: &X, w: u32, a: &Args, ax: &A11y, nodes: &[a11y::Node], want: Optio
     let (mut lines, mut prints): (Vec<String>, Vec<u64>) = (vec![], vec![]);
     for (k, (i, short, label, cx, cy)) in all.iter().enumerate() {
         let n = &nodes[*i];
-        let text = if matches!(*short, "input" | "password") { ax.text(n) } else { String::new() };
+        let text = match *short { "input" | "password" => ax.text(n), "spin" | "slider" | "combo" => noticed::holds(ax, n).unwrap_or_default(), _ => String::new() };
         if let Some(m) = &want { if !format!("{label} {text}").to_lowercase().contains(m) { continue } }
         if shown == max { more += 1; continue }
         let mut line = format!("{short} {:?} {cx},{cy}", brief::name(label, 50));

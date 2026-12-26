@@ -18,7 +18,7 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     // before the first is written: a form is not left half done for a field that was never to be filled in
     for (name, _) in &all { refuse_name(s, w, name)? }
     // what the person has just put into one of these fields stays there
-    let mut kept: Vec<&str> = vec![];
+    let (mut kept, began): (Vec<&str>, _) = (vec![], std::time::SystemTime::now());
     for (name, value) in &all {
         if crate::noticed::theirs(name).is_some_and(|t| t != *value) { kept.push(name); continue }
         crate::noticed::writing(name);
@@ -38,6 +38,7 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
         done.push(format!("{name:?}"));
     }
     // also one that was written already, and changed by them after that
+    if crate::turn::waited() != waited { crate::noticed::after(s, w, &all.iter().filter(|f| !kept.contains(&f.0)).copied().collect::<Vec<_>>(), began) }
     for (name, value) in &all { if !kept.contains(name) && crate::noticed::theirs(name).is_some_and(|t| t != *value) { kept.push(name) } }
     let all: Vec<(&str, &str)> = all.into_iter().filter(|f| !kept.contains(&f.0)).collect();
     // the person was here meanwhile: a field that got only a part of its text, and nothing of theirs, is written once more
@@ -55,7 +56,8 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
         let by = if access(s, w).is_ok_and(|(_, n)| n.iter().any(|n| n.name.trim().eq_ignore_ascii_case(p.trim()))) { "match" } else { "seen" };
         dispatch(&command("click", w, &[(by, p)]))?;
     }
-    for k in &kept { println!("KEPT {k:?} as the person has just set it; {:?} was not written", all_given.iter().find(|f| f.0 == *k).map_or("", |f| f.1)) }
+    crate::noticed::kept(&kept);
+    for k in &kept { println!("KEPT {k:?} as the person has just set it{}; {:?} was not written", crate::noticed::theirs(k).map_or(String::new(), |t| format!(", {:?}", brief::text(&t, 40, None))), all_given.iter().find(|f| f.0 == *k).map_or("", |f| f.1)) }
     // only what was read back counts as filled
     let (sure, clicked) = (all.len() - unsure.len(), press.map(|p| format!(", then clicked {p:?}")).unwrap_or_default());
     if sure > 0 { println!("FILLED {sure} field{}{}", if sure == 1 { "" } else { "s" }, if unsure.is_empty() { &clicked } else { "" }) }

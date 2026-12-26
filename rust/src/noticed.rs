@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 const WANTED: &str = "fields.want";
+/// So long a field that is out of sight is waited for.
+const COVERED_MS: u128 = 300_000;
 /// More than this many at once is a page that changed, not a hand.
 const MOST: usize = 6;
 fn file(w: u32) -> std::path::PathBuf { dir().join(format!("fields-{w}")) }
@@ -17,16 +19,18 @@ fn number(t: impl Hash) -> u64 { let mut h = std::collections::hash_map::Default
 /// A field that a hand can change: which one, its name, what it holds, and whether the cursor is in it.
 struct Field { key: u64, name: String, holds: String, used: bool, ticks: bool, rect: (i32, i32, i32, i32) }
 /// What a field holds, in a word: on or off, a number, its text. None where the app does not say.
-fn holds(ax: &A11y, n: &Node) -> Option<String> {
+pub fn holds(ax: &A11y, n: &Node) -> Option<String> {
     let t = match kind_of(&n.role)? {
         "check" | "toggle" | "radio" => if ax.has_state(n.obj, a11y::CHECKED) { "on".to_string() } else { "off".into() },
-        "slider" | "spin" => format!("{}", (ax.number(n) * 100.0).round() / 100.0),
+        // an empty number field reports 0 as its number: its letters say that it is empty
+        "spin" if ax.number(n) == 0.0 && ax.field_text(n.obj).is_some_and(|t| t.trim().is_empty()) => String::new(),
+        "slider" | "spin" => { let v = ax.number(n); if v.is_nan() { return None } format!("{}", (v * 100.0).round() / 100.0) }
         "combo" => ax.text(n),
         "input" if ax.has_state(n.obj, a11y::EDITABLE) => ax.field_text(n.obj)?,
         _ => return None,
     };
     let t = t.trim_matches(|c: char| c.is_whitespace() || c == '\u{fffc}').to_string();
-    (!t.is_empty() || kind_of(&n.role) == Some("input")).then_some(t)
+    (!t.is_empty() || matches!(kind_of(&n.role), Some("input" | "spin"))).then_some(t)
 }
 fn fields(s: &X, w: u32) -> Vec<Field> {
     quietly(|| {
@@ -74,17 +78,42 @@ fn add(now: Vec<Field>, w: u32, since: std::time::SystemTime, was: impl Fn(&Fiel
     if named { card.write() }
 }
 
+/// Fields that are out of sight for now, as an offer lies over the page: `key number since` in each line. They are looked at again when they are back.
+fn covered(w: u32) -> std::path::PathBuf { dir().join(format!("fields-{w}-covered")) }
+fn millis(t: std::time::SystemTime) -> u128 { t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) }
+/// These were there with these values; those that are not among the fields of now are kept. What has come back is compared, by what the person did meanwhile:
+/// another page may have a field of the same name.
+fn back(s: &X, w: u32, now: &[Field], gone: Vec<(u64, u64)>, since: std::time::SystemTime) {
+    let old = std::fs::read_to_string(covered(w)).unwrap_or_default();
+    let mut all: Vec<(u64, u64, u128)> = old.lines().filter_map(|l| { let mut n = l.split(' '); Some((n.next()?.parse().ok()?, n.next()?.parse().ok()?, n.next()?.parse().ok()?)) }).collect();
+    for (k, v) in gone { if !all.iter().any(|a| a.0 == k) { all.push((k, v, millis(since))) } }
+    if all.is_empty() { return }
+    let late = millis(std::time::SystemTime::now()).saturating_sub(COVERED_MS);
+    let (here, away): (Vec<_>, Vec<_>) = all.into_iter().filter(|a| a.2 > late).partition(|a| now.iter().any(|f| f.key == a.0));
+    if let Some(first) = here.iter().map(|a| a.2).min() {
+        let first = std::time::UNIX_EPOCH + std::time::Duration::from_millis(first as u64);
+        let hands = turn::hands(w, first);
+        let theirs: Vec<Field> = fields(s, w).into_iter().filter(|f| here.iter().any(|a| a.0 == f.key && a.1 != number(&f.holds)) && whose(f, None, &hands) == Whose::Theirs).collect();
+        add(theirs, w, first, |_| Some(None));
+    }
+    let text = away.iter().map(|a| format!("{} {} {}\n", a.0, a.1, a.2)).collect::<String>();
+    if text.is_empty() { let _ = std::fs::remove_file(covered(w)); } else { let _ = crate::tasks::write_private(&covered(w), &text); }
+}
+
 /// Before the agent does something in this window.
 pub fn begin(s: &X, w: u32) {
     if crate::place::is_busy() || crate::screen::private() { return }
     WINDOW.store(w, Ordering::Relaxed);
+    still(s, w);
     let _ = std::fs::remove_file(dir().join(WANTED));
     let (was, since) = (std::fs::read_to_string(file(w)), std::fs::metadata(file(w)).and_then(|m| m.modified()));
     let _ = std::fs::remove_file(file(w));
-    let (Ok(was), Ok(since)) = (was, since) else { return };
-    if !turn::used_since(w, since) { return }
+    let (Ok(was), Ok(since)) = (was, since) else { if covered(w).exists() { back(s, w, &fields(s, w), vec![], std::time::SystemTime::now()) } return };
+    if !turn::used_since(w, since) && !covered(w).exists() { return }
     let was: std::collections::HashMap<u64, u64> = was.lines().filter_map(|l| { let (a, b) = l.split_once(' ')?; Some((a.parse().ok()?, b.parse().ok()?)) }).collect();
-    add(fields(s, w), w, since, |f| was.get(&f.key).is_some_and(|v| *v != number(&f.holds)).then_some(None));
+    let now = fields(s, w);
+    back(s, w, &now, was.iter().filter(|b| !now.iter().any(|f| f.key == *b.0)).map(|b| (*b.0, *b.1)).collect(), since);
+    if turn::used_since(w, since) { add(now, w, since, |f| was.get(&f.key).is_some_and(|v| *v != number(&f.holds)).then_some(None)); }
 }
 
 /// Which fields there are and what they hold, as this command begins to wait for the person. The one it writes in looks after itself.
@@ -103,12 +132,40 @@ pub fn look() -> Option<Look> {
 pub fn compare(l: Option<Look>) {
     let Some(Look(s, w, was, since)) = l else { return };
     if was.is_empty() || !s.windows().contains(&w) { return }
-    add(fields(&s, w), w, since, |f| was.iter().find(|b| b.key == f.key && b.holds != f.holds).map(|b| Some(b.rect)));
+    let now = fields(&s, w);
+    back(&s, w, &now, was.iter().filter(|b| !now.iter().any(|f| f.key == b.key)).map(|b| (b.key, number(&b.holds))).collect(), since);
+    add(now, w, since, |f| was.iter().find(|b| b.key == f.key && b.holds != f.holds).map(|b| Some(b.rect)));
 }
 
+/// Their fields that the agent has heard of, but was not yet stopped at: a step that failed for another reason is often sent again as it was.
+static STILL: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+fn heard_of(w: u32) -> std::path::PathBuf { dir().join(format!("fields-{w}-theirs")) }
+fn numbers(p: &std::path::Path) -> Vec<u64> { std::fs::read_to_string(p).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect() }
+fn still(s: &X, w: u32) {
+    let names = numbers(&heard_of(w));
+    if names.is_empty() { return }
+    *STILL.lock().unwrap_or_else(|e| e.into_inner()) = fields(s, w).into_iter().filter(|f| names.contains(&number(plain(&f.name)))).map(|f| (f.name, f.holds)).collect();
+}
+/// The agent was stopped at these fields and told why: when it writes there again, it means it.
+pub fn told(names: &[&str]) {
+    let p = heard_of(WINDOW.load(Ordering::Relaxed));
+    let mut all = numbers(&p);
+    for c in CHANGES.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|c| c.2 != Whose::Itself) { let n = number(plain(&c.0)); if !all.contains(&n) { all.push(n) } }
+    all.retain(|n| !names.iter().any(|k| number(plain(k)) == *n));
+    if all.is_empty() { let _ = std::fs::remove_file(p); } else { let _ = crate::tasks::write_private(&p, &all.iter().map(|n| format!("{n}\n")).collect::<String>()); }
+}
+/// A field that holds something else than was written into it since then, with their hand on it: the look at the fields came too late for that one.
+pub fn after(s: &X, w: u32, written: &[(&str, &str)], since: std::time::SystemTime) {
+    let hands = turn::hands(w, since);
+    if hands.0.is_empty() && !hands.1 { return }
+    let new: Vec<Field> = fields(s, w).into_iter()
+        .filter(|f| written.iter().any(|(n, v)| plain(n) == plain(&f.name) && *v != f.holds && v.trim() != f.holds) && theirs(&f.name).is_none() && whose(f, None, &hands) == Whose::Theirs).collect();
+    add(new, w, since, |_| Some(None));
+}
 /// What they have put into the field of this name, or may have, if it has just changed. What a page did by itself does not count.
 pub fn theirs(name: &str) -> Option<String> {
     CHANGES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|t| t.2 != Whose::Itself && plain(&t.0) == plain(name)).map(|t| t.1.clone())
+        .or_else(|| STILL.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|t| plain(&t.0) == plain(name)).map(|t| t.1.clone()))
 }
 /// For the agent, once the command is done.
 pub fn tell() {
@@ -117,6 +174,15 @@ pub fn tell() {
         let word = match by { Whose::Theirs => "THEY_CHANGED", Whose::Maybe => "CHANGED_MEANWHILE", Whose::Itself => "CHANGED_BY_ITSELF" };
         println!("{word} {:?}: it held {:?} when they were done", brief::name(name, 60), brief::text(holds, 60, None));
     }
+    if all.iter().any(|c| c.2 != Whose::Itself) && !STOPPED_AT.load(Ordering::Relaxed) { drop(all); told(&[]); return note() }
+    drop(all);
+    note()
+}
+/// Whether `fill` has said by itself which fields it left.
+static STOPPED_AT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn kept(names: &[&str]) { if !names.is_empty() { STOPPED_AT.store(true, Ordering::Relaxed); told(names) } }
+fn note() {
+    let all = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
     let any = |w: Whose| all.iter().any(|c| c.2 == w);
     if any(Whose::Theirs) { println!("NOTE the person did that with their own mouse and keyboard, after they gave the order, so it takes the place of what was ordered. Go on with it without asking, and mention it at the end") }
     if any(Whose::Maybe) { println!("NOTE the person was writing in this window, but was not seen in that field: ask them whether CHANGED_MEANWHILE is theirs") }
