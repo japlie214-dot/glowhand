@@ -118,6 +118,8 @@ pub fn banner(text: &str, monitor_w: i32, theirs: bool, bar: i32) -> R<(u16, u16
 pub struct Work { pub job: String, pub done: Vec<(bool, String)>, pub now: String, pub next: Vec<String> }
 /// So many of the steps before are shown.
 const SHOWN: usize = 3;
+/// So many of the steps to come are shown.
+const AHEAD: usize = 5;
 impl Work {
     fn file() -> std::path::PathBuf { dir().join("work") }
     pub fn read() -> Work { std::fs::read_to_string(Work::file()).map(|t| Work::from(&t)).unwrap_or_default() }
@@ -164,7 +166,8 @@ fn card(k: &Work, em: i32, hint: &str, tell: bool) -> R<(Sheet, Option<Rect>)> {
     if !k.job.is_empty() { rows.push(("", WHITE, w(&k.job, size, true, WHITE)?, 0)); }
     for (well, d) in k.done.iter().skip(k.done.len().saturating_sub(SHOWN)) { rows.push((if *well { "tick" } else { "cross" }, PALE, w(d, size, false, PALE)?, em / 3)); }
     if !k.now.is_empty() { rows.push(("now", BRIGHT, w(&k.now, size, true, WHITE)?, em / 3)); }
-    for n in &k.next { rows.push(("next", PALE, w(n, size, false, PALE)?, em / 3)); }
+    for n in k.next.iter().take(AHEAD) { rows.push(("next", PALE, w(n, size, false, PALE)?, em / 3)); }
+    if k.next.len() > AHEAD { rows.push(("more", PALE, w(&format!("and {} more", k.next.len() - AHEAD), small, false, PALE)?, em / 4)); }
     if crate::said::waits() { rows.push(("next", PALE, w("What you said is read first", size, false, PALE)?, em / 3)); }
     let words = if tell { Some(mark::words(TELL, size, wrap, true, BLUE, WHITE)?) } else { None };
     let room = words.as_ref().map_or(0, |b| b.h + em * 3 / 2);

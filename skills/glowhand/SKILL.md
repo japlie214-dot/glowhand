@@ -79,7 +79,8 @@ Open apps only with `hand launch -- program args`, so the warning comes first.
 
 **They read along.** A card on their screen shows the job, the steps done, the step now and the next one; a tag beside the pointer says
 what is happening, without any text you type. The steps are your own words: give each `exec` call that uses the screen a `description` such as "Fill in the order
-form", and in `next` what you expect to do after it. One call for each step they would name, not one for each click.
+form", and in `next` all that is still to do after it, with `;` between: from the first call on they see the whole plan, and watch it being ticked.
+Use words they would use, about their job: not "start control session", not the names of commands. One call for each step they would name, not one for each click.
 
 **They may take the mouse at any time.** A command under way then waits where it is, and goes on by itself once they have been still for
 a while, at the very letter where it stopped. You need not do anything; a `NOTE` tells you that it waited, and how long. What they opened or moved meanwhile is theirs.

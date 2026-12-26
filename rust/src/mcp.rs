@@ -111,7 +111,7 @@ pub fn handle(line: &str) -> Option<String> {
             ok(format!(r#"{{"protocolVersion":{},"capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"glowhand","version":{}}}}}"#, quote(version), quote(env!("CARGO_PKG_VERSION"))))
         }
         Some("ping") => ok("{}".into()),
-        Some("tools/list") => ok(format!(r#"{{"tools":[{{"name":"exec","description":{},"inputSchema":{{"type":"object","properties":{{"command":{{"type":"string","description":"The bash command to run"}},"description":{{"type":"string","description":"What this command does, in a few words. The person beside the screen reads it while you work"}},"next":{{"type":"string","description":"What you expect to do after this, in a few words: they see it as the next step. Leave it out at the last one"}},"timeout":{{"type":"number","description":"Milliseconds, default 120000, at most 600000"}},"run_in_background":{{"type":"boolean","description":"Return at once; output goes to a file"}}}},"required":["command"]}},"annotations":{{"title":"Run a command on the desktop","readOnlyHint":false,"destructiveHint":true}}}},{{"name":"more","annotations":{{"title":"Next page of a long output","readOnlyHint":true}},"description":"Another page of an output that came in pages. The line PAGE under it says which numbers to give. Nothing is run again.","inputSchema":{{"type":"object","properties":{{"output":{{"type":"number","description":"The number of the output"}},"page":{{"type":"number","description":"The page, from 1"}}}},"required":["output","page"]}}}},{{"name":"help","annotations":{{"title":"How to use hand","readOnlyHint":true}},"description":"How to use `hand`: its commands, or the guide for operating the desktop yourself or for writing automations.","inputSchema":{{"type":"object","properties":{{"topic":{{"type":"string","enum":["commands","operate","automate"]}}}}}}}}]}}"#, quote(ABOUT))),
+        Some("tools/list") => ok(format!(r#"{{"tools":[{{"name":"exec","description":{},"inputSchema":{{"type":"object","properties":{{"command":{{"type":"string","description":"The bash command to run"}},"description":{{"type":"string","description":"What this command does for the job, in a few words the person would use. They read it beside the screen while you work"}},"next":{{"type":"string","description":"All that is still to do after this, in order, a few words each, with ; between: so they see the whole plan from your first call on and watch it being ticked. Give it again with each call, shorter or changed. Leave it out at the last one"}},"timeout":{{"type":"number","description":"Milliseconds, default 120000, at most 600000"}},"run_in_background":{{"type":"boolean","description":"Return at once; output goes to a file"}}}},"required":["command"]}},"annotations":{{"title":"Run a command on the desktop","readOnlyHint":false,"destructiveHint":true}}}},{{"name":"more","annotations":{{"title":"Next page of a long output","readOnlyHint":true}},"description":"Another page of an output that came in pages. The line PAGE under it says which numbers to give. Nothing is run again.","inputSchema":{{"type":"object","properties":{{"output":{{"type":"number","description":"The number of the output"}},"page":{{"type":"number","description":"The page, from 1"}}}},"required":["output","page"]}}}},{{"name":"help","annotations":{{"title":"How to use hand","readOnlyHint":true}},"description":"How to use `hand`: its commands, or the guide for operating the desktop yourself or for writing automations.","inputSchema":{{"type":"object","properties":{{"topic":{{"type":"string","enum":["commands","operate","automate"]}}}}}}}}]}}"#, quote(ABOUT))),
         Some("tools/call") => ok(call(msg.get("params"), &id)),
         _ => Some(format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32601,"message":"method not found"}}}}"#)),
     }
@@ -212,20 +212,49 @@ fn call(params: Option<&J>, request: &str) -> String {
     let background = matches!(args.and_then(|a| a.get("run_in_background")), Some(J::Bool(true)));
     let said = |k: &str| args.and_then(|a| a.get(k)).and_then(J::str).map(crate::sign::line).filter(|t| !t.is_empty());
     // a step on the person's screen: not what only runs on the second one, or without `hand`
-    let step = said("description").filter(|_| command.contains("hand ") && !command.trim_start().starts_with("hand screen ") && command.trim() != "hand end");
-    if let Some(now) = &step { begin_step(now, said("next")) }
+    let step = said("description").and_then(|t| own_words(&t)).filter(|_| command.contains("hand ") && !["hand screen ", "hand end"].iter().any(|c| command.trim_start().starts_with(c)));
+    let plan = args.and_then(|a| a.get("next")).and_then(J::str).map(plan);
+    if let Some(now) = &step { begin_step(now, plan) }
     let done = run_shell(command, limit, background, request);
     if step.is_some() && !background { end_step(done.as_ref().is_ok_and(|r| !r.ends_with(r#""isError":true}"#))) }
     done.unwrap_or_else(|e| fail(format!("could not run bash: {e}")))
 }
 
+/// The steps still to come, each on a line of its own.
+fn plan(t: &str) -> Vec<String> {
+    t.split([';', '\n']).map(|p| p.trim().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ')' | '-' | '*' | ' ')))
+        .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("none")).filter_map(|p| own_words(&crate::sign::line(p))).collect()
+}
+/// Taking and giving back control is no step of theirs: "Start control session and open the shop" is "Open the shop".
+fn own_words(t: &str) -> Option<String> {
+    let low = t.to_lowercase();
+    if low.len() != t.len() { return Some(t.into()) }
+    let verb = |w: &str| matches!(w, "begin" | "start" | "take" | "taking" | "starting" | "end" | "release" | "finish" | "close" | "give");
+    let about = |t: &str| ["control", "session"].iter().filter_map(|w| t.find(w)).min();
+    let joints = |t: &str| [" and ", ", ", " then ", "; "].iter().filter_map(|s| t.find(s).map(|i| (i, i + s.len()))).min();
+    // at the end: "Check the result and end session"
+    if let Some(i) = low.rfind(" and ").filter(|&i| verb(low[i + 5..].split(' ').next().unwrap_or("")) && about(&low[i + 5..]).is_some() && !low[i + 5..].contains("panel")) { return own_words(t[..i].trim_end_matches(',')) }
+    if !verb(low.split(' ').next().unwrap_or("")) { return Some(t.into()) }
+    let Some(at) = about(&low).filter(|&at| at < 30 && !low[at..].starts_with("control panel")) else { return Some(t.into()) };
+    let (_, to) = joints(&low[at..])?;
+    Some(crate::sign::line(&t[at + to..])).filter(|t| !t.is_empty())
+}
+/// Whether two lines name the same step: most of the words of the first are in the second.
+fn alike(a: &str, b: &str) -> bool {
+    let words = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 2 && !matches!(*w, "the" | "and" | "into" | "with" | "for")).map(str::to_string).collect::<Vec<_>>();
+    let (a, b) = (words(a), words(b));
+    !a.is_empty() && a.iter().filter(|w| b.contains(w)).count() * 3 >= a.len() * 2
+}
+
 /// The card beside the agent's work: its own words for each step, so that nobody has to remember to write them anywhere else.
-fn begin_step(now: &str, next: Option<String>) {
+fn begin_step(now: &str, plan: Option<Vec<String>>) {
     let going = crate::glow::held() || crate::glow::running("until");
     let mut w = if going { crate::sign::Work::read() } else { Default::default() };
     let _ = crate::glow::went();
     w.now = now.into();
-    w.next = next.into_iter().collect();
+    // a call in between that does not name the plan changes nothing about it, and what is being done is not still to do
+    if let Some(p) = plan { w.next = p }
+    if let Some(n) = w.next.iter().position(|n| alike(n, now)) { w.next.drain(..=n); }
     w.write();
 }
 fn end_step(well: bool) {
@@ -341,6 +370,19 @@ mod tests {
             assert!(all.iter().all(|p| p.len() <= size && (!p.is_empty() || t.is_empty())));
             for n in 1..=all.len() { assert!(show(t, 7, size, n).len() <= size + 300) }
         } }
+    }
+    #[test]
+    fn the_plan_is_in_their_words_and_what_is_being_done_is_not_still_to_come() {
+        assert_eq!(plan("1. open the shop; fill in the order;\n- Save it as a draft. ;"), ["Open the shop", "Fill in the order", "Save it as a draft"]);
+        assert_eq!(plan("None"), Vec::<String>::new());
+        assert_eq!(own_words("Start control session and open the shop").as_deref(), Some("Open the shop"));
+        assert_eq!(own_words("Take control, list the windows").as_deref(), Some("List the windows"));
+        for t in ["End the control session", "End session", "Release keyboard and mouse control", "Begin control session for the user to watch"] { assert_eq!(own_words(t), None, "{t}"); }
+        assert_eq!(own_words("Check the result and end session").as_deref(), Some("Check the result"));
+        assert_eq!(own_words("Close the letter and save it").as_deref(), Some("Close the letter and save it"));
+        assert_eq!(own_words("Open the control panel").as_deref(), Some("Open the control panel"));
+        assert!(alike("Fill in the order", "Fill in the order form") && alike("Save as draft", "Click Save as draft (not Order now)"));
+        assert!(!alike("Save as draft", "Look at the order page"));
     }
     #[test]
     fn a_page_says_where_the_next_one_is() {

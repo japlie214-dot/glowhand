@@ -13,16 +13,18 @@ at(){ xwininfo -root -tree | grep '"glowhand-glow"' | grep -oE '[0-9]+x[0-9]+\+-
 has(){ local w; for w in "$@"; do grep -qi -- "$w" <<<"$words" || { echo "without: $w"; echo "$words" | head -20; return 1; }; done; }
 /usr/bin/python3 "$here/desk.py" form 2>/dev/null & p=$!; F=$($D find --title form --timeout 30); $D move --id "$F" --x 200 --y 500 >/dev/null; $D wait --id "$F" >/dev/null
 cat > steps <<X
-{"description": "Open the form", "next": "Write the name", "command": "hand begin 'Put Rosa on the list'; hand focus --id $F"}
-{"think": 1.5, "description": "Write the name", "next": "Save it", "command": "hand click --id $F --match Name; hand wait --id $F --text Nowhere --timeout 5; cat \$XDG_RUNTIME_DIR/glowhand/work"}
+{"description": "Start control session and open the form", "next": "1. write the name; save it; tell them and end session", "command": "hand begin 'Put Rosa on the list'; hand focus --id $F"}
+{"think": 1.5, "description": "Write the name", "command": "hand click --id $F --match Name; hand wait --id $F --text Nowhere --timeout 5; cat \$XDG_RUNTIME_DIR/glowhand/work"}
 {"think": 0.2, "description": "Save it", "command": "hand click --id $F --match Nosuch; sleep 2; hand click --id $F --match Save"}
 {"description": "Finish", "command": "sleep 1; hand end"}
 X
 /usr/bin/python3 "$here/steps.py" "$D" steps > out 2>&1 & t=$!
-until grep -q "^> Open" out; do sleep 0.1; done; sleep 4.5; cp "$XDG_RUNTIME_DIR/glowhand/work" work1; cp "$XDG_RUNTIME_DIR/glowhand/doing" doing1; seen one.png; at > at1
+until grep -q "^> Start" out; do sleep 0.1; done; sleep 4.5; cp "$XDG_RUNTIME_DIR/glowhand/work" work1; cp "$XDG_RUNTIME_DIR/glowhand/doing" doing1; seen one.png; at > at1
 until grep -q "^> Write" out; do sleep 0.1; done; sleep 1.6; cp "$XDG_RUNTIME_DIR/glowhand/why" why2; cp "$XDG_RUNTIME_DIR/glowhand/work" work2; at > at2
 wait $t; out=$(cat out)
 ok "the card tells the job, what is done, what is done now and what is next" 'grep -qx "job	Put Rosa on the list" work1 && grep -qx "done	Open the form" work1 && grep -qx "now	Write the name" work1 && grep -qx "next	Save it" work1 || { cat work1; false; }'
+ok "the whole plan is there from the first call on, in their words"           'grep -qx "next	Save it" work1 && grep -qx "next	Tell them" work1 && ! grep -qi "session" work1 || { cat work1; false; }'
+ok "a call that does not repeat the plan leaves it as it is"                 'grep -qx "next	Tell them" work2 && ! grep -qx "next	Save it" work2 || { cat work2; false; }'
 ok "the tag says what it waits for"                                          'grep -qi "waiting for “Nowhere”" doing1 || { cat doing1; false; }'
 ok "a step that did not work is marked, the next one is on"                  'grep -qx "not	Write the name" work2 || grep -qx "done	Write the name" work2; grep -qx "now	Save it" work2 || { cat work2; false; }'
 ok "why it stopped stands there in plain words"                              'grep -q "not here; looking again" why2 || { cat why2; false; }'
