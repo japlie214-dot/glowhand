@@ -1,4 +1,4 @@
-# Windows for two at one desk. usage: desk.py form|mine|drop|plain|member     What happens in them is written to KIND.log
+# Windows for two at one desk. usage: desk.py form|mine|drop|plain|member|shift|cover     What happens in them is written to KIND.log
 import sys, gi; gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")
 kind = sys.argv[1]
 log = lambda t: open(kind + ".log", "a").write(t + "\n")
@@ -19,6 +19,16 @@ elif kind == "member":   # one box whose words are a password, in plain sight
     w.set_default_size(480, 300)
     for n, v in (("Name", "Rosa Lind"), ("Password", "Tulip-99x"), ("Town", "")):
         l = Gtk.Label(label=n, xalign=0); e = Gtk.Entry(text=v); l.set_mnemonic_widget(e); e.get_accessible().set_name(n); box.pack_start(l, False, False, 0); box.pack_start(e, False, False, 0)
+elif kind == "shift":    # a bar comes in on top as soon as the mouse is near, and moves everything down
+    w.set_default_size(700, 420); bar = Gtk.Label(label="News: a new version is there"); bar.set_size_request(-1, 48); r = Gtk.Revealer(transition_type=0); r.add(bar); box.pack_start(r, False, False, 0); box.set_spacing(0)
+    for n in ("Delete all", "Save draft", "Print"):
+        b = Gtk.Button(label=n); b.set_size_request(-1, 48); b.connect("clicked", lambda b: log(b.get_label())); box.pack_start(b, False, False, 0)
+    w.add_events(Gdk.EventMask.POINTER_MOTION_MASK); w.connect("enter-notify-event", lambda *a: r.set_reveal_child(True) and False); w.connect("motion-notify-event", lambda *a: r.set_reveal_child(True) and False)
+elif kind == "cover":    # a button that lies over all the others, except for the right end of them
+    o = Gtk.Overlay(); w.remove(w.get_child()); w.add(o); b = Gtk.Box(orientation=1, spacing=8); o.add(b); w.set_default_size(700, 420)
+    for n in ("Delete all", "Save draft", "Print"):
+        x = Gtk.Button(label=n); x.connect("clicked", lambda x: log(x.get_label())); b.pack_start(x, True, True, 0)
+    c = Gtk.Button(label="Buy now"); c.connect("clicked", lambda x: log("Buy now")); c.set_size_request(int(sys.argv[2]) if len(sys.argv) > 2 else 700, 420); c.set_halign(Gtk.Align.START); o.add_overlay(c)
 elif kind == "mine":
     w.set_default_size(700, 500); w.move(1100, 300)
     t = Gtk.TextView(); t.get_accessible().set_name("My notes"); s = Gtk.ScrolledWindow(vexpand=True); s.add(t); box.add(s)

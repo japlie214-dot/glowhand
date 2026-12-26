@@ -1,4 +1,5 @@
 mod a11y;
+mod aim;
 mod ask;
 mod typed;
 mod brief;
@@ -740,6 +741,7 @@ fn is_caption(n: &a11y::Node, among: &[a11y::Node]) -> bool {
 
 /// Exactly one showing control with this name, looked up now so its position and state are current.
 fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn Fn(&a11y::Node) -> bool) -> R<a11y::Node> {
+    let way = if nodes.iter().any(|n| n.role == "dialog" || n.role == "alert") { aim::in_the_way(ax, &nodes) } else { None };
     if a.get("index").is_some() {
         let n = by_index(s, w, ax, nodes, a)?;
         if !usable(&n) { return Err(Fail::new("CONTROL_NOT_USABLE", format!("{:?} cannot be used that way", n.name)).next("pick another command, or `click --x --y`")) }
@@ -779,11 +781,13 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     if hits.is_empty() {
         let f = Fail::new("CONTROL_NOT_FOUND", format!("no usable control is named exactly {name:?}"));
         if let Some(what) = unfit { return Err(f.found(format!("{what} has that name, but `{}` cannot act on it", a.cmd)).next(if a.cmd == "set" { "click it, then `key --keys ctrl+a` and `type`, or use `fill`" } else { "`click` it instead" })) }
+        if let Some(d) = way { return Err(f.found(d).next("deal with that dialog first, then try again")) }
         let f = if near.is_empty() { f.found("nothing similar is showing") } else { f.found(format!("candidates: {}", brief::list(&near, 10, "; "))) };
         return Err(f.next("use an exact name from `tree --compact`; or `scroll` to bring it into view, or open the menu it is in"));
     }
     let n = hits.remove(0);
     if !ax.has_state(n.obj, a11y::SENSITIVE) {
+        if let Some(d) = way { return Err(Fail::new("CONTROL_DISABLED", format!("{:?} cannot be used at the moment", n.name)).found(d).next("deal with that dialog first, then try again")) }
         return Err(Fail::new("CONTROL_DISABLED", format!("{:?} is greyed out; acting on it would do nothing", n.name))
             .next("fill in or select whatever it depends on, check with `tree`, then try again"));
     }
@@ -878,7 +882,10 @@ fn in_closed_menu(w: u32, name: &str, menus: &[String]) -> Fail {
 fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     refuse_claude(s, w)?;
     let mut revealed = false;
-    for _ in 0..8 {
+    // what covers it for a moment, such as the sign that a page is loading, is waited out
+    let (mut over, start) = (None, std::time::Instant::now());
+    for tries in 0.. {
+        if tries >= 8 && over.is_none() || start.elapsed().as_secs() >= 12 { break }
         let view = s.content(w)?;
         // an open menu belongs to the window too, and may reach beyond it
         let menus: Vec<Rect> = s.menus_of(w).into_iter().filter_map(|m| s.geometry(m).ok()).collect();
@@ -887,6 +894,7 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         let inside_at = |x: i32, y: i32| std::iter::once(&view).chain(&menus).any(|v| v.has(x, y));
         let inside = |n: &a11y::Node| inside_at(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2);
         let controls: Vec<Rect> = nodes.iter().filter(|n| kind_of(&n.role).is_some() && usable(n)).map(|n| Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }).collect();
+        let (root, drawn) = (nodes.first().map(|n| n.obj), aim::drawn(&ax, &nodes));
         let n = match find(s, w, &ax, nodes, a, &usable) {
             Ok(n) if inside(&n) => n,
             first => {
@@ -912,9 +920,20 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
             let area = Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 };
             follow::point_out(&area);
             // where it matters what part is pressed (a slider, a text, a row, the words beside a check box), the middle it is
-            if !matches!(kind_of(&n.role), Some("btn" | "toggle" | "item" | "menu")) { return Ok((area.x + area.w / 2, area.y + area.h / 2)) }
+            let to = if !matches!(kind_of(&n.role), Some("btn" | "toggle" | "item" | "menu")) { (area.x + area.w / 2, area.y + area.h / 2) }
             // nor on another control that lies in or over this one
-            return Ok(follow::spot_in(&area, |x, y| inside_at(x, y) && !controls.iter().any(|o| *o != area && o.has(x, y) && is_within((o.x, o.y, o.w, o.h), n.rect))))
+            else { follow::spot_in(&area, |x, y| inside_at(x, y) && !controls.iter().any(|o| *o != area && o.has(x, y) && is_within((o.x, o.y, o.w, o.h), n.rect))) };
+            let Some(root) = root else { return Ok(to) };
+            let free = matches!(kind_of(&n.role), Some("btn" | "toggle" | "item" | "menu" | "input"));
+            match quietly(|| aim::at(ax, root, n, to, free, &drawn)) {
+                Ok(to) => return Ok(to),
+                Err(by) => {
+                    let since = *over.get_or_insert_with(std::time::Instant::now);
+                    if since.elapsed().as_millis() > 1500 { return Err(covered(s, w, &by)) }
+                    sleep(200);
+                    continue
+                }
+            }
         }
     }
     Err(Fail::new("CONTROL_MOVING", "the control keeps moving; nothing was clicked").next(format!("wait --id {w}, then try again")))
@@ -1798,7 +1817,29 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
             .found("the person is probably using the computer, or the app moved it; the last few characters may have gone there")
             .next("read both with `tree --compact`, put right what went wrong, and type only what is missing")
     };
+    // what presses a button when it does not land in the field: a space, and the end of a line
+    let presses = |i: usize| text.chars().nth(i).is_some_and(|c| c == ' ' || c == '\n' || c == '\t');
+    // some fields write it in their own way, or tell nothing: they are not waited for a second time
+    let echoes = std::cell::Cell::new(true);
     let check = |done: usize| -> R<()> {
+        if done > 0 && done < total && echoes.get() && presses(done) && !presses(done - 1) && moved_to.borrow().is_none() && !turn::theirs() {
+            // the last letters have to stand in the field before that is sent. Asked where the cursor is, a browser may still give the old answer when a window
+            // in the page has taken it already; a letter that has arrived is certain
+            let last: String = text.chars().take(done).skip(done.saturating_sub(3)).filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+            let start = std::time::Instant::now();
+            let here = || quietly(|| ax.before_caret(n, 8)).is_some_and(|t| t.to_lowercase().split_whitespace().last().is_some_and(|t| t.ends_with(&last) || last.ends_with(t)));
+            let mut there = here();
+            while !there && start.elapsed().as_millis() < 500 { sleep(15); there = here(); }
+            if !there {
+                (next.set(start), echoes.set(false));
+                // a field behind a window of the page is not a part of the page any more, and still says that it has the cursor
+                if let Ok((other, nodes)) = access(s, w) {
+                    if let Some(d) = aim::in_the_way(&other, &nodes) {
+                        if let Some(o) = nodes.iter().rfind(|o| other.has_state(o.obj, a11y::FOCUSED)) { if (o.rect, &o.role) != (n.rect, &n.role) { return Err(left(done, o, false).found(d)) } }
+                    }
+                }
+            }
+        }
         if done > 0 && turn::theirs() { return match &*moved_to.borrow() { Some((ax, n)) => resume(s, w, Some((ax, n)), done, text), None => resume(s, w, Some((ax, n)), done, text) } }
         let start = std::time::Instant::now();
         if start < next.get() { return Ok(()) }
@@ -1820,6 +1861,7 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
         let was = nodes.iter().position(|o| (o.rect, &o.role) == (old.0, &old.1));
         let Some(now) = nodes.iter().rposition(|o| takes(&o.role) && other.has_state(o.obj, a11y::FOCUSED)).filter(|now| Some(*now) != was) else { rest(5); return Ok(()) };
         let holds = was.and_then(|i| quietly(|| other.field_text(nodes[i].obj))).map(|t| digits(&t)).unwrap_or_default();
+        let way = aim::in_the_way(&other, &nodes);
         let Some(o) = nodes.into_iter().nth(now) else { return Ok(()) };
         let field = matches!(o.role.as_str(), "text" | "entry" | "spin button");
         let secret = o.role == "password text" || field && fill::refuse_box(&other, &o).is_err();
@@ -1832,7 +1874,7 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
             *moved_to.borrow_mut() = Some((other, o));
             return Ok(())
         }
-        Err(left(done, &o, secret))
+        Err(match way { Some(d) => left(done, &o, secret).found(d), None => left(done, &o, secret) })
     };
     check(0)?;
     let count = s.type_text(w, text, &|i| check(i + 1))?;
@@ -1887,6 +1929,20 @@ fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
         break;
     }
     Ok(found.and_then(|n| quietly(|| ax.field_text(n.obj)).map(|before| (ax, n, before))))
+}
+
+/// Letters that go to a button press it as soon as there is a space or the end of a line among them. It has the cursor when a window in the page
+/// has come in since the field was clicked, say. `field`: a field was clicked just now, and anything else is wrong.
+fn no_button(s: &X, w: u32, text: &str, field: bool) -> R<()> {
+    if !field && !text.contains([' ', '\n']) { return Ok(()) }
+    let Ok((ax, nodes)) = access_drawn(s, w) else { return Ok(()) };
+    let Some(n) = nodes.iter().rfind(|n| ax.has_state_now(n.obj, a11y::FOCUSED)) else { return Ok(()) };
+    if !matches!(n.role.as_str(), "button" | "push button" | "toggle button" | "check box" | "radio button" | "switch" | "link") { return Ok(()) }
+    let f = Fail::new("NOT_A_FIELD", format!("the cursor is on the {} {:?}, and typing would press it; nothing was typed", n.role.trim_start_matches("push "), brief::name(n.name.trim(), 60)));
+    Err(match quietly(|| aim::in_the_way(&ax, &nodes)) {
+        Some(d) => f.found(d).next("deal with that dialog first, then the same again"),
+        None => f.next(format!("click the field first, or see where the cursor is with `tree --id {w} --compact`")),
+    })
 }
 
 /// Asks the person before this point is pressed, and tells them what is there. What they agreed to is what they saw: when it looks
@@ -2523,6 +2579,12 @@ fn dispatch(a: &Args) -> R<()> {
 type Spot = (Rect, spot::Kept);
 /// A point that was given by its place, and not by the name of a control, means what is there now: when the person moves the window or the
 /// page meanwhile, something else may be at it.
+/// Something in the window itself has come over what was to be pressed.
+fn covered(s: &X, w: u32, by: &str) -> Fail {
+    let f = Fail::new("COVERED", "something in the window lies over it; nothing was clicked").found(format!("in its place now: {by}"));
+    let there = access(s, w).ok().and_then(|(ax, nodes)| quietly(|| aim::in_the_way(&ax, &nodes)));
+    match there { Some(d) => f.found(d), None => f }.next(format!("look with `tree --id {w} --compact` or `shot --id {w}`, deal with that first, then try again. Is it to be seen in the picture all the same: `click --id {w} --pic X,Y`"))
+}
 fn as_planned(s: &X, w: u32, a: &Args) -> Option<(Rect, Option<Spot>)> {
     if w == 0 || !["x", "pic", "seen", "at", "cell"].iter().any(|k| a.get(k).is_some()) { return None }
     let part = follow::aim().map(|(px, py)| Rect { x: px - 40, y: py - 24, w: 80, h: 48 });
@@ -2652,9 +2714,8 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
         "focus" => { s.focus(w)?; println!("FOCUS_OK {}", s.title(w)) }
         "type" => {
             s.focus(w)?;
-            let field = focused_field(s, w)?;
-            if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? }
-            let text = a.need("text")?;
+            let (field, text) = (focused_field(s, w)?, a.need("text")?);
+            if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? } else { no_button(s, w, text, a.get("into").is_some())? }
             // straight into the field where that is safe: faster, and no keyboard layout or held key can garble it
             let direct = a.get("direct").is_some() && !text.contains('\t') && put_directly(s, w, &field, text);
             let (n, last) = if direct { (text.chars().count(), None) } else if let Some((ax, n, _)) = &field { type_into(s, w, ax, n, text)? } else { (type_patiently(s, w, text)?, None) };
@@ -2671,7 +2732,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             };
             s.focus(w)?;
             let field = focused_field(s, w)?;
-            if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? }
+            if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? } else if a.get("into").is_some() { no_button(s, w, &text, true)? }
             let direct = a.get("direct").is_some() && put_directly(s, w, &field, &text);
             if !direct { paste(s, w, &text, a.get("keys"))?; }
             let check = read_back(field, &text)?;
@@ -2725,7 +2786,8 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             if a.get("direct").is_some() && named && a.get("button").is_none() && a.get("double").is_none() && click_action(s, w, a)? { return Ok(()) }
             if already(s, w, a)? { println!("ALREADY {} (not clicked)", a.get("want").unwrap_or_default()); return Ok(()) }
             s.focus(w)?;
-            let (px, py) = spot(s, w, a)?;
+            if a.get("x").is_none() { aim::forget() }
+            let (mut px, mut py) = spot(s, w, a)?;
             on_target(s, w, px, py)?;
             if let Some(q) = a.get("ask").filter(|_| !turn::agreed()) { agreed(s, w, (px, py), q)?; turn::agree(); turn::give_way()?; s.focus(w)?; on_target(s, w, px, py)?; }
             let b = button(a)?;
@@ -2738,8 +2800,18 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
                 let ago = std::fs::metadata(&last).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(MENU_REST_MS, |d| d.as_millis() as u64);
                 sleep(MENU_REST_MS.saturating_sub(ago));
             }
+            // the way there takes a moment, in which the page may have moved it or laid something over it
+            for tries in 0.. {
+                follow::glide(s, w, px, py)?; sleep(40); follow::rest(140); s.still_over(w, px, py)?;
+                match quietly(aim::now) {
+                    aim::Now::Same => break,
+                    aim::Now::Moved if named && tries < 3 => { sleep(150); (px, py) = spot(s, w, a)?; on_target(s, w, px, py)? }
+                    aim::Now::Moved => return Err(Fail::new("CONTROL_MOVING", "the control moved away before it was pressed; nothing was clicked").next(format!("wait --id {w}, then try again"))),
+                    aim::Now::Covered(by) => return Err(covered(s, w, &by)),
+                }
+            }
             s.hold(&mods, true)?;
-            let done: R<()> = (|| { follow::glide(s, w, px, py)?; sleep(40); follow::rest(140); s.still_over(w, px, py)?; glow::unframe();
+            let done: R<()> = (|| { s.still_over(w, px, py)?; glow::unframe();
             if let Some(longest) = hold { return hold_down(s, w, b, (px, py), longest, a.get("until")) }
             let times = if a.get("triple").is_some() { 3 } else if a.get("double").is_some() { 2 } else { 1 };
             for i in 0..times { if i > 0 { sleep(follow::between_ms()) } s.click(b, follow::press_ms(times > 1))?; }

@@ -42,6 +42,7 @@ pub struct A11y {
     min_value: unsafe extern "C" fn(O, E) -> f64,
     forget: unsafe extern "C" fn(O),
     unref: unsafe extern "C" fn(O),
+    hit: unsafe extern "C" fn(O, c_int, c_int, c_int, E) -> O,
     caret: unsafe extern "C" fn(O, E) -> c_int,
     set_caret: unsafe extern "C" fn(O, c_int, E) -> c_int,
     selections: unsafe extern "C" fn(O, E) -> c_int,
@@ -67,10 +68,11 @@ pub struct A11y {
 pub const CHECKED: c_int = 4;
 pub const FOCUSED: c_int = 12;
 pub const EDITABLE: c_int = 7;
+pub const MODAL: c_int = 16;
 pub const MULTI_LINE: c_int = 17;
 pub const SELECTED: c_int = 23;
 pub const SENSITIVE: c_int = 24;
-const SHOWING: c_int = 25;
+pub const SHOWING: c_int = 25;
 const HORIZONTAL: c_int = 14;
 const VERTICAL: c_int = 29;
 const VISIBLE: c_int = 30;
@@ -87,6 +89,7 @@ unsafe extern "C" fn on_event(event: *mut Event, _: *mut c_void) {
     if PID_OF.get().map(|pid| pid((*event).source, std::ptr::null_mut()) == WATCHED_PID.load(Relaxed)).unwrap_or(false) { EVENTS.fetch_add(1, Relaxed); }
 }
 
+#[derive(Clone)]
 pub struct Node { pub obj: O, pub depth: usize, pub role: String, pub name: String, pub rect: (i32, i32, i32, i32) }
 
 unsafe fn take(p: *mut c_char) -> String {
@@ -135,7 +138,7 @@ impl A11y {
                 parent: f!(b"atspi_accessible_get_parent"), max_value: f!(b"atspi_value_get_maximum_value"),
                 min_value: f!(b"atspi_value_get_minimum_value"), listener_new: f!(b"atspi_event_listener_new"),
                 listen: f!(b"atspi_event_listener_register"), iterate: f!(b"g_main_context_iteration"),
-                forget: f!(b"atspi_accessible_clear_cache"), unref: f!(b"g_object_unref"),
+                forget: f!(b"atspi_accessible_clear_cache"), unref: f!(b"g_object_unref"), hit: f!(b"atspi_component_get_accessible_at_point"),
                 caret: f!(b"atspi_text_get_caret_offset"), set_caret: f!(b"atspi_text_set_caret_offset"),
                 picks: f!(b"atspi_accessible_get_selection_iface"), picked: f!(b"atspi_selection_get_selected_child"),
                 selections: f!(b"atspi_text_get_n_selections"), insert: f!(b"atspi_editable_text_insert_text"),
@@ -478,7 +481,58 @@ impl A11y {
         }
     }
     /// Where the app says the control is right now, in its own terms: only good for telling whether it moves.
+    pub fn place_of(&self, o: O) -> (i32, i32, i32, i32) { self.extents_in(o, 0) }
     pub fn place(&self, n: &Node) -> [(i32, i32, i32, i32); 2] { [self.extents_in(n.obj, 0), self.extents_in(n.obj, 1)] }
+    /// The innermost thing at a point of the screen. Asked twice: a browser answers the first time with what it knew, and looks then.
+    pub fn at_point(&self, root: O, (x, y): (i32, i32)) -> Option<O> {
+        unsafe {
+            let c = (self.component)(root);
+            if c.is_null() { return None }
+            let first = (self.hit)(c, x, y, 0, std::ptr::null_mut());
+            if first.is_null() { return None }
+            crate::sleep(12);
+            Some((self.hit)(c, x, y, 0, std::ptr::null_mut())).filter(|h| !h.is_null() && *h != root)
+        }
+    }
+    /// It and what it lies in, from the inside out.
+    fn up(&self, o: O) -> Vec<O> {
+        let mut all = vec![o];
+        while let Some(p) = all.last().map(|l| unsafe { (self.parent)(*l, std::ptr::null_mut()) }).filter(|p| !p.is_null() && all.len() < 60) { all.push(p) }
+        all
+    }
+    /// Whether it is a part of a web page.
+    pub fn in_page(&self, o: O) -> bool { self.up(o).iter().any(|o| unsafe { take((self.role)(*o, std::ptr::null_mut())) }.starts_with("document")) }
+    /// Whether one is a part of the other.
+    pub fn akin(&self, a: O, b: O) -> bool { a == b || self.up(a).contains(&b) || self.up(b).contains(&a) }
+    /// Whether the first belongs to the second as far as a press goes: it takes its very place, as a picture that begins to play under the pointer, or both are parts of
+    /// one small thing.
+    pub fn beside(&self, a: O, b: O) -> bool {
+        let (ra, rb) = (self.extents_in(a, 0), self.extents_in(b, 0));
+        let area = |r: (i32, i32, i32, i32)| i64::from(r.2.max(0)) * i64::from(r.3.max(0));
+        let both = area((0, 0, (ra.0 + ra.2).min(rb.0 + rb.2) - ra.0.max(rb.0), (ra.1 + ra.3).min(rb.1 + rb.3) - ra.1.max(rb.1)));
+        if area(rb) == 0 { return false }
+        if both * 10 > (area(ra) + area(rb) - both) * 6 { return true }
+        let of_a = self.up(a);
+        self.up(b).iter().skip(1).take(3).find(|p| of_a.contains(p)).is_some_and(|p| area(self.extents_in(*p, 0)) <= area(rb) * 6)
+    }
+    /// What it is, for a person or an agent: the nearest thing round it that has a name.
+    pub fn words_of(&self, o: O) -> String {
+        let named = |o: &O| unsafe { (take((self.role)(*o, std::ptr::null_mut())), take((self.name)(*o, std::ptr::null_mut()))) };
+        let all: Vec<(String, String)> = self.up(o).iter().take(6).map(named).collect();
+        let pick = all.iter().find(|(r, n)| !n.trim().is_empty() && matches!(r.as_str(), "button" | "push button" | "link" | "dialog" | "alert")).or_else(|| all.iter().find(|(_, n)| !n.trim().is_empty())).or(all.first());
+        pick.map(|(r, n)| if n.trim().is_empty() { r.clone() } else { format!("{r} {:?}", crate::brief::name(n.trim(), 60)) }).unwrap_or_default()
+    }
+    /// The last few characters before the cursor, without reading the rest. None when the field does not tell.
+    pub fn before_caret(&self, n: &Node, many: i32) -> Option<String> {
+        unsafe {
+            let t = (self.text_iface)(n.obj);
+            if t.is_null() { return None }
+            let c = (self.caret)(t, std::ptr::null_mut());
+            if c < 0 { return None }
+            if c == 0 { return Some(String::new()) }
+            Some(take((self.text)(t, (c - many).max(0), c, std::ptr::null_mut())))
+        }
+    }
     /// How many characters a field holds, without reading them.
     pub fn length(&self, n: &Node) -> Option<i32> { unsafe { let i = (self.text_iface)(n.obj); (!i.is_null()).then(|| (self.chars)(i, std::ptr::null_mut())) } }
     pub fn actionable(&self, n: &Node) -> bool { unsafe { !(self.action_iface)(n.obj).is_null() } }

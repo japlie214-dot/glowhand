@@ -22,6 +22,9 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
             Ok(true) => {}
             Ok(false) => unsure.push(*name),
             Err(e) => {
+            // a window that came in is the reason more often than the field is
+            let way = if e.found.iter().any(|f| f.starts_with(crate::aim::DIALOG)) { None } else { access(s, w).ok().and_then(|(ax, nodes)| crate::quietly(|| crate::aim::in_the_way(&ax, &nodes))) };
+            let e = match way { Some(d) => e.found(d).next("deal with that dialog first, then the same again"), None => e };
             let e = e.found(if done.is_empty() { "filled before it: nothing".into() } else { format!("filled before it: {} (not read back yet)", done.join(", ")) });
             return Err(e.next(format!("then look at what the fields hold, and go on from {name:?}")));
             }
@@ -193,6 +196,13 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
             // in sight: its point is known, and need not be looked up again. What covers it is still noticed
             let (x, y) = (n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2);
             let seen = s.content(w).is_ok_and(|c| c.has(x, y)) && ax.has_state(n.obj, a11y::SENSITIVE);
+            // what lies over it, or moves it, on the way there is noticed as well; one that is covered goes the long way, which waits a little and says by what
+            crate::aim::forget();
+            let free = match (seen, nodes.first().map(|n| n.obj), a11y::A11y::load()) {
+                (true, Some(root), Ok(again)) => crate::quietly(|| crate::aim::at(again, root, (*n).clone(), (x, y), true, &crate::aim::drawn(&ax, &nodes))).ok(),
+                _ => Some((x, y)),
+            };
+            let (seen, (x, y)) = (seen && free.is_some(), free.unwrap_or((x, y)));
             let (px, py) = (x.to_string(), y.to_string());
             let point = [("x", px.as_str()), ("y", py.as_str())];
             let to: &[(&str, &str)] = if seen { &point } else { &by };
@@ -221,12 +231,12 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
                     if !ax.has_state(n.obj, a11y::SENSITIVE) || !ax.has_state(n.obj, a11y::EDITABLE) { return Err(Fail::new("CONTROL_DISABLED", format!("{exact:?} cannot be written in")).next("fill in or select whatever it depends on first")) }
                     follow::show(s, w, &ax, n)?;
                     // what is right already is left alone: written over with the same, nobody could tell that anything had arrived
-                    if value.is_empty() || ax.field_text(n.obj).is_none_or(|t| t != value) { typed(s, w, to, value)? }
+                    if value.is_empty() || ax.field_text(n.obj).is_none_or(|t| t != value) { typed(s, w, to, value, &by)? }
                 }
                 // in the open, as a person does it, where the field takes that; else, and for what it makes of it, its value is set
                 _ if follow::calm() && ax.settable(n) == Some(true) && !matches!(role.as_str(), "spin button" | "slider") && ax.has_state(n.obj, a11y::EDITABLE) && ax.has_state(n.obj, a11y::SENSITIVE) => {
                     follow::show(s, w, &ax, n)?;
-                    match typed(s, w, to, value) {
+                    match typed(s, w, to, value, &by) {
                         Ok(()) if ax.field_text(n.obj).is_some_and(|t| t == value) => {}
                         // the person has the mouse, the keyboard or another window: it is not ours to go on
                         Err(e) if matches!(e.code, "POINTER_MOVED" | "FIELD_CHANGED" | "FIELD_CHANGED_MIDSEND" | "FOCUS_LOST_MIDSEND" | "KEYBOARD_CHANGED_MIDSEND" | "PASSWORD_FIELD") => return Err(e),
@@ -235,7 +245,7 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
                 }
                 k => match go(&command("set", w, &[&by[..], &[("value", value)]].concat())) {
                     // a number field in a web page says that it takes a value, and does not: then as a person does it
-                    Err(e) if e.code == "VALUE_NOT_SET" && k == "spin" => { follow::show(s, w, &ax, n)?; typed(s, w, to, value)? }
+                    Err(e) if e.code == "VALUE_NOT_SET" && k == "spin" => { follow::show(s, w, &ax, n)?; typed(s, w, to, value, &by)? }
                     r => r?,
                 },
             }
@@ -243,18 +253,20 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
         }
         if !by_sight(&nodes) {
             let there: Vec<String> = nodes.iter().filter(|n| matches!(kind_of(&n.role), Some("input" | "check" | "combo" | "spin" | "slider" | "radio" | "toggle")) && !n.name.is_empty()).map(|n| format!("{:?}", brief::name(&n.name, 50))).collect();
-            return Err(Fail::new("CONTROL_NOT_FOUND", format!("no field is named {name:?}")).found(format!("fields here: {}", brief::list(&there, 20, ", "))));
+            let f = Fail::new("CONTROL_NOT_FOUND", format!("no field is named {name:?}"));
+            if let Some(d) = crate::aim::in_the_way(&ax, &nodes) { return Err(f.found(d).next("deal with that dialog first, then the same again")) }
+            return Err(f.found(format!("fields here: {}", brief::list(&there, 20, ", "))));
         }
     }
     by_picture(s, w, name, value)
 }
 
 /// Clicks a field, selects what is there and writes over it.
-fn typed(s: &X, w: u32, to: &[(&str, &str)], value: &str) -> R<()> {
+fn typed(s: &X, w: u32, to: &[(&str, &str)], value: &str, by: &[(&str, &str)]) -> R<()> {
     let waited = crate::turn::waited();
-    match typed_once(s, w, to, value) {
+    match typed_once(s, w, to, value, by) {
         // the person came between the click and the letters: what they pressed took the cursor out of the field, and it is chosen again
-        Err(e) if matches!(e.code, "INTERRUPTED_MIDSEND" | "KEYS_INTERRUPTED" | "FIELD_CHANGED") && crate::turn::waited() != waited && holds_none_of_theirs(s, w, value) => typed_once(s, w, to, value),
+        Err(e) if matches!(e.code, "INTERRUPTED_MIDSEND" | "KEYS_INTERRUPTED" | "FIELD_CHANGED") && crate::turn::waited() != waited && holds_none_of_theirs(s, w, value) => typed_once(s, w, to, value, by),
         r => r,
     }
 }
@@ -263,14 +275,14 @@ fn holds_none_of_theirs(s: &X, w: u32, value: &str) -> bool {
     let Ok((ax, nodes)) = access_drawn(s, w) else { return false };
     nodes.iter().filter(|n| ax.has_state(n.obj, a11y::FOCUSED)).filter_map(|n| ax.field_text(n.obj)).all(|t| part_of(&t, value))
 }
-fn typed_once(s: &X, w: u32, to: &[(&str, &str)], value: &str) -> R<()> {
-    go(&command("click", w, to))?;
+fn typed_once(s: &X, w: u32, to: &[(&str, &str)], value: &str, by: &[(&str, &str)]) -> R<()> {
+    match go(&command("click", w, to)) { Err(e) if e.code == "CONTROL_MOVING" => { sleep(200); go(&command("click", w, by))? } r => r? }
     follow::rest(120);
     // the click may have gone to something else, whose text is not to be written over
     if s.active() != w { return Err(Fail::new("NOT_FOCUSED", "the click did not bring the window to the front")) }
     go(&command("key", w, &[("keys", "ctrl+a")]))?;
     if value.is_empty() { go(&command("key", w, &[("keys", "delete")])) }
-    else { go(&command(if value.contains('\n') || value.chars().count() > follow::TYPED { "paste" } else { "type" }, w, &[("text", value)])) }
+    else { go(&command(if value.contains('\n') || value.chars().count() > follow::TYPED { "paste" } else { "type" }, w, &[("text", value), ("into", "field")])) }
 }
 
 /// The box that belongs to a label: the nearest one to its right in the same row, or else right below it.
