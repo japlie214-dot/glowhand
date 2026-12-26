@@ -17,7 +17,13 @@ impl Rect {
     pub fn text(&self) -> String { format!("{},{} {}x{}", self.x, self.y, self.w, self.h) }
 }
 
-pub struct X { pub c: RustConnection, pub root: Window, pub screen: usize }
+pub struct X {
+    pub c: RustConnection, pub root: Window, pub screen: usize,
+    /// A window that is never shown, to ask who has the keyboard.
+    probe: std::sync::atomic::AtomicU32,
+    /// The window worked in, once it is certain that no other program had the keyboard: from then on nobody may take it unnoticed.
+    ours: std::sync::atomic::AtomicU32,
+}
 
 /// A question to a window, "are you still there?" (`_NET_WM_PING`), put behind the input just sent.
 /// Silence is proof that its program is not done with that input yet, or has not even got to it. An answer proves nothing: a browser or a terminal
@@ -48,7 +54,7 @@ impl X {
                 .next("ask the user to log out and choose \"Xfce Session\" (not the Wayland one) on the login screen"));
         }
         match x11rb::connect(named) {
-            Ok((c, screen)) => { let root = c.setup().roots[screen].root; Ok(X { c, root, screen }) }
+            Ok((c, screen)) => { let root = c.setup().roots[screen].root; Ok(X { c, root, screen, probe: Default::default(), ours: Default::default() }) }
             Err(e) => {
                 let mut f = Fail::new("NO_DISPLAY", "could not connect to the X display").found(format!("connect error: {e}"));
                 if display.is_empty() {
@@ -343,11 +349,65 @@ impl X {
         refused
     }
 
+    // ----- who has the keyboard -----
+    /// Whether some program has seized the keyboard or the mouse, so that everything goes to it, whatever window is in front: a prompt for a
+    /// password, an open menu, a remote desktop. Asked by trying to seize it with a window that is not shown: the server says
+    /// who comes first, and nothing else happens.
+    pub fn seized(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut w = self.probe.load(Relaxed);
+        if w == 0 { let Ok(new) = self.helper_window() else { return false }; w = new; self.probe.store(w, Relaxed); }
+        let keys = self.c.grab_keyboard(false, w, x11rb::CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC);
+        keys.ok().and_then(|k| k.reply().ok()).is_some_and(|r| r.status == GrabStatus::ALREADY_GRABBED)
+    }
+    /// The same, but not for a moment only, as when the window manager looks at a shortcut.
+    fn stays_seized(&self) -> bool { (0..6).all(|i| { if i > 0 { sleep(50) } self.seized() }) }
+    /// The menus that may have seized it for this window: those of its program, or of one that does not say who it is.
+    fn own_menu(&self, w: Window) -> bool {
+        let pid = self.pid(w);
+        self.is_popup(w) || self.popups().into_iter().any(|p| { let of = self.pid(p); (of == 0 && self.is_menu(p) || of != 0 && of == pid) && !self.is_notification(p) && !self.is_tooltip(p) })
+    }
+    /// Before keys or clicks are sent to a window: does another program get them? When it cannot be told whose hold it is, the window's
+    /// own is assumed, as before.
+    pub fn unseized(&self, w: Window) -> R<()> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.ours.store(0, Relaxed);
+        if !self.stays_seized() { self.ours.store(w, Relaxed); return Ok(()) }
+        if self.own_menu(w) { return Ok(()) }
+        match self.seizer(w) { Some(by) => Err(self.taken(w, by)), None => Ok(()) }
+    }
+    /// Large enough to be seen, and on the screen: window managers keep hidden helpers beside it.
+    fn on_show(&self, w: Window) -> bool { let (sw, sh) = self.screen_size(); self.geometry(w).is_ok_and(|g| g.w > 30 && g.h > 20 && g.x < sw && g.y < sh && g.x + g.w > 0 && g.y + g.h > 0) }
+    /// Most likely the window in front, or else what lies above this one.
+    fn seizer(&self, w: Window) -> Option<Window> {
+        let (pid, front) = (self.pid(w), self.active());
+        let other = |o: Window| o != 0 && o != w && (pid == 0 || self.pid(o) != pid) && !self.is_backdrop(o) && !self.is_notification(o) && !self.is_tooltip(o) && !crate::glow::ours(&self.title(o));
+        if other(front) { return Some(front) }
+        // a menu of the desktop; the frames round windows are popups too, but say nothing about themselves
+        if let Some(p) = self.popups().into_iter().rev().find(|&p| other(p) && (self.pid(p) != 0 || self.is_menu(p)) && self.on_show(p)) { return Some(p) }
+        let above = self.prop32(self.root, "_NET_CLIENT_LIST_STACKING");
+        let at = above.iter().position(|&o| o == w)?;
+        above[at + 1..].iter().rev().copied().find(|&o| other(o) && !self.minimized(o) && self.elsewhere(o).is_none())
+    }
+    fn taken(&self, w: Window, by: Window) -> Fail {
+        Fail::new("KEYBOARD_TAKEN", format!("another window has taken the keyboard and the mouse for itself, so what is meant for window {w} would go there"))
+            .found(format!("most likely {by} ({:?})", if self.title(by).is_empty() { self.class(by).split(' ').next().unwrap_or("").to_string() } else { self.title(by) }))
+            .next(format!("see what it wants: tree --id {by} --compact, or `shot`. A password is the person's to type: ask them, then go on"))
+    }
+    /// Just before each press: nobody has come between since `unseized`.
+    fn still_ours(&self) -> R<()> {
+        let w = self.ours.load(std::sync::atomic::Ordering::Relaxed);
+        if w == 0 || !self.seized() || self.own_menu(w) || !self.stays_seized() { return Ok(()) }
+        // it opened while we worked: whoever it is, it is not ours
+        let by = self.seizer(w).or_else(|| self.windows().into_iter().rev().find(|&o| o != w && !self.is_backdrop(o))).unwrap_or(0);
+        Err(self.taken(w, by))
+    }
+
     // ----- input -----
     fn fake(&self, kind: u8, detail: u8, px: i32, py: i32) -> R<()> {
         // record a press before it is sent, forget a release after
         let press = match kind { KEY_PRESS_EVENT => Some(Held::Key(detail)), BUTTON_PRESS_EVENT => Some(Held::Button(detail)), _ => None };
-        if let Some(h) = press { held::mark_sent(); held::set(h, true); }
+        if let Some(h) = press { self.still_ours()?; held::mark_sent(); held::set(h, true); }
         x(self.c.xtest_fake_input(kind, detail, 0, self.root, px as i16, py as i16, 0), "sending input")?;
         x(x(self.c.get_input_focus(), "sending input")?.reply(), "sending input")?;
         match kind { KEY_RELEASE_EVENT => held::set(Held::Key(detail), false), BUTTON_RELEASE_EVENT => held::set(Held::Button(detail), false), _ => {} }
@@ -501,6 +561,10 @@ impl X {
         let total = text.chars().count();
         let pace = crate::follow::letter_ms(total);
         for (n, ch) in text.chars().enumerate() {
+            if n > 0 { if let Err(e) = self.still_ours() {
+                return Err(Fail { code: "KEYBOARD_TAKEN_MIDSEND", what: format!("after {n} of {total} characters another window took the keyboard; typing stopped there"), ..e }
+                    .next(format!("then read the field, and type only what is missing of the {total} characters")));
+            } }
             if self.active() != w {
                 return Err(Fail::new("FOCUS_LOST_MIDSEND", format!("focus moved after {n} of {total} characters; typing stopped"))
                     .found(format!("focus is now on {:?}", self.title(self.active())))

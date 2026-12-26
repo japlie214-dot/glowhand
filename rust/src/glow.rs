@@ -16,6 +16,8 @@ use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
 
 pub const TITLE: &str = "glowhand-glow";
+/// Whether a window of this title is one of glowhand's own signs on the screen.
+pub fn ours(title: &str) -> bool { title == TITLE || title == crate::ask::TITLE }
 pub const LEAD_MS: u64 = 2000;
 /// The warning when someone is at the keyboard or mouse: they get longer to finish what they are doing.
 const LEAD_BUSY_MS: u64 = 15_000;

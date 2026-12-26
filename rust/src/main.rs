@@ -2438,6 +2438,7 @@ fn dispatch(a: &Args) -> R<()> {
             glow::acquire()?;
             if w != 0 && cmd != "shot" && cmd != "text" { keep_look(&s, w) }
             if w != 0 { await_control(&s, w, a)?; }
+            if matches!(cmd, "type" | "paste" | "key" | "click" | "drag" | "scroll" | "hover") { s.unseized(w)? }
             let open = watched(&s, cmd);
             let unseen = open.as_ref().map(|_| unseen::before(&s, w, a));
             let r = act(&s, w, a);

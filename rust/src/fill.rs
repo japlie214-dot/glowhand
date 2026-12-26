@@ -20,8 +20,8 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
             Ok(true) => {}
             Ok(false) => unsure.push(*name),
             Err(e) => {
-            let e = e.found(format!("filled before it: {}", if done.is_empty() { "nothing".into() } else { done.join(", ") }));
-            return Err(e.next(format!("then go on with the fields from {name:?} on")));
+            let e = e.found(if done.is_empty() { "filled before it: nothing".into() } else { format!("filled before it: {} (not read back yet)", done.join(", ")) });
+            return Err(e.next(format!("then look at what the fields hold, and go on from {name:?}")));
             }
         }
         done.push(format!("{name:?}"));
