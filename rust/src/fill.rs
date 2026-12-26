@@ -141,6 +141,8 @@ fn warned() -> R<bool> {
     Ok(start.elapsed().as_millis() > 200)
 }
 
+/// So long a list may take to come and to tell what it offers: some fetch it first, and a busy computer takes longer for everything.
+const LIST_MS: u128 = 5000;
 /// Opens a list and clicks the value in it, and nowhere else: a button of that name in the window is not meant. When the list does
 /// not have it, the list is closed again, so that the next step finds the window as it was, and what it offers is told.
 fn pick(s: &X, w: u32, name: &str, value: &str, to: &[(&str, &str)]) -> R<()> {
@@ -149,20 +151,28 @@ fn pick(s: &X, w: u32, name: &str, value: &str, to: &[(&str, &str)]) -> R<()> {
     let opened = || s.menus_of(w).into_iter().filter(|m| !before.contains(m)).collect::<Vec<u32>>();
     let area = |m: &u32| s.content(*m).ok();
     let gone = || { for _ in 0..20 { if opened().is_empty() { return true } sleep(50) } false };
-    let start = std::time::Instant::now();
     go(&command("click", w, to))?;
+    // the way of the pointer is not the app's time
+    let start = std::time::Instant::now();
     let same = |t: &str| crate::short_name(t) == crate::short_name(value);
     let (mut open, mut offers): (Vec<u32>, Vec<(String, i32, i32)>) = (vec![], vec![]);
-    while start.elapsed().as_millis() < 2000 {
-        sleep(700); // GTK drops a click on a menu that has just opened
+    let mut seen: Option<usize> = None;
+    sleep(700); // GTK drops a click on a menu that has just opened
+    while start.elapsed().as_millis() < LIST_MS {
+        let was = open.len();
         open = opened();
+        if was == 0 && !open.is_empty() && start.elapsed().as_millis() > 1000 { sleep(700); }
         // where they are drawn: some toolkits leave out the shadow round a list
         let mut nodes: Vec<a11y::Node> = access_drawn(s, w).map(|(_, n)| n).unwrap_or_default();
         for m in &open { if let Ok((ax, own)) = access_drawn(s, *m) { nodes.extend(own); nodes.extend(hidden_too(s, *m, &ax)) } }
         let mut met = known.clone();
         offers = nodes.iter().filter(|n| !n.name.trim().is_empty() && !matches!(n.role.as_str(), "frame" | "window" | "combo box") && met.insert(n.obj))
             .map(|n| (n.name.trim().to_string(), n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).collect();
-        if offers.iter().any(|o| same(&o.0)) || !open.is_empty() { break }
+        if offers.iter().any(|o| same(&o.0)) { break }
+        // open, and it offers the same as at the last look: that is all there is. One that reports nothing gets a little longer
+        if !open.is_empty() && seen == Some(offers.len()) && (!offers.is_empty() || start.elapsed().as_millis() > 1500) { break }
+        seen = (!open.is_empty()).then_some(offers.len());
+        sleep(250);
     }
     // a list that reports nothing is read off the picture
     let read = offers.is_empty() && ocr::installed();
