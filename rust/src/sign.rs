@@ -290,7 +290,7 @@ pub fn words(doing: &str, field: &str, for_s: u64) -> String {
 }
 
 #[derive(Default)]
-pub struct Signs { tag: Plate, arrow: Plate, card: Plate, corner: Option<(u32, usize)>, held: Option<(i32, i32)> }
+pub struct Signs { tag: Plate, arrow: Plate, card: Plate, corner: Option<(u32, usize)>, held: Option<(i32, i32)>, points: bool }
 impl Signs {
     /// All of it, as it should be now. Called a few times a second, and more often while the pointer moves.
     pub fn show(&mut self, k: &Kit, turn: Turn, monitor: &Rect, hint: &str) {
@@ -318,7 +318,8 @@ impl Signs {
             _ if !busy && age("idle").is_some_and(|i| i.as_millis() > 900) || doing == glow::IN_CONTROL => ("Thinking".to_string(), BLUE),
             _ => (words(&doing, &read("field"), age("doing").map_or(0, |a| a.as_secs())), BLUE),
         };
-        let Some(pointer) = k.s.pointer_at() else { return };
+        self.points = busy && matches!(doing.split(' ').next(), Some("click" | "hover" | "drag" | "scroll" | "open"));
+        let Some(pointer) = self.stands(k, em) else { return };
         // in their turn the agent's pointer stays where it was, and shows that it has a place to come back to
         let at = match turn { Turn::Theirs(_) => *self.held.get_or_insert(self.last(pointer, em)), _ => { self.held = None; pointer } };
         if matches!(turn, Turn::Theirs(_)) {
@@ -328,10 +329,25 @@ impl Signs {
         let _ = self.tag.put(k, format!("{text}{ground:?}"), || tag(&text, em, ground), |w, h| beside(at, w, h, monitor, em));
         self.tag.raise(k);
     }
+    /// Where the tag belongs. That is the pointer; but when the person has left it in a window of theirs and the agent goes on with letters and keys,
+    /// it is the window that these go to: the framed field, or its lower corner.
+    fn stands(&self, k: &Kit, em: i32) -> Option<(i32, i32)> {
+        let p = k.s.pointer_at()?;
+        if self.points { return Some(p) }
+        let front = k.s.active();
+        let Ok(g) = k.s.geometry(front) else { return Some(p) };
+        // over a menu, or the desktop, it is not in anybody's window
+        let at = k.s.window_at(p.0, p.1);
+        if g.has(p.0, p.1) || at.is_none_or(|w| w == front || k.s.is_popup(w) || k.s.is_backdrop(w)) || !crate::film::worked().contains(&front) { return Some(p) }
+        let f = std::fs::read_to_string(dir().join("frame")).unwrap_or_default();
+        let v: Vec<i32> = f.split(' ').filter_map(|n| n.parse().ok()).collect();
+        if let [x, y, w, h, ..] = v[..] { if h < em * 5 && g.has(x + w / 2, y + h / 2) { return Some((x + w / 3, y + h - em)) } }
+        Some((g.x + g.w * 2 / 3, g.y + g.h - em * 5))
+    }
     /// Only the tag goes along with the pointer.
     pub fn follow(&mut self, k: &Kit, monitor: &Rect) {
         if self.held.is_some() || self.tag.win.is_none() { return }
-        let Some(p) = k.s.pointer_at() else { return };
+        let Some(p) = self.stands(k, em(monitor)) else { return };
         let to = beside(p, self.tag.size.0, self.tag.size.1, monitor, em(monitor));
         if to != self.tag.at { if let Some(w) = self.tag.win { let _ = k.s.c.configure_window(w, &ConfigureWindowAux::new().x(to.0).y(to.1)); let _ = k.s.c.flush(); } self.tag.at = to; }
     }

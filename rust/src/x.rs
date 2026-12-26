@@ -603,7 +603,7 @@ impl X {
                 return Err(Fail::new("KEYBOARD_CHANGED_MIDSEND", format!("after {n} of {total} characters: {why}; typing stopped"))
                     .next(format!("take a `shot`, then send only the remaining {} characters; do not resend the whole text", total - n)));
             }
-            let sym = match ch as u32 { 9 => 0xff09, c @ 0x20..=0x7e | c @ 0xa0..=0xff => c, c => 0x0100_0000 | c };
+            let sym = match ch as u32 { 9 => 0xff09, 10 => 0xff0d, c @ 0x20..=0x7e | c @ 0xa0..=0xff => c, c => 0x0100_0000 | c };
             let (code, shifted) = match Self::lookup(map, sym, group) {
                 Some(found) => found,
                 None => {
@@ -619,6 +619,8 @@ impl X {
                     (used[&sym], false)
                 }
             };
+            // a line break with shift is one everywhere, and sends nothing
+            let shifted = shifted || ch == '\n';
             if shifted { self.fake(KEY_PRESS_EVENT, shift, 0, 0)?; }
             self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
             if shifted { self.fake(KEY_RELEASE_EVENT, shift, 0, 0)?; }

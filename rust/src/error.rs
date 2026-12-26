@@ -22,6 +22,7 @@ impl Fail {
     /// The same for the person who looks on: what is in the way, in a few plain words.
     pub fn plainly(&self) -> String {
         let quoted = || self.found.iter().chain([&self.what]).filter_map(|t| t.split('"').nth(1)).find(|t| !t.trim().is_empty()).map(|t| format!(" “{}”", crate::brief::name(t, 40))).unwrap_or_default();
+        if let Some(d) = self.found.iter().find(|f| f.starts_with(crate::aim::DIALOG)) { return d.split('"').nth(1).filter(|t| !t.trim().is_empty()).map_or("Something came in between".into(), |t| format!("“{}” came in between", crate::brief::name(t, 40))) }
         match self.code {
             "KEYBOARD_TAKEN" | "KEYBOARD_TAKEN_MIDSEND" => format!("Another window{} wants an answer first", quoted()),
             "DIALOG_IN_FRONT" => format!("A dialog{} is in the way", quoted()),
@@ -34,10 +35,15 @@ impl Fail {
             "DECLINED" => "You said no; this is not done".into(),
             "NO_ANSWER" => "No answer; this is not done".into(),
             "CHANGED_MEANWHILE" | "PICTURE_OUTDATED" | "STALE_INDEX" | "CONTROL_MOVING" => "This looks different now; looking again".into(),
-            "INTERRUPTED_MIDSEND" | "KEYS_INTERRUPTED" | "FIELD_CHANGED" | "FIELD_CHANGED_MIDSEND" => "Something changed here; looking before going on".into(),
+            "INTERRUPTED_MIDSEND" | "KEYS_INTERRUPTED" | "FIELD_CHANGED" | "FIELD_CHANGED_MIDSEND" | "PLACE_LOST" => "Something changed here; looking before going on".into(),
             _ => "That did not work; looking for another way".into(),
         }
     }
+}
+
+impl Fail {
+    /// The command was worded wrongly and nothing was tried: that is no news for the person.
+    pub fn is_slip(&self) -> bool { ["UNKNOWN_", "MISSING_", "BAD_", "OPTIONS_", "NO_TARGET", "NOT_A_NUMBER"].iter().any(|p| self.code.starts_with(p)) }
 }
 
 impl fmt::Display for Fail {

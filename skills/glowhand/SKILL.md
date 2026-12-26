@@ -28,7 +28,7 @@ Shell variables last one call; the working directory carries over.
 | List the controls of a window | `hand tree --id ID --compact` (`--match word`); after an action `--changes`: only what is different |
 | Click one | `hand click --id ID --match Save` (`--index n`, `--role button`) |
 | Fill a form in one call | `hand fill --id ID "Name=Ann" "Subscribe=on" --press "Save"`. `FILLED` counts only what was read back; look at what it calls `NOT_VERIFIED` |
-| Type, paste, press keys | `hand type --id ID --text "..."`, `hand paste --id ID --file f` (line breaks too), `hand key --id ID --keys "ctrl+s enter"` |
+| Type, paste, press keys | `hand type --id ID --text "..."` (a letter with line breaks too), `hand paste --id ID --file f`, `hand key --id ID --keys "ctrl+s enter"` |
 | Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = window stops changing) |
 | See it | `hand shot --id ID` / `hand shot` for the screen (`--pointer` shows where the pointer is) |
 | An app that `tree` cannot read | `hand look --id ID` lists what is on the picture, with numbers; `hand click --id ID --seen 12`, or by name in one go: `--seen "Reset for free"` |
@@ -82,7 +82,8 @@ form", and in `next` what you expect to do after it. One call for each step they
 
 **They may take the mouse at any time.** A command under way then waits where it is, and goes on by itself once they have been still for
 a while, at the very letter where it stopped. You need not do anything; a `NOTE` tells you that it waited, and how long. What they opened or moved meanwhile is theirs.
-When something no longer fits, the command says so (`CHANGED_MEANWHILE`, `INTERRUPTED_MIDSEND`): look, then go on from there.
+If they used your window, the cursor is put back where you were, and in a long text yours goes on beside what they wrote. `launch` opens a document in a window of your own where the program can do that.
+When something no longer fits, the command says so (`CHANGED_MEANWHILE`, `INTERRUPTED_MIDSEND`, `PLACE_LOST`): look, then go on from there.
 **At the end** a card tells them what was done, and one click on it keeps a film of the job. When they ask you for it: `hand film` (about 10 s) makes an
 .mp4 in their folder for films, `hand film --out job.png` at once one picture with a panel for each step, good for a chat. It is of the last job between
 `begin` and `end`, kept in memory only; the next job takes its place. Their own turns are not on it, password boxes are black, and

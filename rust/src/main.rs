@@ -21,9 +21,11 @@ mod notes;
 mod notices;
 mod ocr;
 mod news;
+mod ownwin;
 mod page;
 mod draft;
 mod record;
+mod place;
 mod places;
 mod run;
 mod screen;
@@ -112,7 +114,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   page ... --changes --timeout S [--every S]   wait until something is new, and look every 300 s: run it in the background
   page    [--tab N] --check            whether sites can see that a program drives this browser; no site is asked
   page    [--tab N] [--into FIELD [--nth N]] [--type T] [--keys K]   type into it in the background: the real keyboard and pointer stay free
-  type    --id ID --text T             never presses Enter
+  type    --id ID --text T             never presses Enter; a line break is typed as one
   paste   --id ID (--text T | --file F) [--keys ctrl+v]
   key     --id ID --keys \"ctrl+s enter\"
   shortcuts [--id ID] [--match W]      keyboard shortcuts of the desktop, or of one app, in `key --keys` form
@@ -1772,9 +1774,25 @@ fn resume(s: &X, w: u32, field: Option<(&A11y, &a11y::Node)>, done: usize, text:
     if let Some((ax, n)) = field {
         if !quietly(|| ax.has_state_now(n.obj, a11y::FOCUSED)) { quietly(|| ax.focus(n)); sleep(150); }
         if !quietly(|| ax.has_state_now(n.obj, a11y::FOCUSED)) && used { return stop("the text cursor is not in the field any more".into()) }
-        if held.is_some() && read() != held { return stop("the field was changed".into()) }
+        let now = read();
+        if held.is_some() && now != held {
+            // two write in one document, as in a shared one: theirs stays where it is, and the agent's goes on after its own last letter
+            let (now, sent): (Vec<char>, Vec<char>) = (now.unwrap_or_default().chars().collect(), text.chars().take(done).collect());
+            if quietly(|| ax.has_state(n.obj, a11y::MULTI_LINE)) && done >= 8 {
+                for got in (done - 3..=done).rev() {
+                    let near = &sent[got.saturating_sub(24)..got];
+                    let Some(at) = place::after(&now, near.len(), caret.map_or(now.len(), |c| c as usize), |t| t == near) else { continue };
+                    if !quietly(|| ax.stand_at(n, at as i32)) { break }
+                    println!("NOTE the person wrote in the same text meanwhile. Theirs is untouched, and this goes on after your own last letter");
+                    point_out_field(n);
+                    if got < done { s.type_text(w, &sent[got..].iter().collect::<String>(), &|_| Ok(()))?; }
+                    return Ok(())
+                }
+            }
+            return stop("the field was changed".into())
+        }
         // what was typed stands before the cursor, wherever they pressed in it
-        if let Some(c) = caret { if quietly(|| ax.caret(n)) != Some(c) { quietly(|| ax.put_caret(n, c)); sleep(40); if quietly(|| ax.caret(n)) != Some(c) { return stop("the text cursor is somewhere else in the field".into()) } } }
+        if let Some(c) = caret { if used || quietly(|| ax.caret(n)) != Some(c) { if !quietly(|| ax.stand_at(n, c)) { return stop("the text cursor is somewhere else in the field".into()) } } }
         point_out_field(n);
         // a letter that was on its way when they pressed elsewhere may have gone nowhere: the field tells how far it really got
         if let Some(t) = &held {
@@ -1793,6 +1811,9 @@ fn arrived(before: &str, sent: &[char]) -> Option<usize> {
     (least..=sent.len()).rev().find(|&k| (k > 0 || before.is_empty()) && before.ends_with(&sent[..k].iter().collect::<String>()))
 }
 fn point_out_field(n: &a11y::Node) { follow::point_out(&Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }) }
+
+/// A letter of so many characters is still written before the eyes of whoever looks on; a longer one is pasted.
+const LETTER: usize = 900;
 
 /// Types into this field for as long as it keeps the cursor: a press of the person's or the app itself can take it to another
 /// one, which may be for a password. An app that does not say where the cursor is now gets all of it, as before.
@@ -1997,7 +2018,12 @@ fn is_chromium(pid: u32) -> bool {
     std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|e| e.parent().map(|d| d.join("chrome_100_percent.pak").exists())).unwrap_or(false)
 }
 
-fn read_back(field: Option<(A11y, a11y::Node, String)>, sent: &str) -> R<String> {
+fn read_back(s: &X, w: u32, field: Option<(A11y, a11y::Node, String)>, sent: &str) -> R<String> {
+    let r = read_field(&field, sent);
+    if let (Ok(_), Some((ax, n, _))) = (&r, &field) { place::note(s, w, ax, n) }
+    r
+}
+fn read_field(field: &Option<(A11y, a11y::Node, String)>, sent: &str) -> R<String> {
     let Some((ax, n, before)) = field else { return Ok("not verified: no readable text field has the focus, check with shot".into()) };
     // which field it was: the cursor may have been in another one than the agent thinks
     let name = if n.name.trim().is_empty() { String::new() } else { format!(" {:?}", brief::name(&n.name, 60)) };
@@ -2351,26 +2377,36 @@ fn launch(args: &[String]) -> R<()> {
     let (args, program) = (&args[..], &args[0]);
     let s = X::open()?;
     let before = s.windows();
+    let titles: Vec<(u32, String)> = before.iter().map(|&w| (w, s.title(w))).collect();
+    let own = film::worked();
+    let theirs = |w: &u32| !own.contains(w) && !s.is_dialog(*w) && !s.is_backdrop(*w) && ownwin::is_of(&s, *w, program);
+    // a document would come into the window of the person's that is there, as one more tab
+    let apart = if !screen::private() && before.iter().any(theirs) { ownwin::way(program, &args[1..]) } else { None };
     glow::acquire()?;
     use std::os::unix::process::CommandExt;
     let mut c = Command::new(program);
     let extra = menu::extra(program);
     let flags: Vec<&String> = extra.flags.iter().filter(|f| !args[1..].iter().any(|a| a.split('=').next() == f.split('=').next())).collect();
     let added: Vec<String> = extra.env.iter().map(|(k, v)| format!("{k}={v}")).chain(flags.iter().map(|f| f.to_string())).collect();
-    c.envs(extra.env.iter().map(|(k, v)| (k, v))).args(&flags);
+    c.envs(extra.env.iter().map(|(k, v)| (k, v))).args(&flags).args(&apart);
     c.args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
-    let child = c.spawn().map_err(|e| Fail::new("LAUNCH_FAILED", format!("could not start {program:?}")).found(e.to_string()));
-    let mut new = None;
+    let mut child = c.spawn().map_err(|e| Fail::new("LAUNCH_FAILED", format!("could not start {program:?}")).found(e.to_string()));
+    let (mut new, mut into) = (None, None);
     if child.is_ok() {
         let mine = child.as_ref().map(|c| c.id()).unwrap_or(0);
         let mut waited_for_own = 0;
-        for _ in 0..100 {
+        for i in 0..100 {
             sleep(100);
             let fresh: Vec<_> = listing(&s).into_iter().filter(|w| !before.contains(&w.0)).collect();
             if let Some(own) = fresh.iter().find(|w| s.pid(w.0) == mine) { new = Some(own.clone()); break }
             // another process may have opened it (launchers, single-instance apps): give our own 2 s first
             if !fresh.is_empty() { waited_for_own += 1; if waited_for_own > 20 { new = Some(fresh[0].clone()); break } }
+            // the program has handed it over to the one that runs already, and a window of that shows something else now
+            if i >= 15 && i % 5 == 0 && fresh.is_empty() && child.as_mut().is_ok_and(|c| matches!(c.try_wait(), Ok(Some(st)) if st.success())) {
+                into = titles.iter().find(|(w, was)| ownwin::is_of(&s, *w, program) && { let t = s.title(*w); !t.is_empty() && t != *was }).cloned();
+                if into.is_some() { break }
+            }
         }
     }
     // splash screens come and go, and dialogs arrive late: settle before reporting
@@ -2384,6 +2420,13 @@ fn launch(args: &[String]) -> R<()> {
     let _ = glow::stamp("until", glow::LINGER);
     let mut child = child?;
     if !added.is_empty() { println!("NOTE started as the application menu does, with {}", added.join(" ")); }
+    if let (Some(o), Some(_)) = (&apart, &new) { println!("NOTE started with {o}, so that it has a window of its own: the one that was there is the person's"); }
+    if let (None, Some((w, was))) = (&new, &into) {
+        println!("OPENED IN window {w}  {}  {:?}", s.geometry(*w).map(|g| g.text()).unwrap_or_default(), s.title(*w));
+        if own.contains(w) { film::worked_in(*w); return Ok(()) }
+        println!("NOTE it was there before and showed {was:?}: it is the person's, and they may go on writing in it. Better have a window of your own before you write anything: `shortcuts --id {w} --match window` tells what the app offers");
+        return Ok(());
+    }
     match new {
         Some((w, g, t)) => {
             film::worked_in(w);
@@ -2522,7 +2565,7 @@ fn dispatch(a: &Args) -> R<()> {
         "tree" | "look" if a.get("full").is_some() && !brief::whole_wanted() => { brief::full(true); let r = dispatch(a); brief::full(false); r }
         "tree" => tree(&s, target(&s, a)?, a),
         "look" => look_at(&s, target(&s, a)?, a),
-        "fill" => { let w = target(&s, a)?; fill::run(&s, w, a.need("field")?, a.get("press")) }
+        "fill" => { let w = target(&s, a)?; place::busy(true); let r = fill::run(&s, w, a.need("field")?, a.get("press")); place::busy(false); if r.is_ok() { place::keep(w) } r }
         "notes" => {
             let app = match a.get("app") { Some(p) => p.to_string(), None => app_of(&s, target(&s, a)?) };
             notes::run(&app, a.get("add"), if a.get("forget").is_some() { Some(a.num("forget")?.max(0) as usize) } else { None })
@@ -2544,7 +2587,7 @@ fn dispatch(a: &Args) -> R<()> {
                 "drag" => for k in ["x", "y", "x2", "y2"] { a.num(k)?; button(a)?; },
                 "scroll" => if a.get("to").is_none() { a.num("amount")?; }
                 "move" => for (one, two) in [("x", "y"), ("width", "height")] { if a.get(one).is_some() || a.get(two).is_some() || one == "x" && a.get("width").is_none() { a.num(one)?; a.num(two)?; } },
-                "type" => { if a.need("text")?.contains('\n') { return Err(Fail::new("NEWLINE_IN_TYPE", "`type` takes one line, as it never presses Enter; nothing was sent").next("text with line breaks: the same command with `paste` instead of `type`").next("to press Enter: `key --keys enter`")) } }
+                "type" => { a.need("text")?; }
                 "key" => for k in a.need("keys")?.split_whitespace() { for p in parts(k) { keysym(p)?; } },
                 _ => {}
             }
@@ -2567,6 +2610,7 @@ fn dispatch(a: &Args) -> R<()> {
                 unseen = open.as_ref().map(|_| unseen::before(&s, w, a));
                 r = act(&s, w, a);
             }
+            if r.is_ok() && matches!(cmd, "type" | "paste" | "key" | "click") { place::keep(w) }
             if let (Ok(()), Some(o)) = (&r, open) { let worked = say_effect(&s, w, &o); count_repeats(a, w, worked) }
             if let (Ok(()), Some(u)) = (&r, unseen) { unseen::say(&s, w, &u) }
             let _ = glow::stamp("until", glow::LINGER);
@@ -2577,14 +2621,14 @@ fn dispatch(a: &Args) -> R<()> {
 
 /// A place and what it showed.
 type Spot = (Rect, spot::Kept);
-/// A point that was given by its place, and not by the name of a control, means what is there now: when the person moves the window or the
-/// page meanwhile, something else may be at it.
 /// Something in the window itself has come over what was to be pressed.
 fn covered(s: &X, w: u32, by: &str) -> Fail {
     let f = Fail::new("COVERED", "something in the window lies over it; nothing was clicked").found(format!("in its place now: {by}"));
     let there = access(s, w).ok().and_then(|(ax, nodes)| quietly(|| aim::in_the_way(&ax, &nodes)));
     match there { Some(d) => f.found(d), None => f }.next(format!("look with `tree --id {w} --compact` or `shot --id {w}`, deal with that first, then try again. Is it to be seen in the picture all the same: `click --id {w} --pic X,Y`"))
 }
+/// A point that was given by its place, and not by the name of a control, means what is there now: when the person moves the window or the
+/// page meanwhile, something else may be at it.
 fn as_planned(s: &X, w: u32, a: &Args) -> Option<(Rect, Option<Spot>)> {
     if w == 0 || !["x", "pic", "seen", "at", "cell"].iter().any(|k| a.get(k).is_some()) { return None }
     let part = follow::aim().map(|(px, py)| Rect { x: px - 40, y: py - 24, w: 80, h: 48 });
@@ -2657,6 +2701,9 @@ fn text(s: &X, w: u32, area: Rect, own: Option<(u32, i32, i32)>, a: &Args) -> R<
 }
 
 fn act(s: &X, w: u32, a: &Args) -> R<()> {
+    // letters and keys go where the cursor is, and the person may have taken it elsewhere since the last step
+    if matches!(a.cmd.as_str(), "type" | "paste" | "key") { s.focus(w)?; place::back(s, w)? }
+    if !matches!(a.cmd.as_str(), "shot" | "text" | "hover" | "scroll") { place::forget() }
     match a.cmd.as_str() {
         "shot" | "text" => {
             let area = if w == 0 { let (wd, h) = s.screen_size(); Rect { x: 0, y: 0, w: wd, h } } else {
@@ -2715,11 +2762,19 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
         "type" => {
             s.focus(w)?;
             let (field, text) = (focused_field(s, w)?, a.need("text")?);
+            // line breaks are typed only into a field for long texts, and never with Enter alone, which sends a message in many a chat. A line that begins
+            // with spaces would be moved in twice by an editor that does so itself
+            let plain = text.chars().count() <= LETTER && !text.lines().any(|l| l.starts_with([' ', '\t']));
+            if text.contains('\n') && !field.as_ref().is_some_and(|(ax, n, _)| plain && quietly(|| ax.has_state(n.obj, a11y::MULTI_LINE))) {
+                let mut b = fill::command("paste", w, &[("text", text)]);
+                if let Some(v) = a.get("into") { b.opt.insert("into".into(), v.to_string()); }
+                return act(s, w, &b)
+            }
             if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? } else { no_button(s, w, text, a.get("into").is_some())? }
             // straight into the field where that is safe: faster, and no keyboard layout or held key can garble it
             let direct = a.get("direct").is_some() && !text.contains('\t') && put_directly(s, w, &field, text);
             let (n, last) = if direct { (text.chars().count(), None) } else if let Some((ax, n, _)) = &field { type_into(s, w, ax, n, text)? } else { (type_patiently(s, w, text)?, None) };
-            let check = match (&field, &last) { (Some((_, first, _)), Some(last)) => read_parts(s, w, first, last, text), _ => read_back(field, text)? };
+            let check = match (&field, &last) { (Some((_, first, _)), Some(last)) => read_parts(s, w, first, last, text), _ => read_back(s, w, field, text)? };
             glow::unframe();
             println!("TYPED {n} chars{}, {check} (no Enter sent)", if direct { " directly" } else { "" })
         }
@@ -2735,7 +2790,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? } else if a.get("into").is_some() { no_button(s, w, &text, true)? }
             let direct = a.get("direct").is_some() && put_directly(s, w, &field, &text);
             if !direct { paste(s, w, &text, a.get("keys"))?; }
-            let check = read_back(field, &text)?;
+            let check = read_back(s, w, field, &text)?;
             glow::unframe();
             if direct { println!("PASTED {} chars directly, {check} (no Enter sent)", text.chars().count()) } else { println!("{check}") }
         }
@@ -3025,6 +3080,7 @@ fn main() {
         Some("__glow") => glow::run(),
         Some("__view") => view::run(v.get(1).map_or("", String::as_str), std::path::Path::new(v.get(2).map_or("", String::as_str))),
         Some("__a11y") => a11y::keep_listening(),
+        Some("__place") => { if let (Some(Ok(w)), Some(id)) = (v.get(1).map(|w| w.parse()), v.get(2)) { place::look(w, id) } return }
         Some("__clip") => {
             let mut t = vec![];
             let _ = std::io::stdin().read_to_end(&mut t);
@@ -3045,7 +3101,7 @@ fn main() {
             turn::tell();
             // what only looked, and looked in the wrong place, is no news for the person
             let did = acting && a.cmd != "shot" || matches!(a.cmd.as_str(), "wait" | "find");
-            glow::idle(r.as_ref().err().filter(|_| did).map(|e| e.plainly()));
+            glow::idle(r.as_ref().err().filter(|e| did && !e.is_slip()).map(|e| e.plainly()));
             if did { glow::did(r.is_ok()) }
             let code = r.as_ref().map(|_| "ok").unwrap_or_else(|e| e.code);
             log(&a, code);

@@ -101,6 +101,19 @@ pub fn meant(apps: &[App], asked: &str) -> Vec<App> {
     pick(&|a| a.name.to_lowercase().contains(&asked) || a.id.to_lowercase().contains(&asked))
 }
 
+/// The option with which the menu entry's own "New Window" starts this program.
+pub fn new_window(program: &str) -> Option<String> {
+    let name = |p: &str| Path::new(p.trim_matches('"')).file_name().map(|n| n.to_string_lossy().into_owned());
+    let want = name(program)?;
+    folders().iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "desktop")).find_map(|p| {
+        let text = std::fs::read_to_string(p).ok()?;
+        let head = text.lines().position(|l| l.to_lowercase().replace(['-', '_'], "").starts_with("[desktop action newwindow"))?;
+        let exec = text.lines().skip(head + 1).take_while(|l| !l.starts_with('[')).find_map(|l| l.strip_prefix("Exec="))?;
+        let mut words = exec.split_whitespace().filter(|w| *w != "env" && !w.contains('=') || w.starts_with("--"));
+        if name(words.next()?)? != want { return None }
+        words.find(|w| w.starts_with("--")).map(str::to_string)
+    })
+}
 pub fn extra(program: &str) -> Extra { find(&folders(), program) }
 
 fn folders() -> Vec<PathBuf> {

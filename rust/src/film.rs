@@ -30,6 +30,9 @@ pub fn worked_in(w: u32) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir().join("worked")) { let _ = writeln!(f, "{w}"); }
 }
 
+/// The windows the agent has worked in so far.
+pub fn worked() -> Vec<u32> { std::fs::read_to_string(dir().join("worked")).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect() }
+
 // ----- watching -----
 
 /// Reads the screen through shared memory: a big one as quickly as a copy takes, instead of through the socket.
