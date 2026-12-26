@@ -85,8 +85,13 @@ fi
 
 printf 'PNGDATA%.0s' $(seq 100000) > pic.bin   # large enough to travel in pieces
 xclip -selection clipboard -t image/png -i pic.bin >/dev/null 2>&1
-$D paste --id "$W" --text borrowed >/dev/null
-ok "paste puts a picture back on the clipboard" 'timeout 3 xclip -selection clipboard -t image/png -o | cmp -s - pic.bin'
+out=$($D paste --id "$W" --text borrowed 2>&1)
+picture(){ timeout 3 xclip -selection clipboard -t image/png -o 2>/dev/null | cmp -s - pic.bin; }
+ok "paste puts a picture back on the clipboard" 'picture || { echo "$out"; false; }'
+out=$(/usr/bin/python3 "$here/late_helper.py" 1 5 $D paste --id "$W" --text borrowed 2>&1); sleep 3
+ok "a helper that comes too late does not take it" '[[ $out == *held* && ( $out == *CLIPBOARD_MISMATCH* || $out == *PASTED* ) ]] && picture || { echo "$out"; false; }'
+out=$(/usr/bin/python3 "$here/late_helper.py" 2 1.2 $D paste --id "$W" --text borrowed 2>&1)
+ok "paste ends when the picture is back, not before" '[[ $out == *held* ]] && picture || { echo "$out"; false; }'
 echo old | xclip -selection clipboard -i >/dev/null 2>&1
 $D paste --id "$W" --text during >/dev/null & p=$!
 for _ in $(seq 200); do grep -q during main.log && break; sleep 0.02; done; echo newer | xclip -selection clipboard -i >/dev/null 2>&1; wait $p

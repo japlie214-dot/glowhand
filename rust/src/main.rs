@@ -354,11 +354,22 @@ fn paste_keys(s: &X, w: u32) -> String {
     if ["terminal", "ptyxis", "alacritty", "tilix", "konsole"].iter().any(|t| cls.contains(t)) { "ctrl+shift+v".into() } else { "ctrl+v".into() }
 }
 
-fn serve_clipboard(items: &[clip::Item]) -> R<()> {
+fn serve_clipboard(items: &[clip::Item]) -> R<std::process::Child> {
     let fail = |e: std::io::Error| Fail::new("CLIPBOARD_HELPER", "could not start the clipboard helper; nothing was pasted").found(e.to_string()).next("use `type` for short text");
     let mut child = Command::new(std::env::current_exe().map_err(fail)?).arg("__clip")
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(fail)?;
     child.stdin.take().unwrap().write_all(&clip::encode(items)).map_err(fail)?;
+    Ok(child)
+}
+
+/// Gives the person back what they had copied. The helper is waited for: what they paste next must not be the agent's text.
+fn give_back(s: &X, old: &[clip::Item]) -> R<()> {
+    let clip = s.atom("CLIPBOARD")?;
+    let was = s.owner(clip);
+    if old.is_empty() { return s.clipboard_clear() }
+    let _ = serve_clipboard(old)?;
+    for _ in 0..200 { let now = s.owner(clip); if now != 0 && now != was { return Ok(()) } sleep(15); }
+    println!("NOTE the previous clipboard is not back yet, 3 s after the paste; check before relying on it");
     Ok(())
 }
 
@@ -368,10 +379,15 @@ fn paste(s: &X, w: u32, text: &str, keys: Option<&str>) -> R<()> {
     }
     s.focus(w)?;
     let (old, lost) = s.clipboard_save()?;
-    serve_clipboard(&s.clipboard_text_items(text)?)?;
+    let mut helper = serve_clipboard(&s.clipboard_text_items(text)?)?;
     let mut ok = false;
-    for _ in 0..20 { sleep(30); if s.clipboard_get()?.as_deref() == Some(text) { ok = true; break } }
+    for _ in 0..80 { sleep(30); if s.clipboard_get()?.as_deref() == Some(text) { ok = true; break } }
     if !ok {
+        // or it would take the clipboard later on, when nobody expects it
+        let _ = helper.kill();
+        let _ = helper.wait();
+        sleep(30);
+        if s.owner(s.atom("CLIPBOARD")?) == 0 { give_back(s, &old)? }
         return Err(Fail::new("CLIPBOARD_MISMATCH", "the clipboard did not hold the text, so nothing was pasted")
             .found("a clipboard manager may be overriding it").next("retry once; if it repeats, use `type`"));
     }
@@ -384,7 +400,7 @@ fn paste(s: &X, w: u32, text: &str, keys: Option<&str>) -> R<()> {
     // never leave the pasted text behind, and never overwrite what has been copied since
     if s.owner(s.atom("CLIPBOARD")?) != ours && s.clipboard_get()?.as_deref() != Some(text) {
         println!("NOTE something new was copied during the paste; it was left on the clipboard");
-    } else if old.is_empty() { s.clipboard_clear()? } else { serve_clipboard(&old)? }
+    } else { give_back(s, &old)? }
     if lost { println!("NOTE part of the previous clipboard could not be kept") }
     println!("PASTED {} chars with {combo} (no Enter sent)", text.chars().count());
     Ok(())
