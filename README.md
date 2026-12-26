@@ -25,6 +25,8 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   browser tab or a tmux pane included. A fast blink first warns you; at the end it fades out with a countdown.
   Each click leaves a short blue ripple where it landed, so you can follow along.
   Only reading the screen and working on the second screen leave it off.
+- **Esc twice stops everything**: the command, the script it belongs to and what that has started. Keys that were held are let go,
+  and nothing is pressed again until the agent has asked for control anew, which a script cannot do by itself right away.
 - `hand sound` lists which apps play sound, and `hand sound --record 30 --app firefox` writes just that app's sound to a file, for
   a program that can hear. It never records the microphone, not even when the app stops halfway.
 - `hand page`: a tab as Markdown, also one in the background. Crossed-out prices are marked, and so are words in the page that

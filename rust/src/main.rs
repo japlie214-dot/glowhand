@@ -2065,11 +2065,12 @@ fn dispatch(a: &Args) -> R<()> {
     if cmd == "doctor" { return doctor(a.get("json").is_some()) }
     if cmd == "end" {
         glow::drop_hold(); glow::stamp("until", glow::LINGER)?;
+        let _ = std::fs::write(glow::dir().join("ended"), "");
         println!("RELEASED (glow off in 5s)");
         return Ok(());
     }
     if cmd == "begin" {
-        X::open()?; glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
+        X::open()?; glow::after_stop()?; glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
         println!("IN_CONTROL (call end when finished)");
         if let Ok(s) = X::open() { orient(&s) }
         return Ok(());
@@ -2484,7 +2485,7 @@ fn caption(a: &Args) -> Option<String> {
         .or_else(|| Some(format!("at {},{}", a.get("x")?, a.get("y")?))).unwrap_or_default();
     let count = |k: &str| a.get(k).map_or(0, |t| t.chars().count());
     Some(match a.cmd.as_str() {
-        "begin" => "An agent is in control".into(),
+        "begin" => glow::IN_CONTROL.into(),
         "end" => "The agent has finished".into(),
         "click" | "hover" | "press" | "set" => format!("{} {}", a.cmd, target()),
         "type" => format!("typing {}", characters(count("text"))),

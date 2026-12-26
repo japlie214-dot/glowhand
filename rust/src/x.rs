@@ -384,6 +384,11 @@ impl X {
         }
         None
     }
+    /// The keys that give this keysym on any layout.
+    pub fn codes_of(&self, sym: u32) -> Vec<u8> {
+        let Ok((min, per, syms)) = self.keymap() else { return vec![] };
+        syms.chunks(usize::from(per).max(1)).enumerate().filter(|(_, k)| k.contains(&sym)).map(|(i, _)| min + i as u8).collect()
+    }
     /// The keyboard layout in use, 0 for the first.
     pub fn group(&self) -> R<u8> {
         let p = x(x(self.c.query_pointer(self.root), "reading the keyboard layout")?.reply(), "reading the keyboard layout")?;
@@ -398,6 +403,7 @@ impl X {
     pub fn hold(&self, syms: &[u32], down: bool) -> R<()> {
         if syms.is_empty() { return Ok(()) }
         if down { self.check_keyboard()?; }
+        if syms.contains(&0xff1b) { crate::glow::own_escape() }
         let (map, group) = (self.keymap()?, self.group()?);
         let mut codes = vec![];
         for &s in syms {
@@ -428,6 +434,7 @@ impl X {
             if shift && i == syms.len() - 1 && !syms[..i].contains(&0xffe1) { if let Some((sh, _)) = Self::lookup(&map, 0xffe1, group) { codes.push(sh) } }
             codes.push(code);
         }
+        if syms.contains(&0xff1b) { crate::glow::own_escape() }
         for &k in &codes { self.fake(KEY_PRESS_EVENT, k, 0, 0)?; }
         sleep(20);
         for &k in codes.iter().rev() { self.fake(KEY_RELEASE_EVENT, k, 0, 0)?; }

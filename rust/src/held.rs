@@ -81,6 +81,21 @@ pub fn recover() {
     }
 }
 
+/// From the first use of the screen on: when the person stops everything, let go of what is held and end.
+pub fn watch_stop() {
+    static ON: std::sync::Once = std::sync::Once::new();
+    ON.call_once(|| { std::thread::spawn(|| {
+        while !glow::stopped() { std::thread::sleep(std::time::Duration::from_millis(30)) }
+        unsafe { libc::signal(libc::SIGALRM, libc::SIG_DFL); libc::alarm(3) };
+        // holding the lock stops the command from pressing anything more
+        let v = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if !v.is_empty() && undo(&v) { let _ = std::fs::remove_file(glow::dir().join("held")); }
+        eprint!("{}", glow::stopped_fail());
+        eprintln!("Effect: {}", effect());
+        std::process::exit(130);
+    }); });
+}
+
 extern "C" fn on_signal(sig: libc::c_int) {
     let byte = sig as u8;
     unsafe { libc::write(PIPE.load(Ordering::SeqCst), (&byte as *const u8).cast(), 1) };

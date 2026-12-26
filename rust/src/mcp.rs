@@ -238,10 +238,12 @@ fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std:
     }
     let group = child.id() as i32;
     reaper(&format!("+{group}"));
-    let start = std::time::Instant::now();
+    let (start, begun) = (std::time::Instant::now(), std::time::SystemTime::now());
+    let mut halted = false;
     let status = loop {
         if let Some(status) = child.try_wait()? { break Some(status) }
-        if start.elapsed().as_millis() as u64 >= limit || cancelled(request) { break None }
+        halted = crate::glow::stopped_since(begun);
+        if halted || start.elapsed().as_millis() as u64 >= limit || cancelled(request) { break None }
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
     if status.is_none() {
@@ -258,6 +260,7 @@ fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std:
     let failed = code != Some(0);
     let mut shown = paged(text.trim_end(), run, if !pictures.is_empty() { PICTURE_PAGE } else if failed { FAILED_PAGE } else { PAGE }, failed)?;
     match code {
+        None if halted => shown += &format!("\n{}", crate::glow::stopped_fail()),
         None => shown += &format!("\nCommand timed out after {limit} ms and was stopped; part of it may have happened."),
         Some(0) => if shown.is_empty() { shown = "(no output)".into() },
         Some(c) => shown += &format!("\nExit code {c}"),

@@ -220,16 +220,19 @@ fn finish(mut c: std::process::Command, limit: Option<u64>) -> std::io::Result<(
     unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }) };
     let mut child = c.spawn()?;
     let target = if grouped { -(child.id() as i32) } else { child.id() as i32 };
-    let (start, mut asked) = (std::time::Instant::now(), None);
+    let (start, begun, mut asked) = (std::time::Instant::now(), std::time::SystemTime::now(), None);
     let mut overdue = false;
+    // what needs no screen goes on: it is in nobody's way
+    let halted = || !no_screen() && crate::glow::stopped_since(begun);
     loop {
         if let Some(s) = child.try_wait()? {
             let code = s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0));
             let stop = STOP.load(SeqCst);
+            if halted() { eprint!("{}", crate::glow::stopped_fail()); return Ok((130, false)) }
             return Ok(if stop != 0 { (128 + stop, false) } else if overdue { (124, true) } else { (code, false) });
         }
         let late = limit.is_some_and(|l| start.elapsed().as_secs() >= l);
-        if asked.is_none() && (STOP.load(SeqCst) != 0 || late) {
+        if asked.is_none() && (STOP.load(SeqCst) != 0 || late || halted()) {
             unsafe { libc::kill(target, libc::SIGTERM) };
             asked = Some(std::time::Instant::now());
             overdue = late && STOP.load(SeqCst) == 0;
@@ -268,6 +271,7 @@ pub fn run(args: &[String]) -> R<i32> {
     std::fs::create_dir_all(&folder).map_err(|e| Fail::new("CANNOT_RECORD", "could not create the runs folder").found(e.to_string()))?;
     watch_stop();
     let _gate = gate()?;
+    if std::env::var_os("HAND_RUN").is_none() && !no_screen() { crate::glow::after_stop()? }
     let start = now_ms();
     let id = format!("{start}-{}", std::process::id());
     let log = folder.join(format!("{id}.jsonl"));
