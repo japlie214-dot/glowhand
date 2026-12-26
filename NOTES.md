@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.24.0)
+# glowhand: summary and to-do (at 0.25.0)
 
 ## Summary
 
@@ -33,6 +33,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.23.0 | The pointer goes in a slight bow, presses a button near its middle and holds it as a hand does, a little different each time; `hand browser ADDRESS` clicks the link on the page in front or types the address, in a tab of its own; `page --check` tells whether sites can see that a program drives the browser |
 | 0.23.1 | Long names and texts are never cut without a word: a … marks it, `--full` shows them whole, searches and `wait` go through all of them, and a name can be given back as it is shown |
 | 0.24.0 | `hand page ADDRESS` reads an address out of sight, `--changes` tells what is new on it, `--numbered` counts its lines; saved tasks take .xlsx and .ods tables; `wait` no longer waits for a text cursor that fades; the guide begins with what is needed most |
+| 0.25.0 | Saved tasks run by themselves at set times (`hand task at`, or a button in their window), on the second screen; tasks that need no screen do several rows at a time; `page --changes` leaves out time that only passed and can wait for news (`--timeout`), `--match` counts only some lines; a control in a closed menu or out of sight is told as such |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -40,24 +41,46 @@ Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts sid
 ## To do
 
 Ideas:
-- [ ] `hand task`: a schedule from the window; two rows at a time for work that needs no screen.
-- [ ] A timer for `page --changes`: until now the agent, or a schedule outside glowhand, has to ask again. What is noise on a page (a
-      clock, "3 minutes ago") is told as a change.
-- [ ] `page ADDRESS` in Firefox: it has no tabs out of sight, so it is refused there (`NO_HIDDEN_TAB`).
-- [ ] The new order of the guide has not been tried with a newcomer yet (an agent that has never seen glowhand).
-
+- [ ] `page ADDRESS` in Firefox: it has no tabs out of sight, so it is refused there (`NO_HIDDEN_TAB`). Low priority (the user, 26 Dec 2026).
+- [ ] The recorder at double size (as on the person's screen): it looks at 340 by 140 dots round a click, which hold half as many words
+      there, so "Water plants" is kept as "Water" (marked weak, with the point as a way out). `record.sh` and `record3.sh` fail in
+      two checks each with `GDK_SCALE=2`; at least one of them is a number in the test. To measure the letters round the click does not
+      help, as there are too few. All other
+      parts of the suite pass at double size (26 Dec 2026), but for one check in `ported.sh` that reads a fixed strip of dots.
+- [ ] A task by the clock that reads web pages needs the shared browser to be open: when it is closed, the run fails and says so.
+- [ ] A task that starts Mousepad on the second screen and leaves text in it unsaved: Mousepad keeps it and offers it to the person at
+      its next start, as both use the same home. The guide says to close what was opened.
 - [ ] Once in a full run a paste went into a box named "Card number": at that moment no field had told that it has the focus. Not seen
-      again in 1,300 tries on a busy computer (25 Dec 2026). `type` and `paste` look up to three times now; why it happened is open.
-- [ ] `click --match "Preferences…"` in Mousepad, where nothing has that name, presses nothing but says that input had already been sent
-      (found by the audit of 0.23.1; it was so in 0.23.0 too). With a name without … it says rightly that nothing was sent.
+      again in 1,300 tries on a busy computer (25 Dec 2026). `type` and `paste` look up to three times now, tested with an app that gives
+      the focus 120 and 220 ms late (`hidden.sh`); whether that is what happened is not known.
 - [ ] A GTK 4 window that opened right after Mousepad was asked to close reported no controls for more than 10 s, and an app without
-      a name stood among those that do (seen once on the real screen on 25 Dec 2026; not again in one more try there and four on the
-      test screen, and 0.23.0 reads controls the same way). Find out what the app without a name was.
+      a name stood among those that do (seen once on the real screen on 25 Dec 2026). Not seen again in 175 tries on three test screens
+      (26 Dec 2026: the slowest told its controls after 1.4 s).
 
 Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.25.0:
+- [x] `task at` (`timer.rs`): a systemd timer for the user, and a `.when` file with the answers beside the script, for the user only. `task due`,
+      which it starts, runs the task on the second screen (`# screen: mine` for the person's), stops that screen if it started it, and
+      tells the person. Tried with a real timer on 26 Dec 2026. The first try there failed: `$HAND` was not set, for tasks from the menu
+      neither; the tests had it from `lib.sh`. `hand run` sets it now.
+- [x] `# screen: none`, `# at once: N`: rows side by side. It is held to that (`HAND_NO_SCREEN`), or two rows would share one pointer.
+- [x] `page --changes` (`news.rs`): an age is reckoned back to the moment it stands for, read off with the browser's own words for the
+      language of the page (`Intl.RelativeTimeFormat`); a clock has to have gone on by as much as time did. What does not add up is
+      told: "3 days ago" that became "2 minutes ago" is news. A date is always told, as nobody can know whether it is today's
+      or that of something new. Tried on eight real sites: on Hacker News 28 lines in which only the age had changed were left out.
+- [x] `click --match "Preferences…"` in Mousepad: the name was there, in the closed menu Edit (`IN_CLOSED_MENU`), and asking the app to
+      show it counted as input. To bring something into view is told apart from input now. Qt apps do not tell of closed menus.
+- [x] A newcomer's try of the new guide (the smallest model, five jobs, only the two guides, 26 Dec 2026): all five done in three minutes with
+      32 commands. Put right from it: at double size an open menu read by its own number listed nothing (its places were
+      reckoned with the menu's size instead of the window's: `frame_of`); `task at` from the second screen reaches the person's timers;
+      `# ask day ... date = today`; `hand` inside `hand screen --` is the program that was called, not another that is installed.
+- [x] Parts of the suite at double size: a web field typed into from the background had no frame when a panel touched the window anywhere
+      (`covered_at`), and one in the wrong place while the page was still gliding (`settled`, before that a fixed 0.9 s). `double.sh`.
+- [x] The copy notice and Super+. are there after the computer was started again (24 Dec 2026).
 
 Done in 0.24.0:
 - [x] Tables from .xlsx, .xlsm and .ods (`sheets.rs`, no new library: the unpacking was in the program for pictures). Checked with files
@@ -166,9 +189,6 @@ Verified on the real desktop since 0.14.0:
 Not verified:
 - [x] `hand firefox` on the owner's own Firefox (a Snap): opened, pages read, closed again, its tabs kept (2026-12-25).
 - [ ] Snap Chromium with the shared profile (not installed; the owner chose not to: Helium and Firefox are enough).
-- [ ] Super+. and the copy notice (set up outside this project) after a reboot. Both are in the saved settings and
-      autostart, but the computer has not been restarted since.
-
 - [ ] Finding the session from a real cron job or MCP client (with an empty environment `hand doctor` does find the real one).
 
 ## Busy, notifications and a held Firefox (0.20.0)
