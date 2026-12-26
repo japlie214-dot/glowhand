@@ -9,6 +9,9 @@ shows when the agent is in control. One native program written in Rust; no Pytho
     claude plugin marketplace add <your-github-user>/glowhand
     claude plugin install glowhand@glowhand
 
+Then ask your agent: *Show me what you can do.* It fills in an order in a made-up shop on your own computer (`hand demo`), and you can take the mouse,
+change a number or write to it on the card while it works.
+
 ## What it does beyond clicking
 - `hand shortcuts`: the desktop's or an app's keyboard shortcuts, in the form `hand key` takes. It lists what is
   published through accessibility, accelerator files and the desktop's settings; apps that publish nothing show nothing.

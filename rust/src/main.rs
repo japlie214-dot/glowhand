@@ -23,6 +23,7 @@ mod ocr;
 mod news;
 mod ownwin;
 mod page;
+mod demo;
 mod draft;
 mod record;
 mod noticed;
@@ -54,6 +55,7 @@ use std::process::{Command, Stdio};
 use x::{sleep, Rect, X};
 
 pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinates are screen pixels.
+  demo                                 a made-up shop to show the person what this can do, and how to do it
   doctor                               check this machine
   begin | end                          hold / release control (blue glow); begin lists the windows and the front one's controls
   launch -- PROGRAM [ARGS]             open an app, only after the warning has been shown; its menu name works too
@@ -153,7 +155,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
 After click, press, key and type a line says what it did: OPENED, CLOSED, CHANGED x,y,w,h, NO_CHANGE, or BUSY (it does not answer yet: wait, do not repeat).
 A window may be given as --title TEXT instead of --id: part of its title, or its app where no title fits.";
 
-const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &["job"]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
+const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("begin", &["job"]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("film", &["out"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
@@ -2187,6 +2189,8 @@ const SHOWN_MS: u64 = 2500;
 
 /// What the input just sent did, as far as it shows within 0.4 s, so that a click that did nothing is noticed at once.
 /// Whether anything was seen to happen.
+/// Whether the last action showed something in the window.
+pub static SHOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn say_effect(s: &X, w: u32, open_before: &[u32], tells: bool) -> bool {
     let Some(before) = kept_look(w, false) else { return true };
     let opened = || listing(s).into_iter().filter(|o| !open_before.contains(&o.0)).collect::<Vec<_>>();
@@ -2229,7 +2233,7 @@ fn say_effect(s: &X, w: u32, open_before: &[u32], tells: bool) -> bool {
     let Some(after) = look(s, w) else { return true };
     let boxes = changes(&after);
     if moved(&after) { println!("CHANGED the window is now at {}", after.area.text()) }
-    else if !boxes.is_empty() { say_boxes(&boxes, &after) }
+    else if !boxes.is_empty() { SHOWED.store(true, std::sync::atomic::Ordering::Relaxed); say_boxes(&boxes, &after) }
     else if new.is_empty() && still_busy { println!("BUSY {} not answered for {} s since this input, so what it did is not known yet: do not send it again; `hand wait --id {w}`, then look", if ping.is_some_and(|mut p| p.silent()) { "the app has" } else { "the page in this window has" }, start.elapsed().as_secs()); return true }
     // a copy or a save shows nothing as a rule, and what it did is said next
     else if new.is_empty() && tells { return true }
@@ -2467,6 +2471,7 @@ fn watched(s: &X, cmd: &str) -> Option<Vec<u32>> {
 fn dispatch(a: &Args) -> R<()> {
     let cmd = a.cmd.as_str();
     if cmd == "doctor" { return doctor(a.get("json").is_some()) }
+    if cmd == "demo" { return demo::run() }
     if cmd == "end" {
         said::heard(false)?;
         said::forget();
@@ -3118,7 +3123,7 @@ fn main() {
             let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let extra = if a.cmd == "ask" || a.get("ask").is_some() { 700 } else { extra };
             unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "ask" || a.get("ask").is_some() { 700 } else { 300 })) };
-            acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound" | "film");
+            acting = !matches!(a.cmd.as_str(), "doctor" | "demo" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound" | "film");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); } else if let Some(c) = looking(&a).filter(|_| glow::held()) { glow::doing(&c); }
             let r = dispatch(&a);

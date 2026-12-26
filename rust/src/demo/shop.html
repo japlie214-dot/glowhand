@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Bluebird Garden Shop (a made-up shop to try things in)</title><style>
+*{box-sizing:border-box}body{margin:0;font:17px/1.45 system-ui,sans-serif;background:#f6f4ec;color:#26332b}
+header{background:#2f6f4e;color:#fff;padding:16px 5vw;display:flex;align-items:center;gap:14px;font-size:22px;font-weight:600}header small{margin-left:auto;font-size:14px;font-weight:400;opacity:.85}
+.hint{background:#e3ecf9;color:#1d3f6e;padding:12px 5vw;font-size:16px}.hint b{font-weight:600}
+main{padding:26px 5vw 60px;display:flex;gap:40px;align-items:flex-start;flex-wrap:wrap}form,.card{background:#fff;border-radius:14px;padding:24px 28px;box-shadow:0 1px 3px #0002;width:min(560px,100%)}
+h1{font-size:24px;margin:0 0 6px}label{display:block;margin:14px 0 4px;font-weight:600;font-size:15px}input,select,textarea{font:inherit;width:100%;padding:9px 11px;border:1px solid #b9c4bb;border-radius:8px;background:#fff;color:inherit}
+textarea{height:76px;resize:none}.two{display:flex;gap:18px}.two>div{flex:1}button{font:inherit;font-weight:600;margin:20px 10px 0 0;padding:11px 22px;border:0;border-radius:8px;background:#2f6f4e;color:#fff;cursor:pointer}button.plain{background:#e4e8e2;color:#26332b}
+dl{display:grid;grid-template-columns:150px 1fr;gap:8px 14px;margin:18px 0 0}dt{color:#69776d}dd{margin:0;font-weight:600}.spin{width:42px;height:42px;border:5px solid #dfe5dd;border-top-color:#2f6f4e;border-radius:50%;animation:t 1s linear infinite;margin:22px 0}@keyframes t{to{transform:rotate(1turn)}}
+dialog{border:0;border-radius:14px;padding:26px 32px;box-shadow:0 16px 70px #0007;font-size:18px;max-width:420px}dialog::backdrop{background:#0006}aside{flex:1;min-width:200px;max-width:320px}aside svg{width:100%;height:auto}
+</style>
+<header><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><path d="M5 20c0-8 6-13 13-13 5 0 8 3 8 7l5 2-5 2c-1 7-6 11-13 11-3 0-6-1-9-3 5 0 7-2 8-4-4 1-7 0-7-2z" fill="#9cc7ff"/><circle cx="21" cy="13" r="1.6" fill="#17324f"/></svg>Bluebird Garden Shop<small>made up: nothing here is real, and nothing leaves this computer</small></header>
+<div class="hint"><b>You are watching an agent.</b> Take the mouse whenever you like: change the quantity, or press “Tell the agent something” on the card in the corner. It waits, and goes on with what you want.</div>
+<main id="m"><div class="card"><h1>Opening the order form</h1><div class="spin"></div></div></main>
+<dialog id="d"><b>Ten per cent off your next order</b><p>Get our letter with what is in flower.</p><button id="yes">Subscribe</button><button id="no" class="plain">No thanks</button></dialog>
+<script>
+const $=i=>document.getElementById(i),wait=s=>new Promise(r=>setTimeout(r,s*1000)),safe=t=>{const e=document.createElement('i');e.textContent=t;return e.innerHTML};
+let letter='no';$('no').onclick=()=>$('d').close();$('yes').onclick=()=>{letter='yes';$('d').close()};
+const plant='<aside aria-hidden="true"><svg viewBox="0 0 200 230">'+[40,70,100,130,160].map((x,i)=>{const top=40+Math.abs(2-i)*16;return `<path d="M100 220Q${x} 170 ${x} ${top}" stroke="#7a9b7e" stroke-width="3" fill="none"/>`+[0,1,2,3,4,5].map(k=>`<ellipse cx="${x-5}" cy="${top+k*11}" rx="6" ry="4.5" fill="#9a86d6"/><ellipse cx="${x+5}" cy="${top+5+k*11}" rx="6" ry="4.5" fill="#7e68c4"/>`).join('')}).join('')+'</svg></aside>';
+const names=[['name','Contact name'],['item','Item'],['qty','Quantity'],['when','Delivery day'],['note','Note for the driver']];
+(async()=>{await wait(2.2);
+$('m').innerHTML=`<form onsubmit="return false"><h1>Order for a garden club</h1><label for="name">Contact name</label><input id="name" autocomplete="off"><label for="item">Item</label><input id="item" autocomplete="off">
+<div class="two"><div><label for="qty">Quantity</label><input id="qty" type="number" min="1"></div><div><label for="when">Delivery day</label><select id="when"><option value="">Choose a day</option>${['Monday','Tuesday','Wednesday','Thursday','Friday'].map(d=>`<option>${d}</option>`).join('')}</select></div></div>
+<label for="note">Note for the driver</label><textarea id="note"></textarea><button id="go" type="button">Review order</button></form>`+plant;
+setTimeout(()=>{if($('go'))$('d').showModal()},9000);
+$('go').onclick=async()=>{const v=names.map(([i,n])=>[n,$(i).value]);
+$('m').innerHTML='<div class="card"><h1>Checking what is in stock</h1><div class="spin"></div></div>'+plant;await wait(3);
+$('m').innerHTML='<div class="card"><h1>Your order</h1><dl>'+v.map(([n,x])=>`<dt>${n}</dt><dd>${safe(x)||'(empty)'}</dd>`).join('')+'</dl><button id="save">Save as draft</button><button id="order" class="plain">Order now</button></div>'+plant;
+const done=(h,t)=>()=>{$('m').innerHTML=`<div class="card"><h1>${h}</h1><p>${t}</p><dl>`+v.map(([n,x])=>`<dt>${n}</dt><dd>${safe(x)||'(empty)'}</dd>`).join('')+`</dl><p>Garden letter: ${letter}</p></div>`+plant};
+$('save').onclick=done('Draft saved','Number GC-2041. Nothing is ordered.');$('order').onclick=done('Ordered','Number GC-2041. This was made up: nothing was bought.')}})();
+</script></html>

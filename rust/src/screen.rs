@@ -173,7 +173,7 @@ pub fn run(args: &[String]) -> R<i32> {
 }
 
 /// Any Chromium-based browser: the one named in GLOWHAND_BROWSER or ~/.config/glowhand/browser, else the first found.
-fn browser() -> R<String> {
+pub fn browser() -> R<String> {
     let named = std::env::var("GLOWHAND_BROWSER").ok().or_else(|| std::fs::read_to_string(PathBuf::from(real_home()).join(".config/glowhand/browser")).ok())
         .map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     if let Some(n) = named { return Ok(n) }

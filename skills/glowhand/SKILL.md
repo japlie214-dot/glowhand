@@ -82,6 +82,8 @@ what is happening, without any text you type. The steps are your own words: give
 form", and in `next` all that is still to do after it, with `;` between: from the first call on they see the whole plan, and watch it being ticked.
 Use words they would use, about their job: not "start control session", not the names of commands. One call for each step they would name, not one for each click.
 
+**"Show me what you can do"**: `hand demo` gives you a made-up shop and a small job in it, in which they can reach over without a risk.
+
 **They may take the mouse at any time.** A command under way then waits where it is, and goes on by itself once they have been still for
 a while, at the very letter where it stopped. You need not do anything; a `NOTE` tells you that it waited, and how long. What they opened or moved meanwhile is theirs.
 If they used your window, the cursor is put back where you were, and in a long text yours goes on beside what they wrote. `launch` opens a document in a window of your own where the program can do that.

@@ -4,7 +4,7 @@ use crate::*;
 use std::time::Instant;
 
 /// What there was before an action, if it is one with an effect out of sight.
-pub struct Before { copy: Option<Option<u32>>, save: Option<Watch>, windows: Vec<u32>, named: Vec<String>, titles: Vec<(u32, String)>, began: std::time::SystemTime }
+pub struct Before { copy: Option<Option<u32>>, save: Option<Watch>, windows: Vec<u32>, named: Vec<String>, titles: Vec<(u32, String)>, pressed: bool, began: std::time::SystemTime }
 
 impl Before { /// Whether what it did is told by `say`.
     pub fn tells(&self) -> bool { self.copy.is_some() || self.save.is_some() } }
@@ -50,7 +50,7 @@ pub fn before(s: &X, w: u32, a: &Args) -> Before {
     let titles: Vec<(u32, String)> = if w == 0 { vec![] } else { s.windows().into_iter().filter(|&o| o == w || s.transient_for(w) == Some(o) || pid != 0 && s.pid(o) == pid).map(|o| (o, s.title(o))).collect() };
     let mut named = if save && dialog { named(s, w) } else { vec![] };
     if save { named.extend(titles.iter().filter_map(|t| in_title(&t.1))); }
-    Before { titles, copy: copy.then(|| s.clipboard_time()), windows: s.windows(), named, save: if save { Watch::new() } else { None }, began: std::time::SystemTime::now() }
+    Before { titles, pressed: matches!(a.cmd.as_str(), "click" | "press"), copy: copy.then(|| s.clipboard_time()), windows: s.windows(), named, save: if save { Watch::new() } else { None }, began: std::time::SystemTime::now() }
 }
 
 /// Says it, once the action has been done.
@@ -90,6 +90,8 @@ pub fn say(s: &X, w: u32, b: &Before) {
     // a question that opened says itself that nothing is saved yet
     // many programs mark a title while something is not saved, or put the new name there
     if new_titles(s, b) || !own.is_empty() || asks() { return }
+    // "Save" on a page or in a menu often keeps no file at all; when it showed something, that is what it did
+    if files.is_empty() && b.pressed && SHOWED.load(std::sync::atomic::Ordering::Relaxed) { return }
     let other = crate::brief::list(&files, 3, ", ");
     if !files.is_empty() { println!("NOTE written meanwhile, by which program is not known: {other}. Check that it is what you saved") }
     else { println!("NOTE no file was seen being written{} so far: it may ask for more first, nothing had changed, or it is saved elsewhere. Check it", if watch.whole { " in the home folder" } else { " in the part of the home folder that could be watched" }) }
