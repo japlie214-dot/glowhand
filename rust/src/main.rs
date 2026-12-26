@@ -1682,7 +1682,7 @@ fn type_patiently(s: &X, w: u32, text: &str) -> R<usize> {
     let opens: Vec<bool> = { let c: Vec<char> = text.chars().collect(); (0..c.len()).map(|i| i + 1 < c.len() && (i == 0 || c[i] == '\t' || c[i - 1] == '\t')).collect() };
     let before = std::cell::RefCell::new(look(s, w));
     s.type_text(w, text, &|n| {
-        if !opens[n] { if opens.get(n + 1) == Some(&true) { *before.borrow_mut() = look(s, w) } return }
+        if !opens[n] { if opens.get(n + 1) == Some(&true) { *before.borrow_mut() = look(s, w) } return Ok(()) }
         let start = std::time::Instant::now();
         let mut last = None;
         // an app that shows nothing, such as a terminal without echo, costs half a second
@@ -1695,6 +1695,40 @@ fn type_patiently(s: &X, w: u32, text: &str) -> R<usize> {
             last = now;
         }
         *before.borrow_mut() = last;
+        Ok(())
+    })
+}
+
+/// Types into this field for as long as it keeps the cursor: a press of the person's or the app itself can take it to another
+/// one, which may be for a password. An app that does not say where the cursor is now gets all of it, as before.
+fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<usize> {
+    let total = text.chars().count();
+    // the field in use, from which character on, and when to ask next
+    let moved_to: std::cell::RefCell<Option<(A11y, a11y::Node)>> = Default::default();
+    let since = std::cell::Cell::new(0);
+    let next = std::cell::Cell::new(std::time::Instant::now());
+    s.type_text(w, text, &|i| {
+        let start = std::time::Instant::now();
+        if start < next.get() { return Ok(()) }
+        // an app that is slow to answer is asked less often, so that typing keeps its pace
+        let rest = |times: u32| next.set(std::time::Instant::now() + start.elapsed() * times);
+        let here = quietly(|| match &*moved_to.borrow() { Some((ax, n)) => ax.has_state_now(n.obj, a11y::FOCUSED), None => ax.has_state_now(n.obj, a11y::FOCUSED) });
+        if here { rest(3); return Ok(()) }
+        // a list of proposals, say, may have it for the moment: only a control that takes keys for itself counts
+        let takes = |r: &str| matches!(r, "text" | "entry" | "password text" | "spin button" | "button" | "push button" | "toggle button" | "check box" | "radio button" | "link" | "slider" | "page tab");
+        let Ok((other, nodes)) = access_drawn(s, w) else { rest(5); return Ok(()) };
+        let found = nodes.into_iter().rev().find(|o| takes(&o.role) && other.has_state(o.obj, a11y::FOCUSED));
+        let old = moved_to.borrow().as_ref().map_or((n.rect, n.role.clone()), |(_, n)| (n.rect, n.role.clone()));
+        let Some(o) = found.filter(|o| (o.rect, o.role.clone()) != old) else { rest(5); return Ok(()) };
+        let field = matches!(o.role.as_str(), "text" | "entry" | "spin button");
+        let secret = o.role == "password text" || field && fill::refuse_box(&other, &o).is_err();
+        // the parts of a date or a number go on to the next by themselves
+        if field && !secret && i + 1 - since.get() <= 4 { since.set(i + 1); *moved_to.borrow_mut() = Some((other, o)); return Ok(()) }
+        let name = if o.name.trim().is_empty() { String::new() } else { format!(" {:?}", brief::name(&o.name, 60)) };
+        Err(Fail::new("FIELD_CHANGED_MIDSEND", format!("the cursor left the field after about {} of {total} characters; typing stopped", i + 1))
+            .found(format!("it is now on another control: {}{name}{}", kind_of(&o.role).unwrap_or(&o.role), if secret { ", which is for a password or a card number" } else { "" }))
+            .found("the person is probably using the computer, or the app moved it; the last few characters may have gone there")
+            .next("read both with `tree --compact`, put right what went wrong, and type only what is missing"))
     })
 }
 
@@ -2413,7 +2447,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             let text = a.need("text")?;
             // straight into the field where that is safe: faster, and no keyboard layout or held key can garble it
             let direct = a.get("direct").is_some() && !text.contains('\t') && put_directly(s, w, &field, text);
-            let n = if direct { text.chars().count() } else if field.is_some() { s.type_text(w, text, &|_| ())? } else { type_patiently(s, w, text)? };
+            let n = if direct { text.chars().count() } else if let Some((ax, n, _)) = &field { type_into(s, w, ax, n, text)? } else { type_patiently(s, w, text)? };
             let check = read_back(field, text)?;
             glow::unframe();
             println!("TYPED {n} chars{}, {check} (no Enter sent)", if direct { " directly" } else { "" })

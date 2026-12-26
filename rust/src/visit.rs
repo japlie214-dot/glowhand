@@ -127,7 +127,7 @@ fn by_typing(s: &X, w: u32, port: u16, address: &str) -> R<()> {
     while bar.is_none() && start.elapsed() < Duration::from_millis(1500) { bar = quietly(|| focused_field(s, w))?; if bar.is_none() { sleep(100) } }
     if let Some((ax, n, _)) = &bar { follow::show(s, w, ax, n)? }
     let long = address.chars().count() > follow::TYPED;
-    if long { silently(|| dispatch(&command("paste", w, &[("text", address)])))? } else { s.type_text(w, address, &|_| ())?; }
+    if long { silently(|| dispatch(&command("paste", w, &[("text", address)])))? } else { s.type_text(w, address, &|_| Ok(()))?; }
     sleep(60);
     // a browser completes what is typed to a page visited before, with the rest selected: that rest is not what was asked for
     key("delete")?;

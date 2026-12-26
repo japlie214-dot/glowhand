@@ -85,6 +85,7 @@ any of this yourself: prefer `click`, `fill` and `type`, which can be followed, 
 - `tree` coordinates go straight into `click`. A point you read off a `shot` goes in as it is on the picture:
   `click --id ID --pic 508,35`. `PICTURE_OUTDATED`: that spot shows something else by now, so take a new `shot`.
 - `IN_CLOSED_MENU` names the menu to open first; `OUT_OF_SIGHT` is on another tab or folded away.
+- `FIELD_CHANGED_MIDSEND`: the text cursor went to another field while you typed. Read both, repair, and type only what is missing.
 - An open menu is a window as well: `tree --id ITS_ID --compact` lists its entries.
 - Something further down a list or a page: `scroll --id ID --to "Part 117"` goes there and says where it is. Do not hunt
   for it with pictures.

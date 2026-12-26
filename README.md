@@ -27,6 +27,8 @@ shows when the agent is in control. One native program written in Rust; no Pytho
   Only reading the screen and working on the second screen leave it off.
 - **Esc twice stops everything**: the command, the script it belongs to and what that has started. Keys that were held are let go,
   and nothing is pressed again until the agent has asked for control anew, which a script cannot do by itself right away.
+- Typing stops when the text cursor goes to another field on the way, because you clicked or the app moved it, so that nothing
+  ends up in the wrong place. The parts of a date, which go on by themselves, are filled as usual.
 - Screenshots have the boxes for passwords and card numbers blacked out, also when a password is shown, wherever the app
   reports its controls. A window that reports none (some Electron apps, Firefox as a Snap) is in the picture as you see it.
 - A point the agent read off a screenshot is pressed only while that spot still shows the same: if the page has scrolled or a

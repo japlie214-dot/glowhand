@@ -9,7 +9,7 @@ if [ $# = 0 ]; then   # every part of the suite, each on its own screen, at the 
   # a few at a time, the longest first: with all at once the pretend person's clicks come too late and tests fail for no fault.
   # The varied part gets a screen of a size picked at random as well
   size=$(shuf -n1 -e 1024x768 1280x800 1366x768 1600x900 1920x1080 2560x1440 2880x1800); some=$(($(nproc) * 2 / 3)); [ $some -ge 2 ] || some=2
-  printf '%s\n' real guarded stop sound more run forms record3 record blind terrain lazy choices follow framed framed4 task runs ported busy record2 record4 look firefox unseen slow notices page lists padded address long away tables hidden timer double |
+  printf '%s\n' real guarded stop jump sound more run forms record3 record blind terrain lazy choices follow framed framed4 task runs ported busy record2 record4 look firefox unseen slow notices page lists padded address long away tables hidden timer double |
     xargs -P "${HAND_JOBS:-$some}" -I{} bash -c 'd=${HAND_SCREEN:-2880x1800}; [ {} = terrain ] && d='"$size"'; s=$SECONDS; HAND_SCREEN=$d timeout -k 15 "${HAND_LIMIT:-600}" "$0" "$1/{}.sh" > "$2/{}"; [ -z "$HAND_TIMES" ] || echo "{} $((SECONDS-s)) s" >&2' "$0" "$here" "$out"
   # a part that did not get to its end counts as failed. One that hangs is stopped after ten minutes (HAND_LIMIT, in seconds);
   # the longest takes about two

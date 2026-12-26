@@ -151,6 +151,8 @@ impl A11y {
         (0..(self.count)(n, std::ptr::null_mut()).clamp(0, 300))
             .map(|i| (self.child)(n, i, std::ptr::null_mut())).filter(|c| !c.is_null()).collect()
     }
+    /// The same asked anew, as the library remembers what it was told.
+    pub fn has_state_now(&self, n: O, s: c_int) -> bool { unsafe { (self.forget)(n) }; self.has_state(n, s) }
     pub fn has_state(&self, n: O, s: c_int) -> bool {
         unsafe {
             let set = (self.states)(n);

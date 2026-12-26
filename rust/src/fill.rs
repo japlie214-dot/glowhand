@@ -201,7 +201,7 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
                     match typed(s, w, to, value) {
                         Ok(()) if ax.field_text(n.obj).is_some_and(|t| t == value) => {}
                         // the person has the mouse, the keyboard or another window: it is not ours to go on
-                        Err(e) if matches!(e.code, "POINTER_MOVED" | "FOCUS_LOST_MIDSEND" | "KEYBOARD_CHANGED_MIDSEND" | "PASSWORD_FIELD") => return Err(e),
+                        Err(e) if matches!(e.code, "POINTER_MOVED" | "FIELD_CHANGED_MIDSEND" | "FOCUS_LOST_MIDSEND" | "KEYBOARD_CHANGED_MIDSEND" | "PASSWORD_FIELD") => return Err(e),
                         _ => go(&command("set", w, &[&by[..], &[("value", value)]].concat()))?,
                     }
                 }

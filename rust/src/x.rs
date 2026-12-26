@@ -465,8 +465,8 @@ impl X {
         if let Some((code, _)) = Self::lookup(&self.keymap()?, 0xffe5, self.group()?) { self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?; sleep(30); }
         Ok(())
     }
-    /// `typed` is called after each character with its place in the text, and may hold the next one back.
-    pub fn type_text(&self, w: Window, text: &str, typed: &dyn Fn(usize)) -> R<usize> {
+    /// `typed` is called after each character with its place in the text, and may hold the next one back, or end it.
+    pub fn type_text(&self, w: Window, text: &str, typed: &dyn Fn(usize) -> R<()>) -> R<usize> {
         self.check_keyboard()?;
         let caps = self.caps_off()?;
         if caps { held::set(Held::CapsOff, true); }
@@ -476,7 +476,7 @@ impl X {
     }
     /// Characters not on the layout each get their own free keycode for the whole text: a key that changes
     /// meaning while its events are still queued is how toolkits end up typing the wrong character.
-    fn type_chars(&self, w: Window, text: &str, typed: &dyn Fn(usize)) -> R<usize> {
+    fn type_chars(&self, w: Window, text: &str, typed: &dyn Fn(usize) -> R<()>) -> R<usize> {
         let (map, group) = (self.keymap()?, self.group()?);
         let spares: Vec<u8> = map.2.chunks(map.1 as usize).enumerate().rev()
             .filter(|(_, k)| k.iter().all(|&s| s == 0)).map(|(i, _)| map.0 + i as u8).collect();
@@ -496,7 +496,7 @@ impl X {
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
-    fn type_each(&self, w: Window, text: &str, map: &(u8, u8, Vec<u32>), group: u8, spares: &[u8], used: &mut std::collections::HashMap<u32, u8>, typed: &dyn Fn(usize)) -> R<usize> {
+    fn type_each(&self, w: Window, text: &str, map: &(u8, u8, Vec<u32>), group: u8, spares: &[u8], used: &mut std::collections::HashMap<u32, u8>, typed: &dyn Fn(usize) -> R<()>) -> R<usize> {
         let shift = Self::lookup(map, 0xffe1, group).map(|k| k.0).unwrap_or(50);
         let total = text.chars().count();
         let pace = crate::follow::letter_ms(total);
@@ -534,7 +534,7 @@ impl X {
             self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
             if shifted { self.fake(KEY_RELEASE_EVENT, shift, 0, 0)?; }
             sleep(pace);
-            typed(n);
+            typed(n)?;
         }
         Ok(total)
     }
