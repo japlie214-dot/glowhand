@@ -611,8 +611,6 @@ fn picture(out: &Path) -> R<usize> {
         if !w.is_empty() { now = Some((w, t)) }
     }
     if steps.is_empty() { steps.push(("The last thing seen".into(), 0.0, end)) }
-    let skip = steps.len().saturating_sub(8);
-    let steps = &steps[skip..];
     // a page that loads shows little: of each step the moment with the most to see is taken, or the later one of two alike. The last step shows how it ended
     let mut best: Vec<(f64, u32)> = steps.iter().map(|s| (s.1.max(s.2 - 0.05), 0)).collect();
     let mut look = Stage::new(&k);
@@ -628,18 +626,27 @@ fn picture(out: &Path) -> R<usize> {
     }
     let cell = (960, (960 * k.m.h / k.m.w) & !1);
     let (em, gap) = (24, 28);
-    // steps after which the screen looks the same share one panel, the later one
+    // steps after which the screen looks the same share one panel, the later one; and when there are many, those that are most alike do
+    let unlike = |a: &[f32], b: &[f32]| a.iter().zip(b).filter(|(a, b)| (*a - *b).abs() > 6.0).count() as f64 / a.len().max(1) as f64;
     let mut panels: Vec<(Vec<usize>, Vec<f32>)> = vec![];
     let mut look = Stage::new(&k);
     for n in 0..steps.len() {
         look.go_to(best[n].0);
         match panels.last_mut() {
-            Some((all, was)) if was.iter().zip(&look.soft).filter(|(a, b)| (*a - *b).abs() > 6.0).count() * 40 < was.len() => { all.push(n); *was = look.soft.clone() }
+            Some((all, was)) if unlike(was, &look.soft) < 0.035 => { all.push(n); *was = look.soft.clone() }
             _ => panels.push((vec![n], look.soft.clone())),
         }
     }
+    while panels.len() > 8 {
+        // the last one shows how it ended, and stays by itself
+        let alike = |n: &usize| unlike(&panels[*n].1, &panels[n + 1].1) * (1.0 + (panels[*n].0.len() + panels[n + 1].0.len()) as f64 / 4.0);
+        let n = (0..panels.len() - 2).min_by(|a, b| alike(a).total_cmp(&alike(b))).unwrap_or(0);
+        let (all, soft) = panels.remove(n + 1);
+        panels[n].0.extend(all); panels[n].1 = soft;
+    }
     let cols = if panels.len() == 1 { 1 } else { 2 };
-    let label = |p: &Vec<usize>| mark_words(&p.iter().map(|n| format!("{}  {}", n + 1 + skip, steps[*n].0)).collect::<Vec<_>>().join("\n"), em, cell.0 - 2 * gap, false, sign::WHITE);
+    let line = |n: &usize| format!("{}  {}", n + 1, steps[*n].0);
+    let label = |p: &Vec<usize>| mark_words(&if p.len() > 3 { format!("{}\n{}\n{}", line(&p[0]), format_args!("and {} more, until", p.len() - 2), line(&p[p.len() - 1])) } else { p.iter().map(line).collect::<Vec<_>>().join("\n") }, em, cell.0 - 2 * gap, false, sign::WHITE);
     let title = mark_words(if work.job.is_empty() { "The agent at work" } else { &work.job }, 40, (cell.0 + gap) * cols - gap, true, sign::WHITE)?;
     let took: f64 = cut(&k).iter().filter(|p| p.pace != Pace::Away).map(|p| p.to - p.from).sum();
     let foot = mark_words(&format!("{} of work, done by an agent with glowhand", spell(took)), em, (cell.0 + gap) * cols - gap, false, sign::PALE)?;
@@ -703,7 +710,7 @@ pub fn save(out: Option<&str>) -> R<()> {
     if let Some(o) = out.filter(|o| !o.to_lowercase().ends_with(".mp4")) { return Err(Fail::new("BAD_NAME", format!("{o:?} is neither a film nor a picture")).next("name it .mp4 for a film, or .png for one picture with a panel for each step")) }
     let to = match out { Some(o) => PathBuf::from(o), None => place(&job) };
     // made beside it under another name, so that nobody finds half a film
-    let part = to.with_extension("part.mp4");
+    let part = to.with_extension(format!("{}.part.mp4", std::process::id()));
     let r = make(&part);
     let (long, took) = match r { Ok(v) => v, Err(e) => { let _ = std::fs::remove_file(&part); return Err(e) } };
     std::fs::rename(&part, &to).map_err(|e| Fail::new("FILM_FAILED", format!("the film could not be put at {}", to.display())).found(e.to_string()).next("name a file with --out in a folder that exists"))?;
