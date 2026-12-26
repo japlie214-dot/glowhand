@@ -32,6 +32,16 @@ read_ "$u/shop" --changes; ok "then only what came and went is told" '[[ $out ==
 read_ "$u/shop" --changes; ok "an error of the site is not taken for a change" '[[ $out == *"error 503"*NOT_COMPARED* ]] || { echo "$out"; false; }'
 read_ "$u/shop#reviews" --changes; ok "and what was kept before it still counts" '[[ $out == *"- Price \$49"*"- In stock"*"+ Price \$47"*"+ Sold out"* && $out != *Delivery* ]] || { echo "$out"; false; }'
 read_ "$u/lines" --changes >/dev/null; read_ "$u/lines" --changes; ok "nothing new is said to be nothing new" '[[ $out == *NO_CHANGES* ]] || { echo "$out"; false; }'
+back(){ local f; f=$(grep -l "$1" "$HOME"/.local/share/glowhand/pages/* | head -1); sed -i "1s/.*/$(($(head -1 "$f") - $2))/" "$f"; sed -i "s/Jetzt .*/Jetzt $(date -d "-$2 seconds" +%H:%M)/" "$f"; }
+read_ "$u/ago" --changes; back /ago 600; read_ "$u/ago" --changes
+ok "a clock and an age that only grew are no news, in German too" '[[ $out == *"+ Aufrufe 1"*"(2 lines differ only in a clock"* && $out != *Ente* && $out != *Jetzt* ]] || { echo "$out"; false; }'
+read_ "$u/ago" --changes >/dev/null; back /ago 600; read_ "$u/ago" --changes
+ok "an age that shrank is"                             '[[ $out == *"- Ente, vor 13 Minuten"*"+ Ente, vor 2 Minuten"* ]] || { echo "$out"; false; }'
+read_ "$u/tick" --changes --match stock --timeout 30 --every 1
+ok "it waits until the words asked for change"         '[ $r = 0 ] && [[ $out == *"CHANGES in lines with \"stock\""*"- Stock 0"*"+ Stock 7"*"1 line changed without"* && $out != *"+ Visits"* && $out != *KEPT* ]] || { echo "$out"; false; }'
+read_ "$u/lines" --changes --timeout 3 --every 1; ok "and says when nothing came" '[ $r != 0 ] && [[ $out == *WAIT_TIMEOUT*"read "[2-4]" times"* ]] || { echo "$out"; false; }'
+read_ "$u/lines" --timeout 3; ok "only changes are waited for" '[ $r != 0 ] && [[ $out == *OPTIONS_CLASH*"--changes --timeout"* ]] || { echo "$out"; false; }'
+read_ "$u/lines" --match FOUR --numbered; ok "only the lines with some words" 'grep -qx " *[0-9]*  - four" <<< "$out" && [[ $out != *three* ]] || { echo "$out"; false; }'
 printf 'Page\n%s/lines\n%s/zip\n%s/hop\n' "$u" "$u" "$u" > pages.csv
 printf '#!/bin/bash\n# task: Collect\n# ask page "Page" text\nset -euo pipefail\nout=$("$HAND" page --port %s "$page")\necho "RESULT Title=$(sed -n "s/^PAGE \\"\\(.*\\)\\"  .*/\\1/p" <<< "$out")"\n' "$port" > collect.sh
 $D task add collect.sh >/dev/null 2>&1; out=$($D task run collect --table pages.csv 2>&1)

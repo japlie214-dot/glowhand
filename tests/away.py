@@ -16,6 +16,11 @@ class H(http.server.BaseHTTPRequestHandler):
         p = s.path; code, head, body = 200, {"Content-Type": "text/html"}, PAGES.get(p, "")
         n = asked[p] = asked.get(p, -1) + 1
         if p == "/shop": body = shop(n) if n != 2 else "<title>Error</title><p>try later</p>"; code = 200 if n != 2 else 503
+        # nothing but time passes at first (the test turns back the clock of what is kept), then something is new
+        elif p == "/ago":
+            clock = "<p id=c></p><script>c.textContent='Jetzt '+new Date().toTimeString().slice(0,5)</script>"
+            body = f"<html lang=de><title>Ago</title>{clock}<p>Ente, vor {[3, 13, 13, 2][min(n, 3)]} Minuten</p><p>Reiher, vor 2 Stunden</p><p>Aufrufe {n}</p>"
+        elif p == "/tick": body = f"<title>Tick</title><p>Stock {0 if n < 4 else 7}</p><p>Visits {n}</p>"; code = 503 if n == 2 else 200
         elif p == "/late": time.sleep(6); body = "<title>Late</title><p>here at last</p>"
         elif p == "/zip": head = {"Content-Type": "application/zip", "Content-Disposition": "attachment; filename=away.zip"}; body = "PK"
         elif p == "/moved": code, head = 302, {"Location": "/zip"}

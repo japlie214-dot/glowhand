@@ -15,6 +15,7 @@ mod menu;
 mod notes;
 mod notices;
 mod ocr;
+mod news;
 mod page;
 mod draft;
 mod record;
@@ -83,7 +84,10 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   page    [--tab N] [--full] [--max N]   read a Chromium page as Markdown through its DevTools port (--port 9222)
   page    ADDRESS [...]                the same of an address, out of sight: no tab opens, the person's screen stays as it is
   page ... --numbered                  with numbers before the lines, to point at one; or
-  page ... --changes                   only what came and went since this address was last read with --changes
+  page ... --changes                   only what came and went since this address was last read with --changes. A clock, or an
+                                       age such as 3 minutes ago that only grew, is no change
+  page ... --match WORDS               only lines with these words, also of the changes
+  page ... --changes --timeout S [--every S]   wait until something is new, and look every 300 s: run it in the background
   page    [--tab N] --check            whether sites can see that a program drives this browser; no site is asked
   page    [--tab N] [--into FIELD [--nth N]] [--type T] [--keys K]   type into it in the background: the real keyboard and pointer stay free
   type    --id ID --text T             never presses Enter
@@ -123,7 +127,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("begin", &[]), ("
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
-    ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
+    ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
@@ -2073,8 +2077,19 @@ fn dispatch(a: &Args) -> R<()> {
                 let _ = glow::stamp("until", glow::LINGER);
                 return r;
             }
+            if a.get("changes").is_none() && (a.get("timeout").is_some() || a.get("every").is_some()) || a.get("every").is_some() && a.get("timeout").is_none() {
+                return Err(Fail::new("OPTIONS_CLASH", "a page is waited for only when its changes are asked for").next("`page ADDRESS --changes --timeout 3600 --every 300` waits for something new, an hour at most, and looks every five minutes"));
+            }
+            let wait = if a.get("timeout").is_some() {
+                // a site is not to be asked all the time; what is open already, or on this computer, costs nobody anything
+                let near = a.get("open").is_none_or(|o| ["file:", "/", "./", "~", "localhost", "127.", "http://localhost", "http://127."].iter().any(|n| o.starts_with(n)));
+                let every = if a.get("every").is_some() { a.num("every")?.max(1) as u64 } else { 300 };
+                if !near && every < 60 { println!("NOTE a site is asked once a minute at most") }
+                Some((a.num("timeout")?.clamp(1, 86_400) as u64, if near { every } else { every.max(60) }))
+            } else { None };
             return page::run(port, tab, a.get("open"), &page::Reading { max: if a.get("max").is_some() { a.num("max")?.max(0) as usize } else if std::env::var_os("HAND_MCP").is_some() { usize::MAX /* it comes in pages there */ } else { 8000 },
-                main: a.get("full").is_none(), numbered: a.get("numbered").is_some(), changes: a.get("changes").is_some() });
+                main: a.get("full").is_none(), numbered: a.get("numbered").is_some(), changes: a.get("changes").is_some(),
+                want: a.get("match").map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()), wait });
         }
         // the person's keyboard is not used, but what they see changes, and typing of theirs could mix with it
         "send" => {
@@ -2532,7 +2547,7 @@ fn main() {
             // nothing may hang for ever; long texts and long waits get longer
             let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0);
             let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
-            unsafe { libc::alarm(90 + text + extra.min(if a.get("notification").is_some() { 3600 } else { 300 })) };
+            unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() { 3600 } else { 300 })) };
             acting = !matches!(a.cmd.as_str(), "doctor" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); }
