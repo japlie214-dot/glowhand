@@ -269,13 +269,14 @@ pub fn run(args: &[String]) -> R<i32> {
     let id = format!("{start}-{}", std::process::id());
     let log = folder.join(format!("{id}.jsonl"));
     append(&log, &format!(r#"{{"run":{}}}"#, quote(&name)));
-    // the script finds this same program as `hand`
+    // the script finds this same program as `hand` and as $HAND, also when the menu or the clock started it
+    let me = std::env::current_exe().map_or_else(|_| "hand".into(), PathBuf::into_os_string);
     let bin = crate::glow::dir().join(format!("bin-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&bin);
     if let Ok(me) = std::env::current_exe() { let _ = std::os::unix::fs::symlink(me, bin.join("hand")); }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
     let mut script = std::process::Command::new(program);
-    script.args(&cmd[1..]).env_remove("HAND_MCP").env("HAND_RUN", &log).env("PATH", &path);
+    script.args(&cmd[1..]).env_remove("HAND_MCP").env("HAND_RUN", &log).env("PATH", &path).env("HAND", &me);
     let (code, late) = match finish(script, longest) {
         Ok(end) => end,
         Err(e) => { eprintln!("ERROR PROGRAM_NOT_STARTED: {program}: {e}"); (127, false) }
@@ -284,7 +285,7 @@ pub fn run(args: &[String]) -> R<i32> {
     let checked = check.as_ref().filter(|_| code == 0).map(|c| {
         let mut test = std::process::Command::new("bash");
         // only the result line belongs on stdout
-        test.args(["-c", c]).env("PATH", &path).stdout(std::io::stderr());
+        test.args(["-c", c]).env("PATH", &path).env("HAND", &me).stdout(std::io::stderr());
         let (code, late) = finish(test, Some(limit)).unwrap_or((127, false));
         if late { eprintln!("ERROR TIME_LIMIT: the check was still at work after {limit} s and was stopped, so nothing is known of the result. Next: if it needs longer, raise --check-timeout") }
         code == 0

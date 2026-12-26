@@ -32,6 +32,10 @@ ok "one run, with odd letters, proved by its check"       '[ $r = 0 ] && [[ $out
 out=$($D task run greeting-cards who=Liar to="$work/out" 2>&1); r=$?
 ok "a script that ends well but did nothing has failed"   '[ $r != 0 ] && [[ $out == *FAILED*check* ]] || { echo "$out"; false; }'
 
+printf '#!/bin/bash\n# task: Own\n# check: "$HAND" windows >/dev/null\n"$HAND" windows >/dev/null && echo "there: $(basename "$HAND")"\n' > own.sh; $D task add own.sh >/dev/null 2>&1
+out=$(env -u HAND $D task run own 2>&1); r=$?; $D task remove own >/dev/null 2>&1
+ok "a script finds this program as \$HAND, whoever started it" '[ $r = 0 ] && [[ $out == *DONE*there:* ]] || { echo "$out"; false; }'
+
 # a table, with semicolons, a column the task does not know, and a name twice
 rm -f out/calls; printf 'Name;Phone;style\nAnn;1;plain\n"Bo; Li";2;Fancy\nBad;3;\nAnn;1;plain\n' > people.csv
 out=$($D task run greeting-cards --table people.csv to="$work/out" 2>&1); r=$?

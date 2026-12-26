@@ -8,8 +8,8 @@ description: Write, test and save a script that operates an Xfce desktop app by 
 Here you make a tool and the tool does the clicking. It runs with nobody judging each step, so it must check its own
 work and stop when anything differs. If a file format, command-line flag or API does the job, script that instead.
 
-`hand` below is `<the glowhand skill's folder>/bin/hand`; inside `hand run` it is on PATH.
-`HAND="<that path>"`
+`hand` below is `<the glowhand skill's folder>/bin/hand`. Inside `hand run`, and in a saved task, it is on PATH and `$HAND` holds
+its path; elsewhere set `HAND="<that path>"` yourself.
 
 ## Start from the operating skill
 Read the glowhand skill first: its commands, loop and rules all apply. This adds what differs when no one is
