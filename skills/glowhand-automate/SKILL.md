@@ -103,7 +103,7 @@ A saved task should not need a terminal or you. Say in comments at the top what 
 
 It is in the menu then, with a window that asks, checks the answers while they are typed, starts it and says what came of it.
 - Kinds: text, number, date (2026-12-31), month (2026-12), file, folder, yesno (the script gets yes or no), `choice A | B`.
-  `= VALUE` at the end is the answer it starts with. Never ask for a password: it is refused.
+  `= VALUE` at the end is the answer it starts with (`= today` for a date). Never ask for a password: it is refused.
 - The script gets each answer as a variable of that name and as `$1`, `$2`... in this order. Always quote them.
 - `# check:` is the `--check` of above, with the same variables. `# limit: 120` stops one run after 120 s (else 600).
 - **A whole table**: the window takes a spreadsheet (.xlsx, .ods) or a CSV file whose columns are
@@ -116,6 +116,15 @@ It is in the menu then, with a window that asks, checks the answers while they a
 - Rows that are done are left out next time. One that failed or was cut off may have done a part of its work, so it runs
   again only when the user says so (`--again failed`). Write the script so that this is safe: look first what is there.
 - It stops after three failures in a row. Only one task runs at a time; another waits.
+- **`# screen: none`** when the script uses no window (files, the network, `hand page ADDRESS`): it runs beside the user's work and
+  beside other tasks, two rows of a table at a time (`# at once: 5` for more, 8 at most). It is held to that: a command that needs a
+  screen stops with `NEEDS_SCREEN`.
+- **By itself**: `hand task at monthly-invoices "monthly 1 09:00" client=Acme month="last month" folder=~/out`, or the button in
+  its window. Also `"weekdays 08:30"`, `"monday, thursday 09:00"`, `"every 30 minutes"`; `off` ends it, and without a time it tells
+  when it runs next and what came of it last. A date may be `today` or `yesterday`, a month `this month` or `last month`. With `--table` it takes
+  the rows that are new each time; when an answer is such a moving date, every row once for each new date. It works on the second screen, unless the script says `# screen: mine`; a time that was missed
+  while the computer was off is made up for once. The user is told of the result; of one that comes several times a day only when
+  it fails. Set it only when the user asked for it, and close in the script what it opened.
 
 Try it with one row and then three before you hand it over, and open its window once: `hand task open monthly-invoices`.
 To try it out of the user's way: `hand screen -- hand task run monthly-invoices client=Acme`, the same with `open`.

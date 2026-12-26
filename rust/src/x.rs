@@ -39,6 +39,7 @@ impl X {
     pub fn open() -> R<X> { X::open_on(None) }
     /// A named display, or the one this command runs on.
     pub fn open_on(named: Option<&str>) -> R<X> {
+        if crate::run::no_screen() { return Err(crate::run::needs_screen()) }
         let display = std::env::var("DISPLAY").unwrap_or_default();
         let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
         if session == "wayland" {

@@ -185,11 +185,14 @@ fn watch_stop() {
     for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] { unsafe { libc::signal(s, on_stop as extern "C" fn(libc::c_int) as libc::sighandler_t) }; }
 }
 
+/// A task that says it needs no screen is held to it, as it runs beside others and beside the person.
+pub fn no_screen() -> bool { std::env::var_os("HAND_NO_SCREEN").is_some() }
+pub fn needs_screen() -> Fail { Fail::new("NEEDS_SCREEN", "this task says that it needs no screen, and this command does; nothing was sent").next("take the line `# screen: none` out of the script, and add it again with `hand task add`") }
 /// One saved task at a time: each command has the screen to itself, but two tasks that begin at the same minute would take turns
 /// step by step and work in each other's windows. A run inside another belongs to it.
 fn gate() -> R<Option<std::fs::File>> {
     use std::os::fd::AsRawFd;
-    if std::env::var_os("HAND_RUN").is_some() { return Ok(None) }
+    if std::env::var_os("HAND_RUN").is_some() || no_screen() { return Ok(None) }
     let path = crate::glow::dir().join("run.lock");
     let fail = |e: std::io::Error| Fail::new("INPUT_LOCK", "could not queue for the screen").found(e.to_string());
     std::fs::create_dir_all(crate::glow::dir()).map_err(fail)?;

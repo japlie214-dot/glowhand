@@ -3,7 +3,7 @@
 //! already is never done again unless somebody says so.
 use crate::error::{Fail, R};
 use crate::json::{self, quote, J};
-use crate::{run, sheets};
+use crate::{run, sheets, timer};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -21,11 +21,12 @@ enum Kind { Text, Number, Date, Month, File, Folder, YesNo, Choice(Vec<String>) 
 #[derive(Clone, Debug)]
 struct Ask { name: String, label: String, kind: Kind, optional: bool, default: String }
 #[derive(Debug)]
-struct Task { slug: String, title: String, about: String, icon: String, check: Option<String>, limit: u64, asks: Vec<Ask>, script: PathBuf }
+/// SCREEN: "none" when it needs none, "mine" when it has to be the person's own, else nothing. AT_ONCE: rows that may run side by side.
+pub struct Task { pub slug: String, pub title: String, about: String, icon: String, check: Option<String>, limit: u64, pub screen: String, at_once: usize, asks: Vec<Ask>, script: PathBuf }
 
-fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())) }
+pub fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())) }
 fn share() -> PathBuf { home().join(".local/share/glowhand") }
-fn folder() -> PathBuf { share().join("tasks") }
+pub fn folder() -> PathBuf { share().join("tasks") }
 fn entry(slug: &str) -> PathBuf { home().join(".local/share/applications").join(format!("glowhand-{slug}.desktop")) }
 fn batches() -> PathBuf { home().join(".local/state/glowhand/batches") }
 fn slug(title: &str) -> String {
@@ -35,11 +36,11 @@ fn slug(title: &str) -> String {
 }
 /// How two names for one thing are compared: "Invoice no." and "invoice_no" are the same.
 fn bare(t: &str) -> String { t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() }
-fn unwritten(what: &Path) -> impl Fn(std::io::Error) -> Fail + '_ { move |e| Fail::new("NOT_SAVED", format!("could not write {}", what.display())).found(e.to_string()) }
+pub fn unwritten(what: &Path) -> impl Fn(std::io::Error) -> Fail + '_ { move |e| Fail::new("NOT_SAVED", format!("could not write {}", what.display())).found(e.to_string()) }
 
 /// Reads what a script says about itself in the comments before its first command.
 fn parse(text: &str, script: &Path) -> R<Task> {
-    let mut t = Task { slug: String::new(), title: String::new(), about: String::new(), icon: "applications-utilities".into(), check: None, limit: LIMIT, asks: vec![], script: script.into() };
+    let mut t = Task { slug: String::new(), title: String::new(), about: String::new(), icon: "applications-utilities".into(), check: None, limit: LIMIT, screen: String::new(), at_once: 0, asks: vec![], script: script.into() };
     let mut first = String::new();
     for (i, line) in text.lines().enumerate() {
         if line.starts_with("#!") || line.trim().is_empty() { continue }
@@ -63,7 +64,7 @@ fn parse(text: &str, script: &Path) -> R<Task> {
             if matches!(&kind, Kind::Choice(c) if c.len() < 2) { return Err(bad("a choice needs at least two, with | between them")) }
             if t.asks.iter().any(|a| bare(&a.name) == bare(name) || bare(&a.label) == bare(label)) { return Err(bad("two questions have the same name")) }
             let ask = Ask { name: name.into(), label: label.trim().into(), kind, optional, default };
-            if let Some(why) = wrong(&ask, &ask.default).filter(|_| !ask.default.is_empty()) { return Err(bad(&format!("its own answer does not fit: {why}"))) }
+            if let Some(why) = wrong(&ask, &tidy(&ask, &ask.default)).filter(|_| !ask.default.is_empty()) { return Err(bad(&format!("its own answer does not fit: {why}"))) }
             t.asks.push(ask);
         }
         else if let Some(v) = said.strip_prefix("task:") { t.title = v.trim().into() }
@@ -71,8 +72,12 @@ fn parse(text: &str, script: &Path) -> R<Task> {
         else if let Some(v) = said.strip_prefix("icon:") { t.icon = v.trim().into() }
         else if let Some(v) = said.strip_prefix("check:") { t.check = Some(v.trim().into()).filter(|c: &String| !c.is_empty()) }
         else if let Some(v) = said.strip_prefix("limit:") { t.limit = v.trim().parse().ok().filter(|n| *n > 0).ok_or_else(|| bad("the limit is a number of seconds"))? }
+        else if let Some(v) = said.strip_prefix("screen:") { t.screen = match v.trim() { "second" => String::new(), s @ ("none" | "mine") => s.into(), _ => return Err(bad("the screen is none, second or mine")) } }
+        else if let Some(v) = said.strip_prefix("at once:") { t.at_once = v.trim().parse().ok().filter(|n| (1..=8).contains(n)).ok_or_else(|| bad("rows at once are a number from 1 to 8"))? }
         else if first.is_empty() { first = said.into() }
     }
+    if t.at_once > 1 && t.screen != "none" { return Err(Fail::new("BAD_TASK", "rows can only run side by side when they need no screen, as there is one pointer and one keyboard").next("add the line `# screen: none` if the script uses none, or leave `# at once:` out")) }
+    if t.at_once == 0 { t.at_once = if t.screen == "none" { 2 } else { 1 } }
     if t.title.is_empty() { t.title = first }
     if t.title.is_empty() { t.title = script.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() }
     t.title = t.title.chars().map(|c| if c.is_control() { ' ' } else { c }).take(80).collect();
@@ -111,10 +116,18 @@ fn tidy(a: &Ask, v: &str) -> String {
     match &a.kind {
         Kind::YesNo => match v.to_lowercase().as_str() { "yes" | "on" | "true" | "1" | "x" => "yes".into(), "no" | "off" | "false" | "0" => "no".into(), _ => v.into() },
         Kind::Choice(c) => c.iter().find(|c| c.eq_ignore_ascii_case(v)).cloned().unwrap_or_else(|| v.into()),
+        // for what runs by itself: the day it runs
+        Kind::Date => match v.to_lowercase().as_str() { "today" => day(0), "yesterday" => day(-1), "tomorrow" => day(1), _ => v.into() },
+        Kind::Month => match v.to_lowercase().as_str() { "this month" => day(0)[..7].into(), "last month" => { let d = day(0); let (y, m): (i32, i32) = (d[..4].parse().unwrap_or(0), d[5..7].parse().unwrap_or(1)); if m == 1 { format!("{:04}-12", y - 1) } else { format!("{y:04}-{:02}", m - 1) } } _ => v.into() },
         Kind::File | Kind::Folder => match v.strip_prefix("~/") { Some(rest) => home().join(rest).display().to_string(), None => v.into() },
         _ => v.into(),
     }
 }
+
+/// The date and time here, so many days from now.
+fn local(days: i64) -> libc::tm { unsafe { let mut now = libc::time(std::ptr::null_mut()); let mut t: libc::tm = std::mem::zeroed(); libc::localtime_r(&now, &mut t); if days != 0 { t.tm_mday += days as i32; t.tm_hour = 12; t.tm_isdst = -1; now = libc::mktime(&mut t); libc::localtime_r(&now, &mut t); } t } }
+fn day(days: i64) -> String { let t = local(days); format!("{:04}-{:02}-{:02}", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday) }
+pub fn day_and_time() -> String { let t = local(0); format!("{} {:02}:{:02}", day(0), t.tm_hour, t.tm_min) }
 
 /// The text of a table as other programs save it: UTF-8, what Excel calls Unicode text, or the old Western European letters.
 fn decode(b: &[u8]) -> String {
@@ -156,7 +169,7 @@ pub fn mark(parts: &[&str]) -> String {
     format!("{h:016x}")
 }
 
-fn load(name: &str) -> R<Task> {
+pub fn load(name: &str) -> R<Task> {
     let path = folder().join(format!("{}.sh", slug(name)));
     let text = std::fs::read_to_string(&path).map_err(|_| {
         let there: Vec<String> = all().iter().map(|t| t.title.clone()).collect();
@@ -208,12 +221,15 @@ fn add(file: &str) -> R<()> {
         line(&t.title), line(&t.about), t.slug, line(&t.icon), t.slug)).map_err(unwritten(&menu))?;
     println!("{} {:?}: it is in the menu now, and opens with `hand task open {}`", if before.is_some() { "UPDATED" } else { "ADDED" }, t.title, t.slug);
     for a in &t.asks { println!("asks {} {:?}{}", a.name, a.label, if a.optional { " (may stay empty)" } else { "" }) }
+    let [when, ..] = timer::state(&t.slug);
+    if !when.is_empty() { println!("NOTE it still runs by itself {when}, with the answers given then. If its questions are others now, set that again: hand task at {} WHEN QUESTION=ANSWER ...", t.slug) }
     if t.check.is_none() { println!("NOTE nothing proves that it worked: add a line `# check: COMMAND` that succeeds only then") }
     Ok(())
 }
 
 fn remove(name: &str) -> R<()> {
     let t = load(name)?;
+    if timer::off(&t.slug) { println!("TIMER_OFF it does not run by itself any more") }
     trash(&t.script);
     // only entries that were written here
     if std::fs::read_to_string(entry(&t.slug)).is_ok_and(|e| e.contains("X-Glowhand-Task=")) { let _ = std::fs::remove_file(entry(&t.slug)); }
@@ -224,11 +240,12 @@ fn remove(name: &str) -> R<()> {
 
 fn show(name: &str) -> R<()> {
     let t = load(name)?;
+    let [when, next, last] = timer::state(&t.slug);
     let asks: Vec<String> = t.asks.iter().map(|a| {
         let (kind, choices) = match &a.kind { Kind::Text => ("text", vec![]), Kind::Number => ("number", vec![]), Kind::Date => ("date", vec![]), Kind::Month => ("month", vec![]), Kind::File => ("file", vec![]), Kind::Folder => ("folder", vec![]), Kind::YesNo => ("yesno", vec![]), Kind::Choice(c) => ("choice", c.clone()) };
         format!(r#"{{"name":{},"label":{},"kind":"{kind}","choices":[{}],"optional":{},"default":{}}}"#, quote(&a.name), quote(&a.label), choices.iter().map(|c| quote(c)).collect::<Vec<_>>().join(","), a.optional, quote(&a.default))
     }).collect();
-    println!(r#"{{"slug":{},"title":{},"about":{},"icon":{},"checked":{},"answers":{},"asks":[{}]}}"#, quote(&t.slug), quote(&t.title), quote(&t.about), quote(&t.icon), t.check.is_some(), quote(&folder().join(format!("{}.answers", t.slug)).display().to_string()), asks.join(","));
+    println!(r#"{{"slug":{},"title":{},"about":{},"icon":{},"checked":{},"answers":{},"screen":{},"when":{},"next":{},"last":{},"asks":[{}]}}"#, quote(&t.slug), quote(&t.title), quote(&t.about), quote(&t.icon), t.check.is_some(), quote(&folder().join(format!("{}.answers", t.slug)).display().to_string()), quote(&t.screen), quote(&when), quote(&next), quote(&last), asks.join(","));
     Ok(())
 }
 
@@ -259,6 +276,12 @@ fn past(log: &Path) -> HashMap<String, Past> {
     }
     all
 }
+/// Written for the person alone: answers may be private.
+pub fn write_private(to: &Path, what: &str) -> R<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let new = to.with_extension(format!("{}.part", std::process::id()));
+    std::fs::OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(&new).and_then(|mut f| f.write_all(what.as_bytes())).and_then(|_| std::fs::rename(&new, to)).map_err(unwritten(to))
+}
 fn write_down(log: &Path, line: &str) -> R<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(log).map_err(unwritten(log))?;
@@ -275,6 +298,8 @@ fn once(t: &Task, answers: &[String], runs: Option<&Path>, loud: bool) -> R<Past
     if let Some(check) = &t.check { c.args(["--check", check]); }
     c.arg("--").arg(&t.script).args(answers).envs(t.asks.iter().map(|a| a.name.as_str()).zip(answers));
     if let Some(d) = runs { c.env("HAND_RUNS_DIR", d); }
+    // kept to: it runs beside others, and beside the person
+    if t.screen == "none" { c.env("HAND_NO_SCREEN", "1"); }
     // a group of its own: a stop is passed on by us, when it is time. When we are killed outright, it stops as well
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }) };
@@ -382,6 +407,27 @@ fn plan(t: &Task, given: &[(String, String)], table: Option<&Path>) -> R<Plan> {
 }
 
 /// A file for the results beside the table, or in the home folder where that cannot be written. Never one that is there already.
+/// The answers for a task that is to run by itself, and its table: given ones, else those that are remembered from its window. They have
+/// to fit now; "today" is kept as it is.
+pub fn answers(t: &Task, opts: &[&String]) -> R<(Vec<(String, String)>, Option<PathBuf>)> {
+    let usage = || Fail::new("TASK_USAGE", "usage: hand task at NAME WHEN [QUESTION=ANSWER ...] [--table FILE] | hand task at NAME off");
+    let (mut given, mut table, mut it) = (vec![], None, opts.iter());
+    while let Some(o) = it.next() {
+        if *o == "--table" { let p = PathBuf::from(it.next().ok_or_else(usage)?); table = Some(std::fs::canonicalize(&p).unwrap_or(p)) }
+        else { let (n, v) = o.split_once('=').filter(|_| !o.starts_with("--")).ok_or_else(usage)?; given.push((n.to_string(), v.to_string())) }
+    }
+    if let Some(J::Obj(kept)) = std::fs::read_to_string(folder().join(format!("{}.answers", t.slug))).ok().as_deref().and_then(json::parse) {
+        for (k, v) in kept { if let Some(v) = v.str() { if t.asks.iter().any(|a| a.name == k) && !given.iter().any(|(n, _)| bare(n) == bare(&k) || t.asks.iter().any(|a| a.name == k && bare(n) == bare(&a.label))) { given.push((k, v.to_string())) } } }
+    }
+    plan(t, &given, table.as_deref())?;
+    // a file or folder is looked for from here, not from where the timer runs
+    for (n, v) in &mut given {
+        let path = t.asks.iter().any(|a| (bare(&a.name) == bare(n) || bare(&a.label) == bare(n)) && matches!(a.kind, Kind::File | Kind::Folder));
+        if path && !v.is_empty() && !v.starts_with(['/', '~']) { if let Ok(p) = std::fs::canonicalize(&v) { *v = p.display().to_string() } }
+    }
+    Ok((given, table))
+}
+
 fn result_file(table: &Path) -> PathBuf {
     let stem = table.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let beside = table.parent().filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| ".".into());
@@ -474,21 +520,34 @@ fn work(name: &str, opts: &[String]) -> R<i32> {
     std::fs::write(&kept, result.display().to_string()).map_err(unwritten(&kept))?;
     if !about.is_empty() && !js { println!("NOTE {} rows{about}", marks.len()) }
     let (mut bad, mut why) = (0, "finished");
-    for &i in &todo {
-        if STOPS.load(SeqCst) > 0 { why = "stopped"; break }
-        say(format!(r#"{{"event":"row","n":{},"of":{}}}"#, i + 1, marks.len()), String::new());
-        write_down(&log, &format!(r#"{{"row":{}}}"#, quote(&marks[i])))?;
-        let r = once(&t, &p.answers[i], Some(&batch.join("runs")), false)?;
-        write_down(&log, &format!(r#"{{"row":{},"status":{},"said":{},"picture":{},"ms":{},"found":{{{}}}}}"#, quote(&marks[i]), quote(&r.status), quote(&r.said), quote(&r.picture), r.ms, r.found.iter().map(|(k, v)| format!("{}:{}", quote(k), quote(v))).collect::<Vec<_>>().join(",")))?;
-        say(format!(r#"{{"event":"end","n":{},"status":{},"said":{},"picture":{},"ms":{}}}"#, i + 1, quote(&r.status), quote(&r.said), quote(&r.picture), r.ms),
-            format!("ROW {} of {} {} in {}{}", i + 1, marks.len(), r.status, run::secs(r.ms), if r.said.is_empty() { String::new() } else { format!(": {}", r.said) }));
-        bad = if r.status == "failed" { bad + 1 } else { 0 };
-        let halt = r.status == "stopped";
-        known.insert(marks[i].clone(), r);
-        write_results(&result, &p, &marks, &known)?;
-        if halt { why = "stopped"; break }
-        if bad >= IN_A_ROW { why = "failing"; break }
-    }
+    let (runs, many, stopping) = (batch.join("runs"), t.at_once, || STOPS.load(SeqCst) > 0);
+    std::thread::scope(|all| -> R<()> {
+        let (tell, hear) = std::sync::mpsc::channel();
+        let (mut next, mut busy) = (todo.iter(), 0);
+        loop {
+            while busy < many && why == "finished" && !stopping() {
+                let Some(&i) = next.next() else { break };
+                say(format!(r#"{{"event":"row","n":{},"of":{}}}"#, i + 1, marks.len()), String::new());
+                write_down(&log, &format!(r#"{{"row":{}}}"#, quote(&marks[i])))?;
+                let (tell, t, answers, runs) = (tell.clone(), &t, &p.answers[i], &runs);
+                all.spawn(move || { let _ = tell.send((i, once(t, answers, Some(runs), false))); });
+                busy += 1;
+            }
+            if busy == 0 { break }
+            let Ok((i, r)) = hear.recv() else { break };
+            busy -= 1;
+            let r = r?;
+            write_down(&log, &format!(r#"{{"row":{},"status":{},"said":{},"picture":{},"ms":{},"found":{{{}}}}}"#, quote(&marks[i]), quote(&r.status), quote(&r.said), quote(&r.picture), r.ms, r.found.iter().map(|(k, v)| format!("{}:{}", quote(k), quote(v))).collect::<Vec<_>>().join(",")))?;
+            say(format!(r#"{{"event":"end","n":{},"status":{},"said":{},"picture":{},"ms":{}}}"#, i + 1, quote(&r.status), quote(&r.said), quote(&r.picture), r.ms),
+                format!("ROW {} of {} {} in {}{}", i + 1, marks.len(), r.status, run::secs(r.ms), if r.said.is_empty() { String::new() } else { format!(": {}", r.said) }));
+            bad = if r.status == "failed" { bad + 1 } else { 0 };
+            if r.status == "stopped" { why = "stopped" } else if bad >= IN_A_ROW && why == "finished" { why = "failing" }
+            known.insert(marks[i].clone(), r);
+            write_results(&result, &p, &marks, &known)?;
+        }
+        Ok(())
+    })?;
+    if stopping() { why = "stopped" }
     let (done, failed) = (count(&known, &|s| s.starts_with("done")), count(&known, &|s| s == "failed"));
     let left = marks.iter().filter(|m| !known.contains_key(*m)).count();
     if left == 0 && why != "finished" { why = "finished" }
@@ -500,7 +559,9 @@ fn work(name: &str, opts: &[String]) -> R<i32> {
     Ok(if why == "stopped" { 130 } else if done == marks.len() { 0 } else { 1 })
 }
 
-fn notify(t: &Task, how: &str, more: &str, good: bool) {
+pub fn notify(t: &Task, how: &str, more: &str, good: bool) {
+    // on the second screen nobody would see it; and what the clock started is told by the one that waits for its end
+    if crate::screen::private() || std::env::var_os("HAND_DUE").is_some() { return }
     let escaped = more.replace('&', "&amp;").replace('<', "&lt;");
     let _ = Command::new("notify-send").args(["-a", "glowhand", "-i", if good { "emblem-default" } else { "dialog-warning" }, &format!("{}: {how}", t.title), &escaped]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
@@ -529,12 +590,13 @@ fn prune() {
 }
 
 pub fn command(args: &[String]) -> R<i32> {
-    let usage = || Fail::new("TASK_USAGE", "usage: hand task add FILE.sh | list | open NAME | run NAME [QUESTION=ANSWER ...] [--table FILE] | remove NAME");
+    let usage = || Fail::new("TASK_USAGE", "usage: hand task add FILE.sh | list | open NAME | run NAME [QUESTION=ANSWER ...] [--table FILE] | at NAME WHEN|off [QUESTION=ANSWER ...] [--table FILE] | remove NAME");
     let one = || args.get(1).map(String::as_str).ok_or_else(usage);
     match args.first().map(String::as_str) {
         Some("add") => add(one()?)?, Some("remove") => remove(one()?)?, Some("show") => show(one()?)?, Some("open") => open(one()?)?,
-        Some("run") => {
-            let r = work(one()?, &args[2..]);
+        Some("due") => return timer::due(one()?),
+        Some(way @ ("run" | "at")) => {
+            let r = if way == "at" { timer::at(one()?, &args[2..]).map(|_| 0) } else { work(one()?, &args[2..]) };
             // the window reads one kind of line only
             if let (Err(e), true) = (&r, args.iter().any(|a| a == "--json")) {
                 println!(r#"{{"event":"error","code":{},"what":{},"found":[{}]}}"#, quote(e.code), quote(&e.what), e.found.iter().map(|f| quote(f)).collect::<Vec<_>>().join(","));
@@ -542,7 +604,7 @@ pub fn command(args: &[String]) -> R<i32> {
             }
             return r
         }
-        Some("list") => { let all = all(); if all.is_empty() { println!("NONE saved yet") } for t in all { println!("{}\t{}\t{}", t.slug, t.title, t.asks.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")) } }
+        Some("list") => { let all = all(); if all.is_empty() { println!("NONE saved yet") } for t in all { let [when, ..] = timer::state(&t.slug); println!("{}\t{}\t{}{}", t.slug, t.title, t.asks.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "), if when.is_empty() { String::new() } else { format!("\truns {when}") }) } }
         _ => return Err(usage()),
     }
     Ok(0)

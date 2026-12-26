@@ -133,6 +133,7 @@ fn real_size() -> String {
 /// `screen start [WIDTHxHEIGHT] | view | stop | status | -- COMMAND...`
 pub fn run(args: &[String]) -> R<i32> {
     if private() { return Err(Fail::new("ALREADY_PRIVATE", "this command is already on the private screen").next("run it without `screen`")) }
+    if crate::run::no_screen() { return Err(crate::run::needs_screen()) }
     match args.first().map(String::as_str) {
         Some("start") => {
             let size = &args.get(1).cloned().unwrap_or_else(real_size);

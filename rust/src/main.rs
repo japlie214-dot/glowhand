@@ -28,6 +28,7 @@ mod shortcuts;
 mod spots;
 mod tasks;
 mod term;
+mod timer;
 mod view;
 mod visit;
 mod x;
@@ -99,6 +100,8 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   task    add FILE.sh | list | open NAME | remove NAME   a saved script as a small app: in the menu, with a window that asks
   task    run NAME [QUESTION=ANSWER ...] [--table FILE] [--again failed|all] [--plan]   without the window; a table goes row
                                        by row, and the same command goes on where it stopped
+  task    at NAME WHEN [QUESTION=ANSWER ...] [--table FILE]   by itself: 'weekdays 08:30', 'monthly 1 09:00', 'every 30 minutes';
+                                       off ends it, and without WHEN it tells when it runs next and what came of it last
   record  start [--name N] | wait | stop | list | show [ID] | draft [ID] [--out F] | forget ID|all
                                        watch the user do a task once, then draft a script that does it
   pace    [calm | quick]               calm (as it comes): what is used is scrolled into view and framed, the pointer travels

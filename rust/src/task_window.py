@@ -112,6 +112,11 @@ class Window(Gtk.ApplicationWindow):
             for b in (self.blank, self.many, self.one): row.pack_end(b, False, False, 0)
             main.pack_start(row, False, False, 0)
 
+        self.clock = Gtk.Button(label="Let it run by _itself…", use_underline=True, halign=Gtk.Align.START); self.clock.connect("clicked", self.set_clock)
+        self.when = label("", "dim-label")
+        row = Gtk.Box(spacing=12); row.pack_start(self.clock, False, False, 0); row.pack_start(self.when, True, True, 0)
+        main.pack_start(row, False, False, 0); self.timed(task)
+
         self.rows = Gtk.ListStore(str, str, str, str)
         self.view = Gtk.TreeView(model=self.rows)
         for i, (t, wide) in enumerate([("Row", False), ("Result", False), ("What it said", True)]):
@@ -198,6 +203,54 @@ class Window(Gtk.ApplicationWindow):
         except OSError as e: return self.tell(str(e), True)
         self.tell("Fill in a row for each time and save it. Then choose it here."); Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(path), None)
 
+    # by itself: the words are the same as those of `hand task at`, which does all of it
+    def timed(self, t):
+        self.when_now = t["when"]
+        self.when.set_text("\n".join(p for p in ((f"Runs {t['when']}." + (f" Next: {t['next']}." if t["next"] else "")) if t["when"] else "", f"Last by itself: {t['last']}" if t["last"] else "") if p))
+    def set_clock(self, *_):
+        d = Gtk.Dialog(title="Let it run by itself", transient_for=self, modal=True, resizable=False); d.get_style_context().add_class("task")
+        if self.when_now: d.add_button("_Never again", Gtk.ResponseType.REJECT)
+        d.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Set it", Gtk.ResponseType.OK); d.set_default_response(Gtk.ResponseType.OK)
+        box = d.get_content_area(); box.set_spacing(14); box.set_border_width(18)
+        often, day, at = Gtk.ComboBoxText(), Gtk.ComboBoxText(), Gtk.Entry(text="08:00", activates_default=True, width_chars=6)
+        for k, t in (("every day", "Every day"), ("weekdays", "On weekdays"), ("week", "Every week"), ("month", "Every month"), ("every hour", "Every hour"), ("every 30 minutes", "Every half hour")): often.append(k, t)
+        at.get_accessible().set_name("Time")
+        at_label, day_label = label("Time", mnemonic_widget=at), label("On", mnemonic_widget=day)
+        def shown(*_):
+            k = often.get_active_id(); day.remove_all()
+            if k == "week":
+                for n in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"): day.append(n, n)
+            if k == "month":
+                for n in range(1, 29): day.append(f"monthly {n}", f"day {n}")
+                day.append("monthly last", "the last day")
+            day.set_active(0)
+            for w in (day, day_label): w.set_visible(k in ("week", "month"))
+            for w in (at, at_label): w.set_visible(k not in ("every hour", "every 30 minutes"))
+        grid = Gtk.Grid(column_spacing=16, row_spacing=12)
+        for i, (l, w) in enumerate(((label("How often", mnemonic_widget=often), often), (day_label, day), (at_label, at))): grid.attach(l, 0, i, 1, 1); grid.attach(w, 1, i, 1, 1)
+        box.add(grid)
+        # a day that is today's is meant as the day it runs: fixed, it would be the same for ever
+        now = {"date": (time.strftime("%Y-%m-%d"), "today"), "month": (time.strftime("%Y-%m"), "this month")}
+        moving = [q for q in self.questions if q.ask["kind"] in now and q.get() in now[q.ask["kind"]]]
+        words = ("It does every row of the table once for each new day or month." if moving else "It takes the rows of the table that are not done yet, each time.") if self.table else "It takes the answers as they stand now." if self.questions else ""
+        for q in moving: words += f"\n“{q.ask['label']}” is always {'the day it runs' if q.ask['kind'] == 'date' else 'the month it runs in'}."
+        words += {"none": "\nIt runs beside your work.", "mine": "\nIt needs your screen: it must not be locked then, and the edge glows blue while it works."}.get(self.task["screen"], "\nIt works on a screen of its own, so it does not disturb you.")
+        said = label(words.strip(), "dim-label"); said.set_width_chars(52); said.set_max_width_chars(52); box.add(said)
+        wrong = label("", "wrong"); wrong.set_max_width_chars(52); box.add(wrong)
+        d.show_all(); often.connect("changed", shown); often.set_active(0); at.grab_focus()
+        while True:
+            r = d.run()
+            if r not in (Gtk.ResponseType.OK, Gtk.ResponseType.REJECT): break
+            k = often.get_active_id()
+            when = "off" if r == Gtk.ResponseType.REJECT else k if k.startswith("every ") and k != "every day" else f"{day.get_active_id() if k in ('week', 'month') else k} {at.get_text().strip()}"
+            given = [] if when == "off" else [f"{q.name}={now[q.ask['kind']][1] if q in moving else q.get()}" for q in self.questions] + (["--table", self.table] if self.table else [])
+            p = subprocess.run([hand, "task", "at", slug, when, "--json", *given], capture_output=True, text=True)
+            try: e = json.loads(p.stdout.strip().split("\n")[-1])
+            except ValueError: e = {"event": "error", "what": p.stderr or "it could not be set", "found": []}
+            if e["event"] == "timer": self.timed(e); break
+            wrong.set_text("A time is written like 08:30." if e.get("code") == "NOT_A_TIME" else "\n".join([e["what"]] + ["•  " + f for f in e["found"]]))
+        d.destroy()
+
     def repeat(self, *_):
         d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION, text="Do all rows once more?" if self.again == "all" else "Try the failed rows again?",
             secondary_text="What they did before stays done, so some things may happen twice.")
@@ -219,7 +272,8 @@ class Window(Gtk.ApplicationWindow):
         self.form.set_sensitive(False)
         if self.questions: self.many.set_sensitive(False); self.one.set_sensitive(False); self.blank.set_sensitive(False)
         self.bar.set_fraction(0); self.bar.show(); self.scroll.set_visible(bool(self.table))
-        self.tell("It is working. Hands off while the edge of the screen glows blue.")
+        self.hands = " You can go on with your work." if self.task["screen"] == "none" else " Hands off while the edge of the screen glows blue."
+        self.tell("It is working." + self.hands); self.at = {}
         self.child = subprocess.Popen(self.command(*more), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.pulse = GLib.timeout_add(120, self.beat)
         def read(child):
@@ -234,14 +288,14 @@ class Window(Gtk.ApplicationWindow):
     def event(self, e):
         kind = e["event"]
         if kind == "row" and self.table:
-            self.at = self.rows.append([str(e["n"]), "running", "", COLOURS["running"]]); self.of = e["of"]
-            self.view.scroll_to_cell(self.rows.get_path(self.at))
+            self.at[e["n"]] = self.rows.append([str(e["n"]), "running", "", COLOURS["running"]]); self.of = e["of"]
+            self.view.scroll_to_cell(self.rows.get_path(self.at[e["n"]]))
             left = (e["of"] - e["n"] + 1) * (time.time() - self.began) / self.count if self.count else 0
             self.bar.set_fraction((e["n"] - 1) / e["of"])
-            if not self.stops: self.tell(f"Row {e['n']} of {e['of']}" + (f", about {left / 60:.0f} minutes left" if left > 90 else ", nearly there" if self.count else "") + ". Hands off while the edge of the screen glows blue.")
+            if not self.stops: self.tell(f"Row {e['n']} of {e['of']}" + (f", about {left / 60:.0f} minutes left" if left > 90 else ", nearly there" if self.count else "") + "." + self.hands)
         elif kind == "end":
             self.count += 1
-            if self.table: self.rows.set(self.at, {1: e["status"], 2: e["said"], 3: COLOURS.get(e["status"], "#f5a623")})
+            if self.table: self.rows.set(self.at[e["n"]], {1: e["status"], 2: e["said"], 3: COLOURS.get(e["status"], "#f5a623")})
             else: self.last = e
         elif kind in ("over", "error"): self.last = e
     def over(self):
