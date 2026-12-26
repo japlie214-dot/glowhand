@@ -35,6 +35,10 @@ out=$($D sound --record 2 --app flute --out one.wav 2>&1);         ok "one app i
 ok "and only that one"                              '[ "$(tones one.wav 0.5 1.5)" = 440 ]'
 ok "the length is right"                            '[ "$(/usr/bin/python3 -c "import wave; w=wave.open(\"one.wav\"); print(w.getnframes()/w.getframerate())")" = 2.0 ]'
 ok "nobody else can read it"                        '[ "$(stat -c %a one.wav)" = 600 ]'
+for how in INT KILL; do
+  timeout -s $how 2.6 $D sound --record 20 --app flute --out part.wav > part.out 2>&1; out=$(cat part.out)
+  ok "stopped halfway ($how): what was heard is there" 'says "RECORDING into $tmp/part.wav" "holds what was heard" && [ "$(tones part.wav 0.5 1.3)" = 440 ]'
+done
 wpctl set-default "$(about speaker)"; sleep 0.3
 # the hum belongs to the microphone alone
 for side in FL FR; do pw-link -d hum:output_$side speaker:playback_$side; done 2>/dev/null

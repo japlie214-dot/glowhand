@@ -3,7 +3,7 @@
 use crate::error::{Fail, R};
 use crate::json::{self, J};
 use crate::x::sleep;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -160,7 +160,7 @@ fn new_file() -> R<PathBuf> {
 /// Records for `seconds`. An app may stop, and go on with a new stream: gaps stay as silence, so that times are right.
 /// `patience`: how long to wait for it to begin.
 pub fn record(whose: &Whose, seconds: u64, patience: u64, out: Option<&str>) -> R<()> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{FileExt, OpenOptionsExt};
     let begun = Instant::now();
     let whole = matches!(whose, Whose::All);
     loop {
@@ -179,6 +179,7 @@ pub fn record(whose: &Whose, seconds: u64, patience: u64, out: Option<&str>) -> 
     let fail = |e: std::io::Error| Fail::new("CANNOT_WRITE", format!("could not write {}", path.display())).found(e.to_string()).next("name another file with --out, or make room on the disk");
     let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).map_err(fail)?;
     file.write_all(&header(0)).map_err(fail)?;
+    println!("RECORDING into {}; stopped early, it holds what was heard until then", std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()).display());
     let (mut ears, mut names): (Vec<Ear>, Vec<String>) = (vec![], vec![]);
     let (total, start) = (seconds as usize * RATE, Instant::now());
     let (mut written, mut peak, mut loud, mut looked) = (0, 0u16, 0usize, None::<Instant>);
@@ -204,10 +205,11 @@ pub fn record(whose: &Whose, seconds: u64, patience: u64, out: Option<&str>) -> 
             loud += part.iter().filter(|v| v.unsigned_abs() > SILENT).count();
             file.write_all(&part.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>()).map_err(fail)?;
             written = due;
+            // the length is right all along: whatever ends this early, what was heard until then can be listened to
+            file.write_all_at(&header(written), 0).map_err(fail)?;
         }
         sleep(50);
     }
-    file.seek(SeekFrom::Start(0)).and_then(|_| file.write_all(&header(written))).map_err(fail)?;
     let from = names.iter().map(|n| crate::brief::name(n, 60)).collect::<Vec<_>>().join(", ");
     let path = std::fs::canonicalize(&path).unwrap_or(path);
     if peak <= SILENT { println!("SILENT {}\n{seconds} s of {from}, and nothing to be heard in it: is it paused, muted or turned down in the app?", path.display()); return Ok(()) }
