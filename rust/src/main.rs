@@ -1703,6 +1703,9 @@ fn type_patiently(s: &X, w: u32, text: &str) -> R<usize> {
     })
 }
 
+/// The most digits in one part of a date or a time.
+const PART: usize = 4;
+
 /// Types into this field for as long as it keeps the cursor: a press of the person's or the app itself can take it to another
 /// one, which may be for a password. An app that does not say where the cursor is now gets all of it, as before.
 /// The answer holds the last field when the cursor went on by itself, as it does between the parts of a date.
@@ -1715,13 +1718,31 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
     let moved_to: std::cell::RefCell<Option<(A11y, a11y::Node)>> = Default::default();
     let taken = std::cell::Cell::new(0);
     let next = std::cell::Cell::new(std::time::Instant::now());
+    let left = |done: usize, o: &a11y::Node, secret: bool| {
+        let name = if o.name.trim().is_empty() { String::new() } else { format!(" {:?}", brief::name(&o.name, 60)) };
+        let there = format!("it is now on another control: {}{name}{}", kind_of(&o.role).unwrap_or(&o.role), if secret { ", which is for a password or a card number" } else { "" });
+        if done == 0 {
+            return Fail::new("FIELD_CHANGED", "the cursor left the field before the first character; nothing was sent").found(there)
+                .next("the person is probably using the computer: look with `tree --compact`, then click the field and type again")
+        }
+        Fail::new("FIELD_CHANGED_MIDSEND", format!("the cursor left the field after about {} of {total} characters; typing stopped", done)).found(there)
+            .found("the person is probably using the computer, or the app moved it; the last few characters may have gone there")
+            .next("read both with `tree --compact`, put right what went wrong, and type only what is missing")
+    };
     let check = |done: usize| -> R<()> {
         let start = std::time::Instant::now();
         if start < next.get() { return Ok(()) }
         // an app that is slow to answer is asked less often, so that typing keeps its pace
         let rest = |times: u32| next.set(std::time::Instant::now() + start.elapsed() * times);
         let here = quietly(|| match &*moved_to.borrow() { Some((ax, n)) => ax.has_state_now(n.obj, a11y::FOCUSED), None => ax.has_state_now(n.obj, a11y::FOCUSED) });
-        if here { rest(3); return Ok(()) }
+        if here {
+            // no part of a date is longer than a year: a field that takes more is another one, and the cursor did not go on by itself
+            if let Some((ax, n)) = &*moved_to.borrow() {
+                if quietly(|| ax.field_text(n.obj)).is_some_and(|t| digits(&t).len() > PART) { return Err(left(done, n, false)) }
+            }
+            rest(3);
+            return Ok(())
+        }
         // a list of proposals, say, may have it for the moment: only a control that takes keys for itself counts
         let takes = |r: &str| matches!(r, "text" | "entry" | "password text" | "spin button" | "button" | "push button" | "toggle button" | "check box" | "radio button" | "link" | "slider" | "page tab");
         let Ok((other, nodes)) = access_drawn(s, w) else { rest(5); return Ok(()) };
@@ -1736,20 +1757,12 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
         // were typed into it, when the next one follows it and is not where the person has the pointer.
         let typed = digits(&text.chars().take(done).collect::<String>());
         let pressed = s.pointer_at().is_none_or(|(px, py)| Rect { x: o.rect.0, y: o.rect.1, w: o.rect.2, h: o.rect.3 }.has(px, py));
-        if parts && field && !secret && !pressed && was.is_some_and(|i| i < now) && (1..=4).contains(&holds.len()) && typed[taken.get().min(typed.len())..].starts_with(&holds) {
+        if parts && field && !secret && !pressed && was.is_some_and(|i| i < now) && (1..=PART).contains(&holds.len()) && typed[taken.get().min(typed.len())..].starts_with(&holds) {
             taken.set(taken.get() + holds.len());
             *moved_to.borrow_mut() = Some((other, o));
             return Ok(())
         }
-        let name = if o.name.trim().is_empty() { String::new() } else { format!(" {:?}", brief::name(&o.name, 60)) };
-        let there = format!("it is now on another control: {}{name}{}", kind_of(&o.role).unwrap_or(&o.role), if secret { ", which is for a password or a card number" } else { "" });
-        if done == 0 {
-            return Err(Fail::new("FIELD_CHANGED", "the cursor left the field before the first character; nothing was sent").found(there)
-                .next("the person is probably using the computer: look with `tree --compact`, then click the field and type again"))
-        }
-        Err(Fail::new("FIELD_CHANGED_MIDSEND", format!("the cursor left the field after about {done} of {total} characters; typing stopped")).found(there)
-            .found("the person is probably using the computer, or the app moved it; the last few characters may have gone there")
-            .next("read both with `tree --compact`, put right what went wrong, and type only what is missing"))
+        Err(left(done, &o, secret))
     };
     check(0)?;
     let count = s.type_text(w, text, &|i| check(i + 1))?;

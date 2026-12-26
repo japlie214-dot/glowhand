@@ -30,6 +30,11 @@ for d in 0 0.1 0.2 0.3 0.4 0.5; do
 done
 clear_ Second; clear_ First; go First; at=$($D tree --id "$W" --compact --match Second | grep -oE '[0-9]+,[0-9]+' | head -1); type_ 081234567890123456789012345678901234567890 0.42; xdotool mousemove ${at/,/ } click 1; got; b=$(holds Second)
 ok "digits, and the person clicks elsewhere: stopped" 'says FIELD_CHANGED && [ ${#b} -le 12 ] || { echo "$out"; echo "second: $b"; false; }'
+number=0812345678901234567890123456
+for d in 0.3 0.4 0.5 0.6 0.7 0.8; do
+  clear_ Second; clear_ First; go First; type_ $number 0; sleep $d; kill -USR1 $p; got; a=$(holds First); b=$(holds Second)
+  ok "a long number, gone after $d s: no more than a few" 'says FIELD_CHANGED && [ ${#b} -le 12 ] || { echo "$out"; echo "first: $a / second: $b"; false; }'
+done
 go Town; type_ "Northern harbour" 0; got
 ok "a list of proposals is no other field"          'says "TYPED 16" && [ "$(holds Town)" = "Northern harbour" ]'
 kill $p
