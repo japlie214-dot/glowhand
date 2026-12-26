@@ -14,7 +14,7 @@ all(){ # $1 what it is: a window with Name, Town, Day (Monday, Wednesday, Friday
   $D focus --id "$W" >/dev/null; name=$(at Name) town=$(at Town) gift=$(at Gift) day=$(at Day)
   $D fill --id "$W" "Name=Rosa Lind" "Town=Ubud" >/dev/null; sleep 1.2
   they to "$town" click key End type " Selatan"; agent click --id "$W" --match Name; done_
-  ok "$1: a field they changed between two steps is told"          '[ $code = 0 ] && says "THEY_CHANGED \"Town\": it holds \"Ubud Selatan\" now" || { echo "$out"; false; }'
+  ok "$1: a field they changed between two steps is told"          '[ $code = 0 ] && says "THEY_CHANGED \"Town\": it held \"Ubud Selatan\"" || { echo "$out"; false; }'
   sleep 1; agent key --id "$W" --keys End; done_; ok "$1: once, and not again"  'quiet'
   sleep 1; they to "$gift" click; agent fill --id "$W" "Name=Rosie Lind" "Gift=off"; done_
   ok "$1: a box they ticked stays ticked, and the rest is written" '[ $code = 0 ] && says "KEPT \"Gift\"" "\"on\"" "FILLED 1" && [ "$(now Name)" = "Rosie Lind" ] && [[ $(now Gift) == on ]] || { echo "$out"; now Gift; false; }'
@@ -35,7 +35,16 @@ kill $p
 if own_browser; then
   echo '<!doctype html><meta charset=utf-8><title>order web</title><body style="font:20px sans-serif;margin:30px"><p><label>Name <input size=50></label><p><label>Town <input size=50></label><p><label>Day <select><option>Monday<option>Wednesday<option>Friday</select></label><p><label><input type=checkbox> Gift</label>' > order.html
   $D browser "file://$PWD/order.html" >/dev/null 2>&1; W=$($D find --title "order web" --timeout 45); $D move --id "$W" --x 100 --y 100 --width 1200 --height 800 >/dev/null; for _ in $(seq 40); do [ -n "$(at Town)" ] && break; sleep 0.3; done; all web
+  # a page that changes a number itself while they are there: that is not their word
+  echo '<!doctype html><meta charset=utf-8><title>pushy web</title><body style="font:20px sans-serif;margin:30px"><p><label>Name <input size=50></label><p><label>Quantity <input id=q size=50></label><p><label><input id=g type=checkbox> Insurance</label><p style="margin-top:200px">Some text.<script>addEventListener("mousedown",e=>{if(e.isTrusted&&e.clientY>330)setTimeout(()=>{q.value="240";g.checked=true},200)})</script>' > pushy.html
+  $D page --open "file://$PWD/pushy.html" >/dev/null 2>&1; $D browser "file://$PWD/pushy.html" >/dev/null 2>&1; W=$($D find --title "pushy web" --timeout 30); for _ in $(seq 40); do [ -n "$(at Quantity)" ] && break; sleep 0.3; done
+  $D fill --id "$W" "Name=Rosa" "Quantity=24" >/dev/null; sleep 1.2; q=$(at Quantity); they to $((${q%,*}+60)),$((${q#*,}+330)) click; agent fill --id "$W" "Name=Rosa Lind" "Quantity=24" "Insurance=off"; done_
+  ok "web: what the page changed is not taken for their word"      '[[ $out != *THEY_CHANGED* && $out != *KEPT* ]] && [ "$(now Quantity)" = 24 ] && [ "$(now Insurance)" != on ] || { echo "$out"; now Quantity; now Insurance; false; }'
+  sleep 1; they to $((${q%,*}+60)),$((${q#*,}+330)) click; agent click --id "$W" --match Name; done_
+  ok "web: but it is told, as what it is"                          'says "CHANGED_BY_ITSELF \"Quantity\"" "\"240\"" || { echo "$out"; false; }'
   $D close --id "$W" >/dev/null 2>&1
 else echo "SKIP  the web page (no Chromium-based browser is installed)"; fi
 $D end >/dev/null
+$D end >/dev/null 2>&1; sleep 0.3
+ok "where their hands were is forgotten at the end"              '[ -z "$(ls "$XDG_RUNTIME_DIR/glowhand" | grep -E "^(hands|fields)-")" ] || { ls "$XDG_RUNTIME_DIR/glowhand"; false; }'
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

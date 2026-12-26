@@ -99,6 +99,23 @@ pub struct Launching;
 impl Launching { pub fn new() -> Launching { let _ = std::fs::write(dir().join(LAUNCHING), ""); Launching } }
 impl Drop for Launching { fn drop(&mut self) { let _ = std::fs::remove_file(dir().join(LAUNCHING)); } }
 
+/// What their own hands did in a window: where they pressed, and that they wrote; never what. It is the proof for "the person changed this".
+fn hand(window: u32, at: Option<(i32, i32)>) {
+    use std::io::Write;
+    if window == 0 { return }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir().join(format!("hands-{window}"))) {
+        let ms = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let _ = match at { Some((x, y)) => writeln!(f, "{ms} {x} {y}"), None => writeln!(f, "{ms}") };
+    }
+}
+/// The presses in this window since then, and whether they wrote in it.
+pub fn hands(window: u32, since: SystemTime) -> (Vec<(i32, i32)>, bool) {
+    let from = since.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let all = std::fs::read_to_string(dir().join(format!("hands-{window}"))).unwrap_or_default();
+    let of = all.lines().map(|l| l.split(' ').filter_map(|n| n.parse::<i128>().ok()).collect::<Vec<_>>()).filter(|v| v.first().is_some_and(|t| *t >= from as i128)).collect::<Vec<_>>();
+    (of.iter().filter(|v| v.len() == 3).map(|v| (v[1] as i32, v[2] as i32)).collect(), of.iter().any(|v| v.len() == 1))
+}
+
 /// Where the person is writing. A window of the agent's that comes up then takes the keyboard, and with it their next letters: it is given back at once.
 #[derive(Default)]
 struct Writing { window: u32, at: Option<Instant>, known: Vec<u32> }
@@ -107,6 +124,7 @@ const WRITES: Duration = Duration::from_millis(2500);
 impl Writing {
     /// They pressed a key while this window had the keyboard.
     fn key(&mut self, s: &X, window: u32) -> u32 {
+        hand(window, None);
         // with one of these held it is no writing: they may be going to another window themselves
         let held = s.c.query_pointer(s.root).ok().and_then(|c| c.reply().ok()).is_some_and(|p| u16::from(p.mask) & 0b0100_1100 != 0);
         if held { self.at = None; return window }
@@ -116,7 +134,9 @@ impl Writing {
         window
     }
     /// They pressed the mouse in this window: what they write next is meant for it.
-    fn press(&mut self, s: &X, window: u32) { (self.window, self.at) = (window, (window != 0).then(Instant::now)); self.known = s.windows(); }
+    fn press(&mut self, s: &X, window: u32, at: (i32, i32)) {
+        hand(window, Some(at));
+        (self.window, self.at) = (window, (window != 0).then(Instant::now)); self.known = s.windows(); }
     /// A window is about to come up. Their letters wait for a moment; when it is one of the agent's, until the keyboard is back with them. None goes astray.
     fn comes(&self, s: &X, window: u32) {
         if self.window == 0 || window == self.window || !self.at.is_some_and(|a| a.elapsed() < WRITES) { return }
@@ -204,7 +224,7 @@ pub fn watch() -> R<()> {
         if let (Some((r, card)), Some(p)) = (*BUTTON.lock().unwrap_or_else(|e| e.into_inner()), at) { if r.has(p.0, p.1) { touched(true, 0); crate::said::open(&card); continue } }
         // first the turn, then the question in which window it was, which takes a moment
         touched(true, 0);
-        touched(true, match at { Some((px, py)) => { let w = s.window_at(px, py).unwrap_or(0); writing.press(&s, w); w }, None if button => s.active(), None => writing.key(&s, s.active()) });
+        touched(true, match at { Some((px, py)) => { let w = s.window_at(px, py).unwrap_or(0); writing.press(&s, w, (px, py)); w }, None if button => s.active(), None => writing.key(&s, s.active()) });
     }
 }
 
@@ -301,7 +321,9 @@ pub fn give_way() -> R<bool> {
 pub fn used_since(w: u32, t: SystemTime) -> bool { std::fs::metadata(dir().join(format!("touched-{w}"))).and_then(|m| m.modified()).is_ok_and(|m| m >= t) }
 
 /// When control is taken anew, what was before is over.
-pub fn begin() { let _ = std::fs::remove_file(dir().join(GUESTS)); crate::said::forget(); crate::noticed::forget(); let _ = std::fs::remove_file(dir().join(OWN)); }
+pub fn begin() {
+    let _ = std::fs::remove_file(dir().join(GUESTS));
+    crate::said::forget(); crate::noticed::forget(); let _ = std::fs::remove_file(dir().join(OWN)); }
 /// At the end: the window they worked in meanwhile, if it is still there.
 pub fn own(s: &X) -> Option<u32> {
     let w = std::fs::read_to_string(dir().join(OWN)).ok()?.trim().parse().ok()?;
