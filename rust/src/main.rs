@@ -2411,10 +2411,12 @@ fn launch(args: &[String]) -> R<()> {
     c.envs(extra.env.iter().map(|(k, v)| (k, v))).args(&flags).args(&apart);
     c.args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
+    let _starting = turn::Launching::new();
     let mut child = c.spawn().map_err(|e| Fail::new("LAUNCH_FAILED", format!("could not start {program:?}")).found(e.to_string()));
     let (mut new, mut into) = (None, None);
     if child.is_ok() {
         let mine = child.as_ref().map(|c| c.id()).unwrap_or(0);
+        turn::started(mine);
         let mut waited_for_own = 0;
         for i in 0..100 {
             sleep(100);

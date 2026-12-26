@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 use x11rb::connection::Connection;
 use x11rb::protocol::xinput::{self as xi, ConnectionExt as _};
+use x11rb::protocol::xproto::{ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, GrabStatus};
 use x11rb::protocol::Event;
 
 /// The pointer was only moved out of the way: so long they have to be still.
@@ -87,6 +88,78 @@ pub fn sign(at: Option<Rect>) { *SIGN.lock().unwrap_or_else(|e| e.into_inner()) 
 static BUTTON: Mutex<Option<(Rect, Rect)>> = Mutex::new(None);
 pub fn button(at: Option<(Rect, Rect)>) { *BUTTON.lock().unwrap_or_else(|e| e.into_inner()) = at }
 
+/// The programs the agent has started, by their numbers, and whether it is starting one just now.
+const GUESTS: &str = "guests";
+const LAUNCHING: &str = "launching";
+pub fn started(pid: u32) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir().join(GUESTS)) { let _ = writeln!(f, "{pid}"); }
+}
+pub struct Launching;
+impl Launching { pub fn new() -> Launching { let _ = std::fs::write(dir().join(LAUNCHING), ""); Launching } }
+impl Drop for Launching { fn drop(&mut self) { let _ = std::fs::remove_file(dir().join(LAUNCHING)); } }
+
+/// Where the person is writing. A window of the agent's that comes up then takes the keyboard, and with it their next letters: it is given back at once.
+#[derive(Default)]
+struct Writing { window: u32, at: Option<Instant>, known: Vec<u32> }
+/// So long after a letter they are still at it.
+const WRITES: Duration = Duration::from_millis(2500);
+impl Writing {
+    /// They pressed a key while this window had the keyboard.
+    fn key(&mut self, s: &X, window: u32) -> u32 {
+        // with one of these held it is no writing: they may be going to another window themselves
+        let held = s.c.query_pointer(s.root).ok().and_then(|c| c.reply().ok()).is_some_and(|p| u16::from(p.mask) & 0b0100_1100 != 0);
+        if held { self.at = None; return window }
+        if window != self.window && self.back(s, window) { return self.window }
+        (self.window, self.at) = (window, Some(Instant::now()));
+        self.known = s.windows();
+        window
+    }
+    /// They pressed the mouse in this window: what they write next is meant for it.
+    fn press(&mut self, s: &X, window: u32) { (self.window, self.at) = (window, (window != 0).then(Instant::now)); self.known = s.windows(); }
+    /// A window is about to come up. Their letters wait for a moment; when it is one of the agent's, until the keyboard is back with them. None goes astray.
+    fn comes(&self, s: &X, window: u32) {
+        if self.window == 0 || window == self.window || !self.at.is_some_and(|a| a.elapsed() < WRITES) { return }
+        // held first and looked at after that: it is a matter of milliseconds
+        let held = Held::keys(s);
+        if !guest(s, window, self.window, &self.known) { return }
+        let start = Instant::now();
+        let until = |done: &dyn Fn() -> bool, ms: u128| { while start.elapsed().as_millis() < ms { if done() { return true } sleep(3) } false };
+        if until(&|| !matches!(s.active(), a if a == self.window || a == 0), 300) { s.give_back(self.window); until(&|| s.active() == self.window, 500); }
+        drop(held);
+    }
+    /// This window has the keyboard now. True when it was taken from them and has been given back.
+    fn back(&self, s: &X, window: u32) -> bool {
+        if window == 0 || window == self.window || !self.at.is_some_and(|a| a.elapsed() < WRITES) || !guest(s, window, self.window, &self.known) { return false }
+        let held = Held::keys(s);
+        s.give_back(self.window);
+        for _ in 0..60 { if s.active() == self.window { break } sleep(3) }
+        drop(held);
+        true
+    }
+}
+/// What is pressed meanwhile waits in the server, and goes to whoever has the keyboard afterwards.
+struct Held<'a>(Option<&'a X>);
+impl<'a> Held<'a> {
+    fn keys(s: &'a X) -> Held<'a> {
+        let r = s.c.grab_keyboard(false, s.root, x11rb::CURRENT_TIME, GrabMode::ASYNC, GrabMode::SYNC).ok().and_then(|c| c.reply().ok());
+        Held(r.is_some_and(|r| r.status == GrabStatus::SUCCESS).then_some(s))
+    }
+}
+impl Drop for Held<'_> { fn drop(&mut self) { if let Some(s) = self.0 { let _ = s.c.ungrab_keyboard(x11rb::CURRENT_TIME); let _ = s.c.flush(); } } }
+/// Whether a window is one of the agent's, and not one that came out of the window the person is in.
+fn guest(s: &X, w: u32, theirs: u32, known: &[u32]) -> bool {
+    let (pid, own) = (s.pid(w), s.pid(theirs));
+    if pid != 0 && pid == own || s.transient_for(w) == Some(theirs) { return false }
+    let numbers = |f: &str| std::fs::read_to_string(dir().join(f)).unwrap_or_default().lines().filter_map(|l| l.trim().parse::<u32>().ok()).collect::<Vec<_>>();
+    let started = numbers(GUESTS);
+    let parent = |p: u32| std::fs::read_to_string(format!("/proc/{p}/stat")).ok().and_then(|t| t.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse::<u32>().ok());
+    let mut up = Some(pid).filter(|p| *p > 1);
+    for _ in 0..12 { let Some(p) = up else { break }; if started.contains(&p) { return true } up = parent(p).filter(|p| *p > 1); }
+    // a program that was running already opens the window itself; and one the agent works in brings up its own dialogs
+    !known.contains(&w) && (dir().join(LAUNCHING).exists() || pid != 0 && crate::film::worked().iter().any(|&o| s.pid(o) == pid))
+}
+
 /// Runs beside the glow for as long as it is there.
 pub fn watch() -> R<()> {
     let s = X::open()?;
@@ -97,6 +170,10 @@ pub fn watch() -> R<()> {
     let mask = xi::XIEventMask::RAW_KEY_PRESS | xi::XIEventMask::RAW_BUTTON_PRESS | xi::XIEventMask::RAW_MOTION;
     x(x(s.c.xinput_xi_select_events(s.root, &[xi::EventMask { deviceid: xi::Device::ALL_MASTER.into(), mask: vec![mask] }]), doing)?.check(), doing)?;
     let mut devices = Devices::default();
+    // which window is in front is written on the desktop itself
+    let front = s.atom("_NET_ACTIVE_WINDOW")?;
+    x(s.c.change_window_attributes(s.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE | EventMask::SUBSTRUCTURE_NOTIFY)), doing)?;
+    let mut writing = Writing::default();
     let (mut way, mut began, mut asked) = (0.0, Instant::now(), None::<Instant>);
     loop {
         let e = x(s.c.wait_for_event(), doing)?;
@@ -105,6 +182,8 @@ pub fn watch() -> R<()> {
             // the wheel is a button as well
             Event::XinputRawButtonPress(e) => (e.sourceid, true, 0.0),
             Event::XinputRawMotion(e) => (e.sourceid, false, devices.way(&s, e)),
+            Event::ReparentNotify(e) if e.parent != s.root => { if !glow::stopped() { writing.comes(&s, e.window) } continue }
+            Event::PropertyNotify(e) if e.atom == front => { if !glow::stopped() { writing.back(&s, s.active()); } continue }
             _ => continue,
         };
         if devices.of_programs(&s, source) || glow::stopped() || dir().join("ended").exists() { continue }
@@ -125,7 +204,7 @@ pub fn watch() -> R<()> {
         if let (Some((r, card)), Some(p)) = (*BUTTON.lock().unwrap_or_else(|e| e.into_inner()), at) { if r.has(p.0, p.1) { touched(true, 0); crate::said::open(&card); continue } }
         // first the turn, then the question in which window it was, which takes a moment
         touched(true, 0);
-        touched(true, match at { Some((px, py)) => s.window_at(px, py).unwrap_or(0), None => s.active() });
+        touched(true, match at { Some((px, py)) => { let w = s.window_at(px, py).unwrap_or(0); writing.press(&s, w); w }, None if button => s.active(), None => writing.key(&s, s.active()) });
     }
 }
 
@@ -222,7 +301,7 @@ pub fn give_way() -> R<bool> {
 pub fn used_since(w: u32, t: SystemTime) -> bool { std::fs::metadata(dir().join(format!("touched-{w}"))).and_then(|m| m.modified()).is_ok_and(|m| m >= t) }
 
 /// When control is taken anew, what was before is over.
-pub fn begin() { crate::said::forget(); crate::noticed::forget(); let _ = std::fs::remove_file(dir().join(OWN)); }
+pub fn begin() { let _ = std::fs::remove_file(dir().join(GUESTS)); crate::said::forget(); crate::noticed::forget(); let _ = std::fs::remove_file(dir().join(OWN)); }
 /// At the end: the window they worked in meanwhile, if it is still there.
 pub fn own(s: &X) -> Option<u32> {
     let w = std::fs::read_to_string(dir().join(OWN)).ok()?.trim().parse().ok()?;

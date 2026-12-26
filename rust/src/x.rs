@@ -222,6 +222,12 @@ impl X {
         x(self.c.send_event(false, self.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev), "asking the window manager")?;
         x(self.c.flush(), "asking the window manager")
     }
+    /// The keyboard goes back to this window at once, without waiting to see it there.
+    pub fn give_back(&self, w: Window) {
+        let _ = self.c.set_input_focus(InputFocus::PARENT, w, x11rb::CURRENT_TIME);
+        let _ = self.tell_wm(w, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
+        let _ = self.c.flush();
+    }
     pub fn focus(&self, w: Window) -> R<()> {
         // an open menu already holds the keyboard; activating anything would close it
         crate::film::worked_in(w);
