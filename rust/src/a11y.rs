@@ -38,6 +38,7 @@ pub struct A11y {
     rel_target: unsafe extern "C" fn(O, c_int) -> O,
     scroll_to: unsafe extern "C" fn(O, c_int, E) -> c_int, grab_focus: unsafe extern "C" fn(O, E) -> c_int,
     parent: unsafe extern "C" fn(O, E) -> O,
+    toolkit: unsafe extern "C" fn(O, E) -> *mut c_char,
     max_value: unsafe extern "C" fn(O, E) -> f64,
     min_value: unsafe extern "C" fn(O, E) -> f64,
     forget: unsafe extern "C" fn(O),
@@ -136,7 +137,7 @@ impl A11y {
                 get_value: f!(b"atspi_value_get_current_value"),
                 relations: f!(b"atspi_accessible_get_relation_set"), rel_type: f!(b"atspi_relation_get_relation_type"),
                 rel_target: f!(b"atspi_relation_get_target"), scroll_to: f!(b"atspi_component_scroll_to"), grab_focus: f!(b"atspi_component_grab_focus"),
-                parent: f!(b"atspi_accessible_get_parent"), max_value: f!(b"atspi_value_get_maximum_value"),
+                toolkit: f!(b"atspi_accessible_get_toolkit_name"), parent: f!(b"atspi_accessible_get_parent"), max_value: f!(b"atspi_value_get_maximum_value"),
                 min_value: f!(b"atspi_value_get_minimum_value"), listener_new: f!(b"atspi_event_listener_new"),
                 listen: f!(b"atspi_event_listener_register"), iterate: f!(b"g_main_context_iteration"),
                 forget: f!(b"atspi_accessible_clear_cache"), unref: f!(b"g_object_unref"), hit: f!(b"atspi_component_get_accessible_at_point"),
@@ -341,6 +342,16 @@ impl A11y {
                     }
                 }
             }
+        }
+    }
+    /// Whether this belongs to the browser itself and not to a page in it, as its address bar does: there it proposes pages the person has visited.
+    /// Only a browser's two engines have pages, so their names are the only sign there is. Apps built with them have all their controls in a page.
+    pub fn is_browsers_own(&self, n: &Node) -> bool {
+        unsafe {
+            if !matches!(take((self.toolkit)(n.obj, std::ptr::null_mut())).as_str(), "Chromium" | "Gecko") { return false }
+            let mut at = n.obj;
+            for _ in 0..200 { at = (self.parent)(at, std::ptr::null_mut()); if at.is_null() { return true } if take((self.role)(at, std::ptr::null_mut())) == "document web" { return false } }
+            false
         }
     }
     /// The menus a control stands in, from the outside in, when they are closed: nothing brings it into view until they are opened.

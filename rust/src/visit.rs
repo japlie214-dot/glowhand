@@ -5,12 +5,13 @@
 use crate::error::{Fail, R};
 use crate::fill::command;
 use crate::x::{sleep, X};
-use crate::{a11y, dispatch, focused_field, follow, glow, held, launch, on_target, page, quietly, screen, silently};
+use crate::{a11y, dispatch, film, focused_field, follow, glow, held, launch, on_target, page, quietly, screen, silently};
 use std::time::{Duration, Instant};
 
 pub fn browser(args: &[String]) -> R<()> {
     let Some(whole) = screen::browser_command(args)? else { return Ok(()) };
     glow::doing("open the shared browser");
+    let _apart = film::Apart::new();
     let given: Vec<&String> = args.iter().filter(|a| *a != "--").collect();
     let Some(address) = (match given[..] { [one] if follow::calm() => typed(one), _ => None }) else { return launch(&whole) };
     held::watch_signals();

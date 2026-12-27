@@ -2869,6 +2869,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
         "type" => {
             s.focus(w)?;
             let (field, text) = (focused_field(s, w)?, a.need("text")?);
+            if field.as_ref().is_some_and(|(ax, n, _)| quietly(|| ax.is_browsers_own(n))) { film::set_apart() }
             // line breaks are typed only into a field for long texts, and never with Enter alone, which sends a message in many a chat. A line that begins
             // with spaces would be moved in twice by an editor that does so itself
             let plain = text.chars().count() <= LETTER && !text.lines().any(|l| l.starts_with([' ', '\t']));
@@ -2894,6 +2895,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             };
             s.focus(w)?;
             let field = focused_field(s, w)?;
+            if field.as_ref().is_some_and(|(ax, n, _)| quietly(|| ax.is_browsers_own(n))) { film::set_apart() }
             if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? } else if a.get("into").is_some() { no_button(s, w, &text, true)? }
             let direct = a.get("direct").is_some() && put_directly(s, w, &field, &text);
             if !direct { paste(s, w, &text, a.get("keys"))?; }
@@ -3206,7 +3208,11 @@ fn main() {
             acting = !matches!(a.cmd.as_str(), "doctor" | "demo" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound" | "film");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); } else if let Some(c) = looking(&a).filter(|_| glow::held()) { glow::doing(&c); }
+            // an address stays unseen on the film until something else is done; what only looks or waits leaves it there
+            let stays = matches!(a.cmd.as_str(), "type" | "paste" | "key" | "shot" | "tree" | "look" | "text" | "find" | "windows" | "wait");
+            if !stays { film::show_again() }
             let r = dispatch(&a);
+            if a.cmd == "key" && a.get("keys").is_some_and(|k| k.split_whitespace().any(|k| matches!(k.to_lowercase().as_str(), "enter" | "return" | "escape" | "esc"))) { film::show_again() }
             turn::tell();
             noticed::tell();
             // what only looked, and looked in the wrong place, is no news for the person

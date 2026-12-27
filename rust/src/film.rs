@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use x11rb::connection::Connection;
+use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::shm::ConnectionExt as _;
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::*;
@@ -32,6 +33,15 @@ pub fn worked_in(w: u32) {
 
 /// The windows the agent has worked in so far.
 pub fn worked() -> Vec<u32> { std::fs::read_to_string(dir().join("worked")).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect() }
+
+/// While an address is typed, a browser proposes pages the person has visited, and a new tab shows some as well: the film shows no window sharp then.
+pub struct Apart;
+impl Apart { pub fn new() -> Apart { set_apart(); Apart } }
+impl Drop for Apart { fn drop(&mut self) { show_again() } }
+pub fn set_apart() { if glow::dir().is_dir() || glow::held() { let _ = std::fs::write(dir().join("apart"), b""); } }
+pub fn show_again() { let _ = std::fs::remove_file(dir().join("apart")); }
+/// Not for ever, as a command may end without a word.
+fn apart() -> bool { std::fs::metadata(dir().join("apart")).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 60)) }
 
 // ----- watching -----
 
@@ -105,12 +115,13 @@ fn changed(now: &[u8], was: &mut Vec<u8>, w: i32, h: i32) -> Option<Vec<u8>> {
     z.finish().ok()
 }
 
-/// Which windows lie where, from the lowest up, and whether the agent works in them: `1 id x y w h` each; 2 is the one in front.
+/// Which windows lie where, from the lowest up, and whether the agent works in them: `1 id x y w h` each; 2 is the one in front, 3 is not to be shown
+/// now whoever works in it, and 4 a small sign of glowhand's own, which moves all the time.
 fn layout(s: &X) -> String {
     let worked: Vec<u32> = std::fs::read_to_string(dir().join("worked")).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect();
     let programs: Vec<u32> = worked.iter().map(|&w| s.pid(w)).filter(|&p| p != 0).collect();
-    let mut out = String::new();
-    let mut add = |sharp: bool, w: u32, r: R<Rect>| if let Ok(r) = r { out += &format!("{} {w} {} {} {} {}\n", u8::from(sharp), r.x, r.y, r.w, r.h) };
+    let (mut out, apart) = (String::new(), apart());
+    let mut add = |kind: u8, w: u32, r: R<Rect>| if let Ok(r) = r { out += &format!("{} {w} {} {} {} {}\n", if apart && kind < 2 { 3 } else { kind }, r.x, r.y, r.w, r.h) };
     let secret = |w: u32| crate::record::is_private(&s.class(w), &s.title(w));
     for w in s.stacked() {
         if s.is_backdrop(w) || s.minimized(w) || s.c.get_window_attributes(w).ok().and_then(|c| c.reply().ok()).is_none_or(|a| a.map_state != MapState::VIEWABLE) { continue }
@@ -118,13 +129,20 @@ fn layout(s: &X) -> String {
         let sharp = worked.contains(&w) || s.is_dialog(w) && (s.transient_for(w).is_some_and(|o| worked.contains(&o)) || programs.contains(&s.pid(w)));
         // with a frame of the window manager's that is part of it; one that draws its own may add a shadow, which is not
         let clear = s.frame(w) == [0; 4];
-        add(sharp && !secret(w), if secret(w) { 0 } else { w }, if clear { s.content(w) } else { s.outer(w) });
+        add(u8::from(sharp && !secret(w)), if secret(w) { 0 } else { w }, if clear { s.content(w) } else { s.outer(w) });
     }
     for p in s.popups() {
-        if s.title(p) == TITLE { add(true, p, s.geometry(p)) } else if !s.is_notification(p) && programs.contains(&s.pid(p)) { add(true, p, s.geometry(p)) } else { add(false, 0, s.geometry(p)) }
+        if s.title(p) == TITLE {
+            let Ok(g) = s.geometry(p) else { continue };
+            // the ring of a click is a square one can see through, and a frame has nothing but its four sides: what stands inside is not glowhand's
+            if g.w == g.h { continue }
+            let own = s.c.shape_get_rectangles(p, shape::SK::BOUNDING).ok().and_then(|c| c.reply().ok()).map(|r| r.rectangles).unwrap_or_default();
+            let hollow = own.len() == 4;
+            for r in if hollow { own.iter().map(|r| Rect { x: g.x + i32::from(r.x), y: g.y + i32::from(r.y), w: r.width.into(), h: r.height.into() }).collect() } else { vec![g] } { add(if r.w.min(r.h) <= SMALL { 4 } else { 1 }, p, Ok(r)) }
+        } else if !s.is_notification(p) && programs.contains(&s.pid(p)) { add(1, p, s.geometry(p)) } else { add(0, 0, s.geometry(p)) }
     }
     let a = s.active();
-    if a != 0 && !s.is_backdrop(a) { add(true, 0, if s.frame(a) == [0; 4] { s.content(a) } else { s.outer(a) }); if let Some(i) = out[..out.len() - 1].rfind('\n') { out.replace_range(i + 1..i + 2, "2") } }
+    if a != 0 && !s.is_backdrop(a) { add(2, 0, if s.frame(a) == [0; 4] { s.content(a) } else { s.outer(a) }) }
     out
 }
 
@@ -136,6 +154,8 @@ pub fn watch(m: Rect) -> R<()> {
     let mut reel: Option<Reel> = None;
     let (mut was, mut told, mut at, mut cursor) = (vec![], std::collections::HashMap::<u8, String>::new(), None, 0);
     let (mut next, mut ended) = (Instant::now(), false);
+    // whether the last order of the windows that was kept says that the browser is not to be seen
+    let mut unseen = false;
     // boxes for passwords, looked for by a helper, as that may take seconds
     let ask: Arc<Mutex<Option<bool>>> = Arc::default();
     let boxes: Arc<Mutex<Option<String>>> = Arc::default();
@@ -154,6 +174,14 @@ pub fn watch(m: Rect) -> R<()> {
         if !on {
             // the last look, once the job is done
             if !ended { if let Some(r) = &mut reel {
+                if unseen && !apart() {
+                    // it was over so soon after that: what stands there now is only looked at, not kept, as it may be theirs already
+                    let all = layout(&s);
+                    let same = eye.as_ref().and_then(|e| e.look(&s, &m)).is_some_and(|d| d.len() == was.len() && changed(d, &mut was, m.w, m.h).is_none());
+                    tell(r, &mut told, b'L', all);
+                    if same { r.put(b'N', b"") }
+                    unseen = false;
+                }
                 r.put(b'E', b"");
                 // the last step is ticked when its command is over, which is after this
                 for _ in 0..10 { sleep(100); if glow::held() { break } tell(r, &mut told, b'W', read("work")); }
@@ -194,7 +222,10 @@ pub fn watch(m: Rect) -> R<()> {
         let Some(screen) = eye.as_ref().and_then(|e| e.look(&s, &m)).or(old.as_deref()).filter(|d| d.len() == (m.w * m.h * 4) as usize) else { return Ok(()) };
         if glow::picture_being_taken() || crate::turn::theirs() { continue }
         let all = layout(&s);
-        if let Some(f) = changed(screen, &mut was, m.w, m.h) { tell(r, &mut told, b'L', all); r.put(b'F', &f); }
+        let apart = apart();
+        if let Some(f) = changed(screen, &mut was, m.w, m.h) { tell(r, &mut told, b'L', all); r.put(b'F', &f); unseen = apart }
+        // the page may stand still by the time it may be seen again: then there is no other picture to say it with
+        else if unseen && !apart { tell(r, &mut told, b'L', all); r.put(b'N', b""); unseen = false }
         // it takes a tenth of the time at most; on a computer so busy that this means seconds, the film goes before that
         next = began + (began.elapsed() * 10).clamp(Duration::from_millis(100), Duration::from_millis(800));
     }
@@ -394,12 +425,19 @@ const FPS: f64 = 30.0;
 /// How strongly the rest of the screen is out of focus: one dot stands for so many.
 const SOFT: i32 = 24;
 const DARK: [u8; 3] = [33, 29, 27];
+/// A sign beside the pointer, or an edge of the glow, is this thin at most.
+const SMALL: i32 = 90;
+/// A window is known a moment before it is painted, and one that goes is still in the picture: so long, in seconds, both the old order and the new one count.
+const SETTLES: f64 = 0.5;
 
-struct Stage<'a> { k: &'a Take, dots: Vec<u8>, soft: Vec<f32>, size: (i32, i32), next: usize, layout: Vec<(bool, Rect)>, front: Option<Rect>, used: Vec<i32>, hidden: Vec<Rect>, cursor: Option<(i32, i32, i32, i32, Vec<u8>)> }
+/// 0 out of focus, 1 as it was, 4 a small sign.
+type Lies = (u8, Rect);
+
+struct Stage<'a> { k: &'a Take, dots: Vec<u8>, soft: Vec<f32>, size: (i32, i32), next: usize, layout: Vec<Lies>, past: Vec<(f64, Vec<Lies>)>, front: Option<Rect>, used: Vec<i32>, hidden: Vec<Rect>, cursor: Option<(i32, i32, i32, i32, Vec<u8>)> }
 impl<'a> Stage<'a> {
     fn new(k: &'a Take) -> Stage<'a> {
         let size = ((k.m.w + SOFT - 1) / SOFT, (k.m.h + SOFT - 1) / SOFT);
-        Stage { k, dots: vec![0; (k.m.w * k.m.h * 3) as usize], soft: vec![0.0; (size.0 * size.1 * 3) as usize], size, next: 0, layout: vec![], front: None, used: k.of(b'L').flat_map(|(_, d)| windows(d)).filter(|v| v[0] == 1 && v[1] != 0).map(|v| v[1]).collect::<std::collections::HashSet<_>>().into_iter().collect(), hidden: vec![], cursor: None }
+        Stage { k, dots: vec![0; (k.m.w * k.m.h * 3) as usize], soft: vec![0.0; (size.0 * size.1 * 3) as usize], size, next: 0, layout: vec![], past: vec![], front: None, used: k.of(b'L').flat_map(|(_, d)| windows(d)).filter(|v| v[0] == 1 && v[1] != 0).map(|v| v[1]).collect::<std::collections::HashSet<_>>().into_iter().collect(), hidden: vec![], cursor: None }
     }
     /// The screen as it was at that time.
     fn go_to(&mut self, t: f64) {
@@ -409,12 +447,23 @@ impl<'a> Stage<'a> {
             let (ox, oy) = (self.k.m.x, self.k.m.y);
             match kind {
                 b'F' => { self.unpack(d); new = true }
-                b'L' => { let all = windows(d); self.front = all.iter().find(|v| v[0] == 2).map(|v| Rect { x: v[2] - ox, y: v[3] - oy, w: v[4], h: v[5] }); self.layout = all.iter().filter(|v| v[0] != 2).map(|v| (v[0] == 1 || self.used.contains(&v[1]), Rect { x: v[2] - ox, y: v[3] - oy, w: v[4], h: v[5] })).collect() }
+                b'L' => { let all = windows(d); self.front = all.iter().find(|v| v[0] == 2).map(|v| Rect { x: v[2] - ox, y: v[3] - oy, w: v[4], h: v[5] }); 
+                    let kind = |v: &[i32]| match v[0] { 4 => 4, 3 => 0, 1 => 1, _ => u8::from(self.used.contains(&v[1])) };
+                    let new: Vec<Lies> = all.iter().filter(|v| v[0] != 2).map(|v| (kind(v), Rect { x: v[2] - ox, y: v[3] - oy, w: v[4], h: v[5] })).collect();
+                    let old = std::mem::replace(&mut self.layout, new);
+                    // until the next picture as well, when that comes late: only it is sure to be of the new order
+                    let at = f64::from(self.k.events[self.next - 1].0) / 1000.0;
+                    let later = self.k.events[self.next..].iter().filter(|e| e.1 == b'F').map(|e| f64::from(e.0) / 1000.0).nth(1).filter(|f| *f < at + 1.0);
+                    if !old.is_empty() { self.past.push((later.map_or(at + SETTLES, |f| f.max(at + SETTLES)), old)) }
+                }
+                // the picture was compared with the screen in this very order: nothing of an older one is left in it
+                b'N' => self.past.clear(),
                 b'C' if d.len() > 8 => { let n = |i: usize| i32::from(u16::from_le_bytes([d[i], d[i + 1]])); self.cursor = Some((n(0), n(2), n(4), n(6), d[8..].to_vec())) }
                 _ => {}
             }
         }
         if new { self.blur() }
+        self.past.retain(|p| p.0 > t);
         // a box is found a moment after it came: it is black from before that until after the next look
         let at = (t * 1000.0) as u32;
         let looks: Vec<(u32, &[u8])> = self.k.of(b'X').collect();
@@ -473,12 +522,15 @@ impl<'a> Stage<'a> {
         let across: Vec<(usize, usize, u32)> = (0..ow).map(|x| { let f = (left + (f64::from(x) + 0.5) * scale - 0.5).clamp(0.0, f64::from(w - 1)); let a = f as i32; (a as usize * 3, (a + 1).min(w - 1) as usize * 3, (f.fract() * 256.0) as u32) }).collect();
         let across = &across;
         std::thread::scope(|sc| for (n, part) in out.chunks_mut(rows * ow as usize * 3).enumerate() { sc.spawn(move || {
-            let mut kind = vec![0u8; ow as usize];
+            let (mut kind, mut before) = (vec![0u8; ow as usize], vec![0u8; ow as usize]);
             for (r, line) in part.chunks_mut(ow as usize * 3).enumerate() {
                 let sy = top + (f64::from((n * rows + r) as i32) + 0.5) * scale;
                 kind.fill(0);
                 let span = |a: i32, b: i32| ((f64::from(a) - left) / scale).round().clamp(0.0, f64::from(ow)) as usize..((f64::from(b) - left) / scale).round().clamp(0.0, f64::from(ow)) as usize;
-                for (sharp, q) in &self.layout { if sy >= f64::from(q.y) && sy < f64::from(q.y + q.h) { let s = span(q.x, q.x + q.w); if s.start < s.end { kind[s].fill(u8::from(*sharp)) } } }
+                let lay = |all: &[Lies], signs: bool, on: &mut [u8]| for (k, q) in all { if (*k == 4) == signs && sy >= f64::from(q.y) && sy < f64::from(q.y + q.h) { let s = span(q.x, q.x + q.w); if s.start < s.end { on[s].fill((*k).min(1)) } } };
+                lay(&self.layout, false, &mut kind);
+                for (_, old) in &self.past { before.fill(0); lay(old, false, &mut before); for (k, b) in kind.iter_mut().zip(&before) { *k = (*k).min(*b) } }
+                lay(&self.layout, true, &mut kind);
                 for q in &self.hidden { if sy >= f64::from(q.y) && sy < f64::from(q.y + q.h) { let s = span(q.x, q.x + q.w); if s.start < s.end { kind[s].fill(2) } } }
                 let fy = (sy - 0.5).clamp(0.0, f64::from(self.k.m.h - 1));
                 let (y0, ay) = (fy as i32, (fy.fract() * 256.0) as u32);
@@ -755,7 +807,7 @@ fn picture(out: &Path) -> R<usize> {
 }
 fn mark_words(t: &str, size: i32, wrap: i32, bold: bool, ink: [u8; 3]) -> R<crate::mark::Words> { crate::mark::words(t, f64::from(size), wrap, bold, sign::GROUND, ink) }
 
-const NOTE: &str = "NOTE the person's own turns are left out, password boxes are black and windows the agent did not use are out of focus. They look at it before it goes to anybody";
+const NOTE: &str = "NOTE the person's own turns are left out, password boxes are black, and windows the agent did not use and addresses while they are typed are out of focus. They look at it before it goes to anybody";
 /// The person's folder for films, or the home folder.
 fn place(job: &str) -> PathBuf {
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()));
@@ -795,6 +847,31 @@ mod tests {
     fn take(events: Vec<(u32, u8, Vec<u8>)>) -> Take { Take { m: Rect { x: 0, y: 0, w: 1920, h: 1080 }, events } }
     fn point(t: u32, x: i16, y: i16) -> (u32, u8, Vec<u8>) { (t, b'P', [x.to_le_bytes(), y.to_le_bytes()].concat()) }
     fn picture(v: u8, was: &mut Vec<u8>) -> Vec<u8> { changed(&vec![v; 1920 * 1080 * 4], was, 1920, 1080).unwrap() }
+    /// The middle of the screen in the film at that time: whether what is fine on it can still be seen.
+    fn clear(k: &Take, t: f64) -> bool {
+        let mut s = Stage::new(k); s.go_to(t);
+        let mut out = vec![0; 200 * 100 * 3];
+        s.show(&View { x: 960.0, y: 540.0, w: 200.0 }, &mut out, (200, 100), None, 1);
+        out.chunks(3).map(|p| p[0]).max().unwrap() - out.chunks(3).map(|p| p[0]).min().unwrap() > 60
+    }
+    /// Fine lines, which only a sharp picture shows; and another set of them.
+    fn lines(d: usize, was: &mut Vec<u8>) -> Vec<u8> { changed(&(0..1920 * 1080 * 4).map(|i| if (i / 4 / 3 + d) % 2 == 0 { 0 } else { 240 }).collect::<Vec<u8>>(), was, 1920, 1080).unwrap() }
+    #[test]
+    fn a_window_that_comes_to_the_front_does_not_show_what_was_there_before() {
+        let (theirs, both, was) = (b"0 5 0 0 1920 1080\n".to_vec(), b"0 5 0 0 1920 1080\n1 7 0 0 1920 1080\n".to_vec(), &mut vec![]);
+        // at 1.0 s the agent's window is known, and the picture is still that of theirs; at 1.1 s it is painted
+        let k = take(vec![(0, b'L', theirs.clone()), (0, b'F', lines(0, was)), (1000, b'L', both.clone()), (1000, b'F', lines(1, was)), (1100, b'F', lines(0, was)), (9000, b'E', vec![])]);
+        assert_eq!([0.5, 1.05, 1.2, 1.7].map(|t| clear(&k, t)), [false, false, false, true]);
+        // and the other way round: theirs is not in the way any more, and still in the picture, until the next one at 1.7 s
+        let k = take(vec![(0, b'L', [both, theirs].concat()), (0, b'F', lines(1, was)), (1000, b'L', b"1 7 0 0 1920 1080\n".to_vec()), (1000, b'F', lines(0, was)), (1700, b'F', lines(1, was)), (9000, b'E', vec![])]);
+        assert_eq!([0.5, 1.05, 1.6, 1.8].map(|t| clear(&k, t)), [false, false, false, true]);
+    }
+    #[test]
+    fn while_an_address_is_typed_no_window_is_sharp() {
+        let was = &mut vec![];
+        let k = take(vec![(0, b'L', b"1 7 0 0 1920 1080\n".to_vec()), (0, b'F', lines(0, was)), (1000, b'L', b"3 7 0 0 1920 1080\n".to_vec()), (1000, b'F', lines(1, was)), (3000, b'L', b"1 7 0 0 1920 1080\n".to_vec()), (3000, b'F', lines(0, was)), (9000, b'E', vec![])]);
+        assert_eq!([0.5, 1.05, 2.0, 3.1, 3.6].map(|t| clear(&k, t)), [true, false, false, false, true]);
+    }
     #[test]
     fn what_changed_is_all_that_is_kept_and_comes_back_as_it_was() {
         let (w, h) = (300, 70);
