@@ -56,7 +56,7 @@ change a number or write to it on the card while it works.
 - Typing stops when the text cursor goes to another field on the way, because you clicked or the app moved it, so that nothing
   ends up in the wrong place. The parts of a date, which go on by themselves, are filled as usual.
 - Screenshots have the boxes for passwords and card numbers blacked out, also when a password is shown, wherever the app
-  reports its controls. A window that reports none (some Electron apps, Firefox as a Snap) is in the picture as you see it.
+  reports its controls. The window of a password manager is black as a whole. A window that reports none (some Electron apps, Firefox as a Snap) is in the picture as you see it.
 - A point the agent read off a screenshot is pressed only while that spot still shows the same: if the page has scrolled or a
   dialog has come meanwhile, it has to look again.
 - `hand sound` lists which apps play sound, and `hand sound --record 30 --app firefox` writes just that app's sound to a file, for

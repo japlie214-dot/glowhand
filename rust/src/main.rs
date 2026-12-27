@@ -45,6 +45,7 @@ mod tasks;
 mod term;
 mod timer;
 mod turn;
+mod vault;
 mod view;
 mod visit;
 mod x;
@@ -1238,7 +1239,15 @@ fn secrets(s: &X, area: &Rect, only: Option<u32>) -> (Vec<Rect>, bool) {
 fn safe_picture(s: &X, area: Rect, own: Option<(u32, i32, i32)>, w: u32) -> R<(Rect, image::RgbImage, String)> {
     let only = own.filter(|_| w != 0).map(|_| w);
     let (boxes, whole) = secrets(s, &area, only);
+    let mut vaults = vault::places(s, &area, only);
     let (at, mut pic) = s.picture(area, own)?;
+    // one may have come up or moved meanwhile: where it was and where it is
+    vaults.extend(vault::places(s, &area, only));
+    let hidden = !vaults.is_empty();
+    for r in vaults {
+        let (l, t, r, b) = ((r.x - at.x).max(0), (r.y - at.y).max(0), (r.x + r.w - at.x).min(pic.width() as i32), (r.y + r.h - at.y).min(pic.height() as i32));
+        for y in t..b { for x in l..r { pic.put_pixel(x as u32, y as u32, image::Rgb(spot::COVERED)) } }
+    }
     let mut n = 0;
     for r in boxes {
         // a little more than the box: where an app only adds up where things are, it is a few pixels off
@@ -1249,6 +1258,7 @@ fn safe_picture(s: &X, area: Rect, own: Option<(u32, i32, i32)>, w: u32) -> R<(R
     }
     let mut say = String::new();
     if n > 0 { say += &format!("NOTE {n} password or card box{} blacked out in the picture\n", if n == 1 { " is" } else { "es are" }) }
+    if hidden { say += "NOTE a password manager's window is black in the picture; what is in it is the person's to look at\n" }
     if !whole { say += "NOTE not every window could be gone through in time, so a password box may still be in the picture\n" }
     Ok((at, pic, say))
 }
@@ -1588,6 +1598,7 @@ fn reported(s: &X, w: u32, area: &Rect, at: &Rect) -> (Vec<look::Thing>, Vec<Rec
 
 /// `look`: the controls the app reports, what the picture shows and the words on it, as one numbered list.
 fn look_at(s: &X, w: u32, a: &Args) -> R<()> {
+    if vault::is(s, w) { return Err(Fail::new("PRIVATE_WINDOW", "this is a password manager's window, and nothing is read off the picture of it").next(format!("what is in it is the person's to look at; its buttons, where the app names them: `hand tree --id {w} --compact`"))) }
     let list = glow::dir().join(format!("seen-{w}"));
     if let Some(names) = a.get("name") {
         let mut memory = look::Memory::of(&app_of(s, w));
