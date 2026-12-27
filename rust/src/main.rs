@@ -759,7 +759,15 @@ fn is_caption(n: &a11y::Node, among: &[a11y::Node]) -> bool {
 /// Exactly one showing control with this name, looked up now so its position and state are current.
 fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn Fn(&a11y::Node) -> bool) -> R<a11y::Node> {
     let way = if nodes.iter().any(|n| n.role == "dialog" || n.role == "alert") { aim::in_the_way(ax, &nodes) } else { None };
-    if a.get("index").is_some() {
+    // a name and a number: the control of that number when it has the name, else the one of that place among those with the name. Never one without it
+    let (mut place, mut other) = (None, String::new());
+    if let (true, Some(m)) = (a.get("index").is_some(), a.get("match")) {
+        let k = a.num("index")?.max(1) as usize;
+        let numbered = controls(ax, &nodes, s.geometry(w)?).0.get(k - 1).map(|c| nodes[c.0].name.clone());
+        let named = |n: &String| short_name(n) == short_name(m) || n.to_lowercase().contains(&m.trim().to_lowercase()) || brief::means(m, n);
+        if !numbered.as_ref().is_some_and(named) { place = Some(k); other = numbered.map_or("not there".into(), |n| format!("{:?}", brief::name(&n, 60))); }
+    }
+    if a.get("index").is_some() && place.is_none() {
         let n = by_index(s, w, ax, nodes, a)?;
         if !usable(&n) { return Err(Fail::new("CONTROL_NOT_USABLE", format!("{:?} cannot be used that way", n.name)).next("pick another command, or `click --x --y`")) }
         if !ax.has_state(n.obj, a11y::SENSITIVE) { return Err(Fail::new("CONTROL_DISABLED", format!("{:?} is greyed out; acting on it would do nothing", n.name)).next("fill in or select whatever it depends on, then try again")) }
@@ -767,7 +775,7 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     }
     let role = a.get("role");
     let name = match (a.get("match"), role) { (None, Some(_)) => None, _ => Some(a.need("match")?.trim().to_lowercase()) };
-    let nth = if a.get("nth").is_some() { Some(a.num("nth")?.max(1) as usize) } else { None };
+    let nth = if a.get("nth").is_some() { Some(a.num("nth")?.max(1) as usize) } else { place };
     let unfit = nodes.iter().find(|n| !usable(n) && n.rect.2 > 1 && kind_of(&n.role).is_some() && role.is_none_or(|r| r == n.role) && name.as_ref().is_some_and(|m| short_name(&n.name) == short_name(m))).map(|n| format!("a {} at {},{}", n.role, n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2));
     let all: Vec<a11y::Node> = nodes.into_iter().filter(|n| usable(n)).collect();
     let captions: Vec<_> = if role.is_some() { vec![] } else { all.iter().filter(|n| name.as_ref().is_some_and(|m| n.name.to_lowercase().contains(m)) && is_caption(n, &all)).map(|n| n.obj).collect() };
@@ -789,6 +797,10 @@ fn find(s: &X, w: u32, ax: &A11y, nodes: Vec<a11y::Node>, a: &Args, usable: &dyn
     // a control and the label it goes by have one name: the control is meant
     if role.is_none() && hits.iter().filter(|n| kind_of(&n.role).is_some()).count() == 1 { hits.retain(|n| kind_of(&n.role).is_some()) }
     let name = name.unwrap_or_else(|| format!("(any {})", role.unwrap_or_default()));
+    if let Some(k) = place.filter(|&k| k > hits.len() && !hits.is_empty()) {
+        return Err(Fail::new("NUMBER_AND_NAME", format!("#{k} is {other}, not {name:?}, and there {} with that name; nothing was sent", if hits.len() == 1 { "is only 1 control".to_string() } else { format!("are only {} controls", hits.len()) }))
+            .next("give the name alone, or the number alone as `tree --compact` lists it now"))
+    }
     if let Some(k) = nth.filter(|&k| k <= hits.len()) { hits = vec![hits.swap_remove(k - 1)]; }
     if hits.len() > 1 {
         let each: Vec<String> = hits.iter().enumerate().map(|(i, n)| format!("--nth {}: {} at {},{}", i + 1, n.role, n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)).collect();

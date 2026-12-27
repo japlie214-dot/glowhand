@@ -1,5 +1,5 @@
 # A pretend person with a mouse and a keyboard of their own (those of the test screen, not the ones programs press through).
-# usage: theirs.py STEP...    to X,Y   nudge N   click   down   up   type TEXT   key NAME   wait SECONDS
+# usage: theirs.py STEP...    to X,Y   nudge N   click   down   up   type TEXT   key NAME   chord alt+Tab   wait SECONDS
 import ctypes as c, sys, time
 class Info(c.Structure): _fields_ = [("id", c.c_ulong), ("type", c.c_ulong), ("name", c.c_char_p), ("classes", c.c_int), ("use", c.c_int), ("info", c.c_void_p)]
 X, Xi, T = c.CDLL("libX11.so.6"), c.CDLL("libXi.so.6"), c.CDLL("libXtst.so.6")
@@ -47,5 +47,8 @@ while a:
     elif s == "up": button(0)
     elif s == "type": write(a.pop(0).replace("\\n", "\n"))
     elif s == "key": k = X.XKeysymToKeycode(d, X.XStringToKeysym(a.pop(0).encode())); key(k, 1); key(k, 0)
+    elif s == "chord":
+        *held, k = [X.XKeysymToKeycode(d, X.XStringToKeysym({"alt": "Alt_L", "ctrl": "Control_L", "super": "Super_L", "shift": "Shift_L"}.get(n, n).encode())) for n in a.pop(0).split("+")]
+        [key(m, 1) for m in held]; time.sleep(0.1); key(k, 1); key(k, 0); time.sleep(0.25); [key(m, 0) for m in held]; time.sleep(0.4)
     elif s == "wait": time.sleep(float(a.pop(0)))
     else: sys.exit("no step " + s)

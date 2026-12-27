@@ -13,6 +13,15 @@ num(){ echo "$listed" | grep -E "^$1 " | head -1 | sed 's/.*#//'; }
 ok "compact tree numbers its controls"      '[[ $(num "btn \"Ping\"") =~ ^[0-9]+$ ]]'
 ok "--direct click leaves the pointer"      'xdotool mousemove 5 900; out=$($D click --direct --id "$W" --index $(num "btn \"Ping\"")); sleep 0.3; [[ $out == *"pointer not moved"* ]] && grep -q clicked main.log && [[ $(xdotool getmouselocation) == "x:5 y:900 "* ]]'
 ok "a wrong number is refused"              '[[ $($D press --id "$W" --index 999 2>&1) == *STALE_INDEX* ]]'
+# "--match NAME --index 1" is said for the first one called so, also where #1 of the list is another control
+third=$(echo "$listed" | grep '^btn' | sed -n 3p); name=$(sed -E 's/^btn "([^"]*)".*/\1/' <<<"$third"); own=${third##*#}; read -r cx cy < <(sed -E 's/.*" (-?[0-9]+),(-?[0-9]+).*/\1 \2/' <<<"$third")
+on(){ local x y; eval "$(xdotool getmouselocation --shell | grep -E '^[XY]=')"; [ $((X-cx)) -lt 60 ] && [ $((cx-X)) -lt 60 ] && [ $((Y-cy)) -lt 20 ] && [ $((cy-Y)) -lt 20 ]; }
+xdotool mousemove 5 900; out=$($D hover --id "$W" --match "$name" --index 1 2>&1)
+ok "a name with a number: the one with the name"    '[ "$own" != 1 ] && on || { echo "$third: $out"; xdotool getmouselocation; false; }'
+xdotool mousemove 5 900; out=$($D hover --id "$W" --match "$name" --index 2 2>&1)
+ok "or none, when they do not go together"          '[ "$own" != 2 ] && [[ $out == *NUMBER_AND_NAME*"nothing was sent"* ]] && ! on || { echo "$third: $out"; false; }'
+out=$($D hover --id "$W" --match "$name" --index "$own" 2>&1)
+ok "and its own number with its name is it"         'on || { echo "$third: $out"; false; }'
 ok "a click uses the real pointer"          'xdotool mousemove 5 900; [[ $($D click --id "$W" --match Ping) == CLICKED\ [0-9]* && $(xdotool getmouselocation) != "x:5 y:900 "* ]]'
 ok "set by number"                          '[[ $($D set --id "$W" --index $(num "input \"Field\"") --value numbered) == *matches* ]]'
 view(){ echo "$listed" | awk '$1=="input" && $2=="\"\""{split($3,a,","); print a[1], a[2]; exit}'; }

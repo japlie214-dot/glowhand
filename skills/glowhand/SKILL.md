@@ -26,7 +26,7 @@ Shell variables last one call; the working directory carries over.
 | Open an app | `hand launch -- mousepad notes.txt`, or its menu name: `hand launch -- "Calculator"` (`hand apps --match calc` lists them) |
 | List windows | `hand windows` (taskbar and open menus included) |
 | List the controls of a window | `hand tree --id ID --compact` (`--match word`); after an action `--changes`: only what is different |
-| Click one | `hand click --id ID --match Save` (`--index n`, `--role button`) |
+| Click one | `hand click --id ID --match Save` (`--nth 2` = the second of that name; `--index 7` = `#7` of the list; `--role button`) |
 | Fill a form in one call | `hand fill --id ID "Name=Ann" "Subscribe=on" --press "Save"`. `FILLED` counts only what was read back; look at what it calls `NOT_VERIFIED` |
 | Type, paste, press keys | `hand type --id ID --text "..."` (a letter with line breaks too; `--match Name` for what a field shall hold), `hand paste --id ID --file f`, `hand key --id ID --keys "ctrl+s enter"` |
 | Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = window stops changing) |
