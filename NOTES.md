@@ -1,4 +1,4 @@
-# glowhand: summary and to-do (at 0.27.1)
+# glowhand: summary and to-do (at 0.28.0)
 
 ## Summary
 
@@ -37,6 +37,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.26.0 | Esc twice stops everything; password and card boxes are black in pictures and unread in texts; a point from a picture is pressed only while that spot shows the same; `hand sound` writes what an app plays to a file, never the microphone |
 | 0.27.0 | The agent can ask yes or no on the screen, beside what it wants to press (`click --ask`, `hand ask`), and only the person's own mouse can say yes; typing stops when the text cursor goes to another field on the way; paste no longer loses what was copied before on a busy computer |
 | 0.27.1 | A question on the screen can have up to four answers to choose from, one or several, and a last row for a short one of the person's own (`hand ask --choice`, `--many`); its text is larger; it waits 2 minutes, or 5 when they are away |
+| 0.28.0 | Working side by side: the agent gives way when the person takes the mouse or the keyboard, goes on where it was, keeps what they changed, and hears what they write on its card; the card shows the whole job, and at its end keeps a film or a picture of it, only when asked; a diary answers "what did you do yesterday?"; `hand draw` puts circles, boxes and arrows on the live screen to show where to press; `hand demo`; fewer wrong presses when a page shifts, hangs or a window jumps in; the window of a password manager is black in pictures |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -44,6 +45,15 @@ Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts sid
 ## To do
 
 Ideas:
+- [ ] A window that opens over a page, and hangs it, between the last letter that arrived and the space after it (a few hundredths of a second) still gets that
+      space: once in four runs of the suite on a busy computer. Writing the space into the field itself, not as a key, would close that.
+- [ ] `hand draw`: a point given as x,y does not notice a page that is rolled with the keys; and it was not tried with several monitors.
+- [ ] glowhand as an app of its own (the user, 27 Dec 2026): an icon in the notification area that shows whether the agent rests, works, waits for the
+      person or is done; a click opens a small pane to talk in, with what it is doing and a menu, and no figure over the windows. The agent behind it
+      is the person's everyday assistant, and goes on when the pane is closed. This is to be the usual way to use glowhand; agents elsewhere
+      keep the same hands, through MCP and the command line.
+- [ ] Stay with the person (after that, in the pane): after a first draft the agent stays, and hears at the hand-back what they did in the windows of the job.
+- [ ] `hand demo`: its step "Open the demo shop" is marked as not done, though it was.
 - [ ] Recorder on a busy computer: the file manager did not say in time what was double-clicked, and the name was read off the picture ("words.tx!",
       marked weak). Asking once more after the click would have helped (`tests/record2.sh`, once in four runs, with the whole suite beside it).
 - [ ] `type` with a menu open sends the letters into the menu, and only says "not verified" (Mousepad, seen by the audit). It should stop before.
@@ -72,6 +82,21 @@ Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.28.0:
+- [x] Turns (`turn.rs`, `noticed.rs`, `said.rs`): the person's own devices are told from the XTEST ones, as for `ask`. At their first touch the command
+      waits in the middle of what it does; 8 s after they pressed something, 2.5 s after they only moved the pointer, it goes on, with a countdown.
+      Of a field that they changed only a number is kept, to know that it was changed.
+- [x] The card, the end card, the diary and the film (`sign.rs`, `farewell.rs`, `diary.rs`, `film.rs`): the pictures of a job are kept in memory only (`$XDG_RUNTIME_DIR`), until
+      the next one. The person's own turns are not in it; windows that were not used, and addresses while they are typed, are out of focus. A
+      browser proposes pages visited before: the first film on the real screen showed that (27 Dec 2026).
+- [x] `hand draw` (`draw.rs`): a process of its own, as a drawing outlives the glow. It lets every click through and is left out of pictures. A control
+      is found again by its name every few seconds and at each turn of the wheel; until then nothing is shown. Tried with a small
+      model that had never seen glowhand: "show me where to press" took it 7 turns.
+- [x] A space presses whatever button has the focus: before it, the letters have to have arrived in the field. When they have not after 5 s, typing stops
+      (`type_into`, `hangs.sh`). Until 27 Dec it went on then, and pressed "Subscribe" in a window that had opened on a page that hung.
+- [x] What a step changed is read from the windows' own pictures (`without_glow`), so glowhand's signs are no change of the app.
+- [x] `vault.rs`: password managers by the name of their program. A title does not count.
 
 Done in 0.27.1:
 - [x] `hand ask --choice`, `--many` (`ask.rs`, `typed.rs`): a form with up to four answers and a last row for one of their own. The window takes the
