@@ -30,7 +30,7 @@ if own_browser; then
   $D browser "file://$PWD/offer.html" >/dev/null 2>&1; W=$($D find --title "offer web" --timeout 30); for _ in $(seq 40); do [ -n "$(at Amount)" ] && break; sleep 0.3; done; q=$(at Amount)
   ok "web: an empty number field is empty, not 0"                  '! $D tree --id "$W" --match Amount --compact | grep -q "=\"" || { $D tree --id "$W" --match Amount --compact; false; }'
   offer(){ # $1 when they reach in
-    ok "web, $1: the offer covers the field that they changed"      '[[ $out == *"No thanks"* ]] || { echo "$out"; false; }'
+    ok "web, $1: the offer covers the field that they changed"      'for _ in 1 2 3 4 5 6 7 8; do [ -n "$(at "No thanks")" ] && break; sleep 0.3; done; [ -n "$(at "No thanks")" ] || { echo "$out"; false; }'
     sleep 1; first=$out; agent click --id "$W" --match "No thanks"; done_; first+=$out; sleep 1.2; agent fill --id "$W" "Name=Rosa Lind of the garden club" "Amount=24"; done_; first+=$out
     ok "web, $1: when it is gone, their number stands and is told"  '[ "$(now Amount)" = 36 ] && says "KEPT \"Amount\"" && [[ $first == *"THEY_CHANGED \"Amount\""* ]] || { echo "$first"; now Amount; false; }'
     agent fill --id "$W" "Amount=24"; done_
@@ -41,6 +41,8 @@ if own_browser; then
   again; rm -f "$XDG_RUNTIME_DIR/glowhand/fields-$W"; they to "$q" click type 36; agent fill --id "$W" "Name=Rosa Lind of the garden club" "Amount=24"; done_; offer "right after a step"
   again
   agent fill --id "$W" "Name=Rosa Lind of the garden club, who has ordered here for many years" "Amount=24"; sleep 2.2; they to "$q" click type 36; done_; offer "within a step"
+  # the click into the next field comes as the agent is about to write, and ends its step
+  again; agent fill --id "$W" "Name=Rosa Lind of the garden club, who has ordered here for years" "Amount=24"; sleep 1.6; they to "$q" click type 36; done_; offer "as a step is cut short"
   $D close --id "$W" >/dev/null 2>&1
 else echo "SKIP  the pages (no Chromium-based browser is installed)"; fi
 $D end >/dev/null

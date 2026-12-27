@@ -3278,6 +3278,7 @@ fn main() {
             let r = dispatch(&a);
             if a.cmd == "key" && a.get("keys").is_some_and(|k| k.split_whitespace().any(|k| matches!(k.to_lowercase().as_str(), "enter" | "return" | "escape" | "esc"))) { film::show_again() }
             turn::tell();
+            if r.is_err() { noticed::cut_short() }
             noticed::tell();
             // what only looked, and looked in the wrong place, is no news for the person
             let did = acting && a.cmd != "shot" || matches!(a.cmd.as_str(), "wait" | "find");

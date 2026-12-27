@@ -103,10 +103,22 @@ fn back(s: &X, w: u32, now: &[Field], gone: Vec<(u64, u64)>, since: std::time::S
     if text.is_empty() { let _ = std::fs::remove_file(covered(w)); } else { let _ = crate::tasks::write_private(&covered(w), &text); }
 }
 
+static BEGAN: Mutex<Option<std::time::SystemTime>> = Mutex::new(None);
+/// A step that was cut short is followed by no look at the fields: what their hand did since it began is asked for at the next one. What they changed and the
+/// agent has been told of is known already, and may be written when it asks once more.
+pub fn cut_short() {
+    let w = WINDOW.load(Ordering::Relaxed);
+    let Some(began) = *BEGAN.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+    if w == 0 || CHANGES.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|c| c.2 != Whose::Itself) { return }
+    wanted(w, "short");
+    if let Ok(f) = std::fs::File::options().write(true).open(dir().join(WANTED)) { let _ = f.set_modified(began); }
+}
+
 /// Before the agent does something in this window.
 pub fn begin(s: &X, w: u32) {
     if crate::place::is_busy() || crate::screen::private() { return }
     WINDOW.store(w, Ordering::Relaxed);
+    BEGAN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(std::time::SystemTime::now);
     still(s, w);
     let left = std::fs::read_to_string(dir().join(WANTED)).is_ok_and(|t| t.split(' ').next() == Some(&w.to_string())).then(|| std::fs::metadata(dir().join(WANTED)).and_then(|m| m.modified()).ok()).flatten();
     let _ = std::fs::remove_file(dir().join(WANTED));
