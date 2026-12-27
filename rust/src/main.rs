@@ -153,7 +153,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
           --at X,Y counts from the window's corner; --pic X,Y is a point as you see it on the last `shot` of it,
           refused when that spot shows something else by now
           --hold S keeps the button down that long, or with --until WORDS until they are in the window
-          --button 1-9: 2 middle, 3 right, 8 back, 9 forward
+          --button left, middle, right, or 1-9: 8 back, 9 forward
   drag    --id ID (--x N --y N --x2 N --y2 N | --at X,Y --by DX,DY | --pic X,Y --by DX,DY) [--button N]
   scroll  --id ID --amount N [--x N --y N]     positive = up
   scroll  --id ID --to \"WORDS\" [--x N --y N]  until they show; jumps through sorted lists, says where they are
@@ -247,7 +247,7 @@ impl Args {
     }
     fn num(&self, k: &str) -> R<i32> {
         let v = self.need(k)?;
-        v.parse().map_err(|_| Fail::new("NOT_A_NUMBER", format!("--{k} must be a whole number, got {v:?}")).next("pass pixel values without units or decimals"))
+        v.parse().map_err(|_| Fail::new("NOT_A_NUMBER", format!("--{k} must be a whole number, got {v:?}")).next("write it in digits only, without units or decimals"))
     }
 }
 
@@ -374,6 +374,8 @@ const MENU_REST_MS: u64 = 600;
 /// Which mouse button `--button` asks for.
 fn button(a: &Args) -> R<u8> {
     if a.get("button").is_none() { return Ok(1) }
+    // by its name too, as people call it
+    if let Some(n) = a.get("button").and_then(|b| ["left", "middle", "right"].iter().position(|n| b.eq_ignore_ascii_case(n))) { return Ok(n as u8 + 1) }
     match a.num("button")? {
         n @ (1..=3 | 8 | 9) => Ok(n as u8),
         n => Err(Fail::new("BAD_BUTTON", format!("there is no mouse button {n} to press")).next("1 left, 2 middle, 3 right, 8 back, 9 forward; use `scroll` for the wheel")),
@@ -516,6 +518,18 @@ fn frame_of(s: &X, w: u32) -> u32 {
     before.or_else(|| Some(s.active()).filter(|o| all.contains(o) && same(o))).or_else(|| all.iter().copied().rev().find(same)).unwrap_or(w)
 }
 
+/// What is in a menu that belongs to no window, or in one that opens out of it. Under it lies the window of the app, whose controls are not the menu's.
+fn free_menu(s: &X, a: &A11y, w: u32) -> Option<Vec<a11y::Node>> {
+    if !s.is_popup(w) { return None }
+    let (pid, at) = (s.pid(w), s.content(w).ok()?);
+    if pid == 0 { return None }
+    // the app counts the soft shadow round it, or not
+    let read = |p: u32| [s.geometry(p), s.content(p)].into_iter().flatten().find_map(|g| Some(a.nodes(a.free_menu(pid, (g.x, g.y, g.w, g.h))?, (g.x, g.y, g.w))));
+    if let Some(n) = read(w) { return Some(n) }
+    s.popups().into_iter().filter(|p| *p != w && s.pid(*p) == pid).filter_map(read)
+        .find(|n| n.iter().any(|n| n.role.contains("menu item") && at.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2)))
+}
+
 fn read_access(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
     let owner = s.pid(w);
     let state = std::fs::read_to_string(format!("/proc/{owner}/stat")).ok().and_then(|t| t.rsplit(')').next().and_then(|r| r.trim().chars().next()));
@@ -524,6 +538,7 @@ fn read_access(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
             .next("ask the user to resume it, or close it if they agree"));
     }
     let a = A11y::load()?;
+    if let Some(nodes) = free_menu(s, &a, w) { return Ok((a, nodes)) }
     let frame = frame_of(s, w);
     let title = s.title(frame);
     let g = s.content(frame)?;

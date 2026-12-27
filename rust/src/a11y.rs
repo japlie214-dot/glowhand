@@ -219,6 +219,17 @@ impl A11y {
             }
         }
     }
+    /// A menu that belongs to no window, such as one from a right click: GTK 3 tells of it as a window without a name, in just the place of the menu.
+    pub fn free_menu(&self, pid: u32, (x, y, w, h): (i32, i32, i32, i32)) -> Option<O> {
+        unsafe {
+            let d = (self.desktop)(0);
+            (self.forget)(d);
+            let near = |a: i32, b: i32| (a - b).abs() <= 4;
+            self.children(d).into_iter().filter(|a| (self.pid)(*a, std::ptr::null_mut()) == pid).flat_map(|a| self.children(a))
+                .filter(|t| take((self.role)(*t, std::ptr::null_mut())) == "window")
+                .find(|t| { let r = self.rect(*t); (1..=2).any(|k| near(r.0.saturating_mul(k), x) && near(r.1.saturating_mul(k), y) && near(r.2.saturating_mul(k), w) && near(r.3.saturating_mul(k), h)) })
+        }
+    }
     /// Everything showing under `root`, but for no longer than this: (what was found, whether that is all).
     pub fn nodes_within(&self, root: O, content: (i32, i32, i32), ms: u64) -> (Vec<Node>, bool) {
         self.hurry.set(Some(ms)); self.unread.set(false);
