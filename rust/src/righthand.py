@@ -23,6 +23,9 @@ MODES = [("manual", "Ask me before it changes something"), ("auto", "Ask me only
 LONG = 100_000
 # so long without work the agent's program is ended; the next message goes on with the same conversation
 REST = 15 * 60
+EDGE = 5
+BEHIND = os.environ.pop("HAND_PANE_BEHIND", "")
+AGAIN = "(It is your turn again. While it was mine I may have changed things: look first.)"
 COLOURS = {"rests": (0.62, 0.66, 0.72), "works": (0.23, 0.62, 1.0), "waits": (1.0, 0.70, 0.20), "done": (0.25, 0.78, 0.45), "failed": (1.0, 0.42, 0.42)}
 WORDS = {"rests": "Ready", "works": "Working", "waits": "Waits for you", "done": "Done", "failed": "Something went wrong"}
 FIRST = """# Right Hand
@@ -42,6 +45,7 @@ CSS = b"""
 .righthand label, .righthand textview, .righthand button { font-size: 11pt; color: #e8eaee; }
 .righthand .head { background: #262a32; padding: 8px 12px; }
 .righthand .name { font-weight: bold; font-size: 12pt; }
+.righthand label link, .righthand label *:link { color: #8fc1ff; }
 .righthand .small { font-size: 9.5pt; color: #a4abb8; }
 .righthand .mine { background: #1d5fae; border-radius: 14px 14px 4px 14px; padding: 8px 12px; }
 .righthand .theirs { background: #2b3038; border-radius: 14px 14px 14px 4px; padding: 8px 12px; }
@@ -88,17 +92,29 @@ def markup(t):
             if len(p) > 2 and p[0] == p[-1] == "`": out += f"<tt>{html.escape(p[1:-1])}</tt>"; continue
             p = html.escape(p, quote=False)
             p = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", p)
-            p = re.sub(r"\[([^\]]+)\]\((https?://[^)\s\"]+)\)", r'<a href="\2">\1</a>', p)
+            p = re.sub(r"(?<![\w*])\*(?![\s*])([^*\n]+?)(?<!\s)\*(?![\w*])", r"<i>\1</i>", p)
+            # a link with words, or a bare address, without the full stop behind it
+            p = re.sub(r"\[([^\]]+)\]\((https?://[^)\s\"]+)\)|(https?://[^\s<>\"]*[^\s<>\".,;:!?)\]'*])", lambda m: f'<a href="{m[2] or m[3]}">{m[1] or m[3]}</a>', p)
             out += p
         return out
     out, code = [], False
     for l in t.split("\n"):
         if l.lstrip().startswith("```"): code = not code; continue
         if code: out.append(f"<tt>{html.escape(l)}</tt>"); continue
+        if re.fullmatch(r"\s*\|?(\s*:?-{2,}:?\s*\|)+(\s*:?-{2,}:?\s*)?", l):
+            # what stands above that line is the head of a table; the pane is too narrow for columns
+            if out: out[-1] = f"<b>{out[-1]}</b>"
+            continue
+        if re.fullmatch(r"\s*\|.*\|\s*", l): out.append("  ·  ".join(inline(c.strip()) for c in l.strip()[1:-1].split("|"))); continue
         h = re.match(r"#{1,6}\s+(.*)", l)
         b = re.match(r"(\s*)[-*]\s+(.*)", l)
         out.append(f"<b>{inline(h[1])}</b>" if h else f"{b[1]}•  {inline(b[2])}" if b else inline(l))
     return "\n".join(out).strip()
+
+
+def made(p):
+    try: s = os.stat(p); return s.st_mtime_ns, s.st_size
+    except OSError: return None
 
 
 def short(t, n): t = " ".join(str(t).split()); return t if len(t) <= n else t[:n - 1] + "…"
@@ -124,7 +140,8 @@ class Agent:
 
     def command(self):
         c = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host",
-             "--permission-prompt-tool", "stdio", "--model", self.s["model"], "--effort", self.s["effort"], "--permission-mode", self.s["mode"], "--allow-dangerously-skip-permissions", "--append-system-prompt-file", RULES]
+             "--permission-prompt-tool", "stdio", "--model", self.s["model"], "--effort", self.s["effort"], "--permission-mode", self.s["mode"], "--allow-dangerously-skip-permissions",
+             "--allowedTools", ",".join(f"mcp__{s}__{t}" for s in ("hand", "plugin_glowhand_hand") for t in ("help", "more")), "--append-system-prompt-file", RULES]
         try: plugged = any(k.startswith("glowhand@") and v for k, v in json.load(open(os.path.join(HOME, ".claude", "settings.json"))).get("enabledPlugins", {}).items())
         except (OSError, ValueError, AttributeError): plugged = False
         if not plugged: c += ["--mcp-config", json.dumps({"mcpServers": {"hand": {"command": hand, "args": ["mcp"]}}})]
@@ -264,7 +281,8 @@ def history(session):
         if o.get("isMeta") or o.get("isSidechain") or o.get("isCompactSummary") or o.get("type") not in ("user", "assistant"): continue
         c = o["message"].get("content")
         t = c if isinstance(c, str) else "\n".join(x["text"] for x in c or [] if x.get("type") == "text")
-        if t.strip() and not t.lstrip().startswith(("<command", "<local-command", "[Request interrupted", "/compact")): said.append((o["type"] == "user", t.strip()))
+        t = t.strip().removeprefix(AGAIN).strip()
+        if t and not t.startswith(("<command", "<local-command", "<system-reminder", "<task-notification", "[Request interrupted", "/compact")): said.append((o["type"] == "user", t))
     return said[-40:]
 
 
@@ -362,9 +380,14 @@ class Pane(Gtk.Window):
     def __init__(self, app):
         super().__init__(title="Right Hand", decorated=False, skip_taskbar_hint=True, skip_pager_hint=True, resizable=True)
         self.app, self.at, self.bubble, self.text, self.asked = app, None, None, "", {}
+        self.put = self.is_at = None   # where it was opened, and where the person has it by now
+        self.connect("configure-event", lambda *_: setattr(self, "is_at", (*self.get_position(), *self.get_size())) if self.get_visible() else None); self.connect("hide", lambda *_: self.remember())
         self.set_keep_above(True); self.stick(); self.set_default_size(420, 620); self.set_type_hint(Gdk.WindowTypeHint.UTILITY); self.set_role("righthand")
         self.get_style_context().add_class("righthand"); self.connect("delete-event", lambda *_: (self.hide(), True)[1])
-        self.connect("key-press-event", lambda _, e: e.keyval == Gdk.KEY_Escape and (self.hide(), True)[1])
+        self.connect("key-press-event", lambda _, e: e.keyval == Gdk.KEY_Escape and (self.hide(), True)[1] or e.keyval in (Gdk.KEY_c, Gdk.KEY_C) and bool(e.state & Gdk.ModifierType.CONTROL_MASK) and self.copy())
+        # without a frame of its own: its edges and corners are taken hold of all the same
+        self.set_border_width(EDGE); self.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.connect("motion-notify-event", self.over_edge); self.connect("button-press-event", lambda _, e: self.edge(e) is not None and e.button == 1 and (self.begin_resize_drag(self.edge(e), 1, int(e.x_root), int(e.y_root), e.time), True)[1])
         whole = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); self.add(whole)
         head = Gtk.Box(spacing=10); head.get_style_context().add_class("head"); grip = Gtk.EventBox(); grip.add(head); whole.pack_start(grip, False, False, 0)
         grip.connect("button-press-event", lambda _, e: e.button == 1 and self.begin_move_drag(e.button, int(e.x_root), int(e.y_root), e.time))
@@ -393,6 +416,37 @@ class Pane(Gtk.Window):
         for c in classes: w.get_style_context().add_class(c)
         return w
 
+    def edge(self, e):
+        if e.window != self.get_window(): return None
+        w, h = self.get_size(); far = 4 * EDGE   # a corner reaches a little further
+        x, y = 0 if e.x < far else 2 if e.x > w - far else 1, 0 if e.y < far else 2 if e.y > h - far else 1
+        if not (e.x < EDGE or e.x >= w - EDGE or e.y < EDGE or e.y >= h - EDGE): return None
+        E = Gdk.WindowEdge
+        return ((E.NORTH_WEST, E.NORTH, E.NORTH_EAST), (E.WEST, None, E.EAST), (E.SOUTH_WEST, E.SOUTH, E.SOUTH_EAST))[y][x]
+
+    def over_edge(self, _w, e):
+        k = self.edge(e); names = {"NORTH_WEST": "nw", "NORTH": "n", "NORTH_EAST": "ne", "WEST": "w", "EAST": "e", "SOUTH_WEST": "sw", "SOUTH": "s", "SOUTH_EAST": "se"}
+        self.get_window().set_cursor(Gdk.Cursor.new_from_name(self.get_display(), names[k.value_nick.upper().replace("-", "_")] + "-resize") if k is not None else None); return False
+
+    def copy(self):
+        """Words chosen in the conversation are copied as well, though the keyboard stays in the box to write in."""
+        if self.write.get_buffer().get_has_selection(): return False
+        def labels(w):
+            if isinstance(w, Gtk.Label): yield w
+            elif isinstance(w, Gtk.Container):
+                for c in w.get_children(): yield from labels(c)
+        for l in labels(self.talk):
+            b = l.get_selection_bounds() if l.get_selectable() else ()
+            if b and (len(b) == 2 or b[0]): a, z = b[-2:]; Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(l.get_text()[a:z], -1); return True
+        return False
+
+    def above(self): return not os.path.exists(BEHIND)
+
+    def lift(self):
+        """It lies over the other windows, until glowhand has to click on something under it: that lets it go behind, and leaves a mark (`let_behind`)."""
+        if self.above(): return
+        os.remove(BEHIND); self.set_keep_above(True)
+
     def draw_light(self, w, c):
         r, g, b = COLOURS[self.app.icon.state]; a = 0.55 + 0.45 * math.sin(self.app.icon.turn) if self.app.icon.state == "works" else 1
         c.set_source_rgba(r, g, b, a); c.arc(11, 11, 6, 0, 7); c.fill()
@@ -406,6 +460,7 @@ class Pane(Gtk.Window):
 
     def send(self):
         b = self.write.get_buffer(); t = b.get_text(b.get_start_iter(), b.get_end_iter(), False).strip()
+        if t: self.end = True
         if t and self.app.say(t): b.set_text("")
 
     def add(self_, w):
@@ -422,7 +477,8 @@ class Pane(Gtk.Window):
     def fill(self, l, text, plain=False):
         if plain: return l.set_text(text)
         m = markup(text)
-        try: Pango.parse_markup(m, -1, "\0"); l.set_markup(m)
+        # Pango does not know links, which a label does
+        try: Pango.parse_markup(re.sub(r"</?a\b[^>]*>", "", m), -1, "\0"); l.set_markup(m)
         except GLib.Error: l.set_text(text)
 
     def piece(self, t):
@@ -452,7 +508,13 @@ class Pane(Gtk.Window):
         self.turn.set_visible(a.agent.busy or a.theirs); self.turn.set_label("Go on" if a.theirs else "Your turn"); self.stop.set_visible(a.agent.busy); self.hint.set_text("" if a.agent.busy or a.theirs else "Enter sends, Shift+Enter begins a new line")
         self.go.set_label("Send")
 
+    def remember(self):
+        """Where the person dragged it, and how large they made it, is where it opens from then on; until then it opens beside its icon."""
+        if self.put and self.is_at and any(abs(a - b) > 4 for a, b in zip(self.put, self.is_at)): self.put = self.is_at; self.app.s["place"] = list(self.is_at); save(self.app.s)
+
     def open(self, x=None, y=None):
+        self.lift()
+        if self.get_visible(): return self.present_with_time(GdkX11.x11_get_server_time(self.get_window()))
         if x is None: x, y = (self.at or (None, None))
         screen = Gdk.Display.get_default(); k = screen.get_primary_monitor() or screen.get_monitor(0); f = k.get_scale_factor()
         # the panel gives the place of the click in the dots of the screen
@@ -460,13 +522,24 @@ class Pane(Gtk.Window):
         area = k.get_workarea(); w, h = self.get_size(); h = min(h, area.height - 16)
         px = area.x + area.width - w - 8 if x is None else max(area.x + 8, min(x // f - w // 2, area.x + area.width - w - 8))
         low = y is None or y // f > area.y + area.height // 2
-        self.resize(w, h); self.move(px, area.y + area.height - h - 8 if low else area.y + 8)
-        self.show(); self.present_with_time(GdkX11.x11_get_server_time(self.get_window())); self.write.grab_focus(); self.end = True; self.down()
+        py = area.y + area.height - h - 8 if low else area.y + 8
+        try: px, py, w, h = (int(n) for n in self.app.s["place"])
+        except (KeyError, TypeError, ValueError): pass
+        else:
+            # just where it was, though a part of it is off the screen; but a screen may be gone or smaller by now, and its head has to be in reach
+            area = screen.get_monitor_at_point(px + w // 2, max(py, 0) + 20).get_workarea(); w, h = min(w, area.width), min(h, area.height)
+            if not (area.x - w + 120 <= px <= area.x + area.width - 120 and area.y <= py <= area.y + area.height - 60):
+                px, py = max(area.x, min(px, area.x + area.width - w)), max(area.y, min(py, area.y + area.height - h))
+        self.put = self.is_at = (px, py, w, h)
+        self.resize(w, h); self.move(px, py)
+        self.show()
+        # the window manager puts a new window wholly on the screen, also one that the person had partly off it
+        self.move(px, py); self.present_with_time(GdkX11.x11_get_server_time(self.get_window())); self.write.grab_focus(); self.end = True; self.down()
 
 
 class App:
     def __init__(self, bus):
-        self.s, self.step, self.theirs, self.after_stop = load(), "", False, None
+        self.s, self.step, self.theirs, self.made = load(), "", False, made(hand)
         self.agent, self.icon = Agent(self.s, self.heard), None
         self.icon = Icon(bus, self.click, lambda x, y: self.menu().popup_at_pointer(None))
         self.pane = Pane(self); self.wait = collections.OrderedDict()
@@ -483,16 +556,19 @@ class App:
         name = next((m[1] for m in MODELS if m[0] == self.s["model"]), self.s["model"])
         return f"{'Your turn' if self.theirs else WORDS[self.icon.state]}  ·  {name}, {self.s['effort']}"
 
-    def state(self, s, says=""): self.icon.put(s, says); self.pane.refresh()
+    def state(self, s, says=""):
+        # it made way while it worked, and has something to say now
+        if s != "works" and s != self.icon.state: self.pane.lift()
+        self.icon.put(s, says); self.pane.refresh()
 
     def click(self, x, y):
-        if self.pane.get_visible() and x is not None: return self.pane.hide()
+        if self.pane.get_visible() and self.pane.above() and x is not None: return self.pane.hide()
         self.pane.open(x, y)
         if self.icon.state in ("done", "failed"): self.state("rests")
 
     def say(self, t):
         self.pane.says(t, mine=True); self.pane.bubble, self.step = None, ""
-        if self.theirs: self.theirs = False; t = "(It is your turn again. While it was mine I may have changed things: look first.)\n" + t
+        if self.theirs: self.theirs = False; t = AGAIN + "\n" + t
         if not self.agent.say(t): return True
         self.state("waits" if self.wait else "works"); return True
 
@@ -524,7 +600,7 @@ class App:
         elif kind in ("over", "failed"):
             self.step = ""; self.forget_questions(); p.bubble = None
             if kind == "failed": p.says(v or "Something went wrong, and no reason was given.", wrong=True)
-            seen = p.get_visible() and p.is_active()
+            seen = p.get_visible() and p.above()
             self.state("failed" if kind == "failed" else "rests" if seen or self.agent.stopped else "done")
             if not seen and not self.agent.stopped: self.news("Something went wrong" if kind == "failed" else "Done", v or p.text)
             return
@@ -552,7 +628,7 @@ class App:
             choices = [("Yes", True, lambda: answer(True, i)), ("No", False, lambda: answer(False))]
             self.pane.card(request, f"May I? {doing(tool, i)}", short(what, 700), choices)
         self.state("waits", "It has a question for you")
-        if not self.pane.is_active(): self.news("Right Hand has a question", self.pane.asked and doing(tool, i) or "")
+        if not (self.pane.get_visible() and self.pane.above()): self.news("Right Hand has a question", self.pane.asked and doing(tool, i) or "")
 
     def news(self, title, text):
         n = Gio.DBusProxy.new_sync(bus, Gio.DBusProxyFlags.NONE, None, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", None)
@@ -563,6 +639,9 @@ class App:
 
     def rest(self):
         if self.agent.p and not self.agent.busy and not self.wait and time.time() - self.agent.last > REST: self.agent.quit()
+        # an update has put another program in the place of this one: it begins anew with that, when nobody is looking and nothing is written
+        b = self.pane.write.get_buffer()
+        if made(hand) != self.made and not self.agent.p and not self.pane.get_visible() and not b.get_char_count(): self.pane.remember(); os.execv(hand, [hand, "righthand", "--quiet"])
         return True
 
     def new(self):
@@ -589,25 +668,32 @@ class App:
             if by_hand(Gtk.get_current_event()): change(mode=k)
             else: self.pane.note("How freely Right Hand may act can only be changed with your own mouse.")
         sub("How freely it acts", [(w, self.s["mode"] == k, lambda k=k: mode(k)) for k, w in MODES]); m.append(Gtk.SeparatorMenuItem())
-        item(m, "What was done lately", self.diary); item(m, "Its instructions…", self.rules)
+        item(m, "What was done on my screen", self.diary); item(m, "Its instructions…", self.rules)
         c = Gtk.CheckMenuItem(label="Start with the computer", active=os.path.exists(START)); c.connect("activate", lambda *_: self.with_computer(not os.path.exists(START))); m.append(c)
         item(m, "Quit", self.quit); m.show_all()
         # not tied to the pane, whose colours it would take over; kept, or it would be gone at once
         self.menu_open = m; return m
 
     def diary(self):
-        out = subprocess.run([hand, "diary"], capture_output=True, text=True).stdout.strip(); self.pane.says(short_lines(out) or "Nothing has been done with the screen yet."); self.pane.open()
+        out = subprocess.run([hand, "diary"], capture_output=True, text=True).stdout.split("\n")
+        # the first line and the notes are for an agent
+        jobs = "\n".join(l for l in out if not l.startswith(("DIARY", "NOTE"))).strip()
+        self.pane.says("These are the jobs that agents did on your screen lately, mine and those of others, such as Claude Code: when, what for, and the steps. It stays on this computer.\n\n" + short_lines(jobs)
+            if jobs else "No agent has done a job on your screen yet. When one has, it stands here: when, what for, and the steps.")
+        self.pane.open()
 
     def rules(self):
         if not os.path.exists(RULES): os.makedirs(CONF, mode=0o700, exist_ok=True); open(RULES, "w").write(FIRST)
-        subprocess.Popen(["xdg-open", RULES], start_new_session=True); self.pane.note("What you change there counts from the next conversation on.")
+        try: Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(RULES).get_uri(), None)
+        except GLib.Error as e: return self.pane.note(f"No program opens it: {e.message}. It is the file {RULES}.")
+        self.pane.note("What you change there counts from the next conversation on.")
 
     def with_computer(self, on):
         try: starts(on)
         except OSError as e: return self.pane.note(f"That could not be changed: {e.strerror}.")
         self.s["start"] = on; save(self.s)
 
-    def quit(self): self.agent.quit(); GLib.timeout_add(300, Gtk.main_quit)
+    def quit(self): self.pane.remember(); self.agent.quit(); GLib.timeout_add(300, Gtk.main_quit)
 
 
 def short_lines(t, n=30): l = t.split("\n"); return "\n".join(l[:n]) + ("\n…" if len(l) > n else "")

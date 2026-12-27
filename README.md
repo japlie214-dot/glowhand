@@ -92,6 +92,7 @@ change a number or write to it on the card while it works.
 - **Your turn** makes it stop where it is, and **Go on** has it look first at what you did. **Stop** ends the job. With the pane closed it works on.
 - It is Claude Code, signed in as you are, with these hands; it needs the command `claude`. It begins with Haiku 5.5 at medium effort. Another model takes the same
   conversation over; a long one (more than 100,000 tokens) is made shorter first. After 15 quiet minutes it leaves the memory, and comes back when you write.
+- The pane opens where you dragged it, and its edges make it larger or smaller. When glowhand has to click on something under it, it goes behind, and comes back when it has something to say.
 - What it should know about you and your computer is in `~/.config/glowhand/righthand.md`, yours to edit (menu: Its instructions).
 
 It needs GTK 3 for Python, which Ubuntu's Xfce has (`python3-gi`, `python3-gi-cairo`). Other agents use glowhand as before, by the two ways below.

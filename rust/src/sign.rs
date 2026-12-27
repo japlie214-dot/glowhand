@@ -436,7 +436,10 @@ impl Signs {
         if let Some((_, c)) = self.corner.filter(|c| c.0 == front) { return c }
         let Ok(g) = k.s.geometry(front) else { return self.corner.map_or(0, |c| c.1) };
         let (w, h) = if self.card.win.is_some() { self.card.size } else { (m.w / 5, m.h / 5) };
-        let over = |x: i32, y: i32| i64::from(((x + w).min(g.x + g.w) - x.max(g.x)).max(0)) * i64::from(((y + h).min(g.y + g.h) - y.max(g.y)).max(0));
+        let on = |x: i32, y: i32, g: &Rect| i64::from(((x + w).min(g.x + g.w) - x.max(g.x)).max(0)) * i64::from(((y + h).min(g.y + g.h) - y.max(g.y)).max(0));
+        // the pane of the assistant is read while the work goes on
+        let pane = k.s.pane().filter(|p| p.0 != front).map(|p| p.1);
+        let over = |x: i32, y: i32| on(x, y, &g) + pane.as_ref().map_or(0, |p| on(x, y, p));
         let (r, b) = (m.x + m.w - w, m.y + m.h - h);
         let at = [(r, b), (m.x, b), (r, m.y), (m.x, m.y)];
         let was = self.corner.map(|c| c.1);

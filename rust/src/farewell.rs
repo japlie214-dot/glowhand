@@ -81,7 +81,13 @@ impl Farewell {
         let area = k.s.workarea();
         let new = self.plate.put(k, format!("{}{tells}{button}", self.work.done.len()), || { let (s, b) = draw(&self.work, self.took, &tells, &button, em)?; at = b; Ok(s) }, |w, h| {
             let gap = em * 3 / 2;
-            ((area.x + area.w).min(monitor.x + monitor.w) - gap - w, (area.y + area.h).min(monitor.y + monitor.h) - gap - h)
+            let (x, y) = ((area.x + area.w).min(monitor.x + monitor.w) - gap - w, (area.y + area.h).min(monitor.y + monitor.h) - gap - h);
+            // the answer that the person waits for stands in the pane: beside it, not over it
+            match k.s.pane().filter(|(_, p)| x < p.x + p.w && p.x < x + w && y < p.y + p.h && p.y < y + h) {
+                Some((_, p)) if p.x - gap - w >= monitor.x => (p.x - gap - w, y),
+                Some((_, p)) if p.x + p.w + gap + w <= monitor.x + monitor.w => (p.x + p.w + gap, y),
+                _ => (x, y),
+            }
         })?;
         if let (true, Some(w)) = (new, self.plate.window()) {
             self.button = at;

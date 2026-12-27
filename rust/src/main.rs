@@ -308,6 +308,13 @@ fn on_target(s: &X, w: u32, px: i32, py: i32) -> R<()> {
             std::thread::sleep(std::time::Duration::from_millis(200));
             on_top = s.window_at(px, py);
         }
+        // the pane of the assistant is glowhand's own, and in the way of its own hands
+        if let Some(top) = on_top.filter(|&t| !in_popup && t != w && s.is_pane(t)) {
+            if turn::theirs() { return Err(turn::fail()) }
+            s.let_behind(top)?;
+            s.raise(w)?;
+            for _ in 0..20 { std::thread::sleep(std::time::Duration::from_millis(50)); on_top = s.window_at(px, py); if on_top != Some(top) { break } }
+        }
         return match on_top {
             Some(top) if !in_popup && top != w => Err(Fail::new("COVERED", format!("another window is on top of {px},{py}; nothing was sent"))
                 .found(format!("on top: {top} ({:?})", s.title(top)))
@@ -378,9 +385,10 @@ fn button(a: &Args) -> R<u8> {
     if a.get("button").is_none() { return Ok(1) }
     // by its name too, as people call it
     if let Some(n) = a.get("button").and_then(|b| ["left", "middle", "right"].iter().position(|n| b.eq_ignore_ascii_case(n))) { return Ok(n as u8 + 1) }
-    match a.num("button")? {
+    let known = "left, middle, right, or 8 back, 9 forward; use `scroll` for the wheel";
+    match a.num("button").map_err(|_| Fail::new("BAD_BUTTON", format!("there is no mouse button {:?}", a.get("button").unwrap_or(""))).next(known))? {
         n @ (1..=3 | 8 | 9) => Ok(n as u8),
-        n => Err(Fail::new("BAD_BUTTON", format!("there is no mouse button {n} to press")).next("1 left, 2 middle, 3 right, 8 back, 9 forward; use `scroll` for the wheel")),
+        n => Err(Fail::new("BAD_BUTTON", format!("there is no mouse button {n} to press")).next(known)),
     }
 }
 

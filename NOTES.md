@@ -89,6 +89,10 @@ Done in 0.29.0:
 - [x] The field that the agent is at (`Look` in `noticed.rs`): it was left out of the look at what the person changed, as if it looked after itself. In 12 of 12 tries
       their words were lost in 0.28.0; in 30 of 30, in a GTK window and a web page, they stay now. `set` asks as well before it writes.
 - [x] Free menus (`free_menu` in `a11y.rs` and `main.rs`): GTK 3 tells of a menu without a window as a nameless top-level "window" in its very place.
+- [x] The pane of Right Hand opens where the person left it, as large as they made it. It lies over everything, so it was in the way of glowhand's own clicks: `on_target` lets it go
+      behind (`let_behind`, and a mark for it, as GTK 3 does not hear of that), and it comes up again when it has something to say or its icon is pressed. The card at the end
+      and the one of the job stand beside it. GTK's own check of markup refuses links, so an answer with a link was shown raw. An update restarts it when nobody is looking.
+- [ ] Right Hand asks for each step on the screen in "Ask me before it changes something" (four times for three lines in Mousepad), also when a step only looks.
 - [ ] Not tried: Right Hand with several monitors, and in a desktop whose panel does not show StatusNotifierItems (Xfce's does).
 
 Done in 0.28.0:

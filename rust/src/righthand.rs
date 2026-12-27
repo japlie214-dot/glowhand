@@ -23,7 +23,7 @@ pub fn command(args: &[String]) -> R<()> {
     std::fs::write(&menu, format!("[Desktop Entry]\nType=Application\nName=Right Hand\nComment=Your assistant on this computer\nExec=\"{path}\" righthand\nIcon=user-available\nCategories=Utility;\nStartupWMClass=righthand\n"))
         .map_err(tasks::unwritten(&menu))?;
     let mut c = Command::new("/usr/bin/python3");
-    c.args(["-I", "-c", WINDOW]).arg(&me).stdin(Stdio::null()).stdout(Stdio::piped());
+    c.args(["-I", "-c", WINDOW]).arg(&me).env("HAND_PANE_BEHIND", crate::glow::dir().join("pane-behind")).stdin(Stdio::null()).stdout(Stdio::piped());
     // why it ended, should it: the only thing it writes there
     let _ = std::fs::create_dir_all(crate::glow::dir());
     match std::fs::File::options().create(true).append(true).open(crate::glow::dir().join("righthand.err")) { Ok(f) => c.stderr(f), Err(_) => c.stderr(Stdio::null()) };

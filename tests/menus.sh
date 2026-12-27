@@ -33,4 +33,6 @@ if command -v mousepad >/dev/null; then
   ok "Mousepad: a menu of its bar is read as before"          '$D tree --id "$m" --compact | grep -q "Open" || { $D tree --id "$m" --compact; false; }'
   $D key --id "$W" --keys escape >/dev/null
 else echo "SKIP  Mousepad is not here"; fi
+W=$($D windows | head -1 | cut -f1); $D click --id "$W" --at 5,5 --button abc > said 2>&1
+ok "a button that is none is told by the names it has"        'grep -q BAD_BUTTON said && grep -q "left, middle, right" said || { cat said; false; }'
 $D end >/dev/null; echo "$pass passed, $fail failed"; [ $fail = 0 ]

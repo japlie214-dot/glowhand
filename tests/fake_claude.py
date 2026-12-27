@@ -27,6 +27,7 @@ def turn(t):
         r = ask("Bash", {"command": "rm old.txt", "description": "Delete old.txt"}); words("Deleted." if r and r["behavior"] == "allow" else "Then I leave it.")
     elif "which" in t:
         r = ask("AskUserQuestion", {"questions": [{"question": "Which Budi?", "options": [{"label": "Budi Santoso", "description": "from work"}, {"label": "Budi Hartono", "description": "from the club"}]}]}); words("You said " + json.dumps(r["updatedInput"]["answers"]) if r else "")
+    elif "table" in t: words("| Bird | Weight |\n|---|---|\n| House sparrow | about 30 g |\n\nThis is *simple*. See https://example.org/a_b?x=1&y=2.")
     elif "slow" in t:
         tool("Bash", {"command": "sleep 60", "description": "Sorting the pictures"})
         while not gone.wait(0.1): pass

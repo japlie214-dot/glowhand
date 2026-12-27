@@ -228,6 +228,8 @@ impl X {
         x(self.c.send_event(false, self.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev), "asking the window manager")?;
         x(self.c.flush(), "asking the window manager")
     }
+    /// To the front, also when it is the one in use already.
+    pub fn raise(&self, w: Window) -> R<()> { self.tell_wm(w, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]) }
     /// The keyboard goes back to this window at once, without waiting to see it there.
     pub fn give_back(&self, w: Window) {
         let _ = self.c.set_input_focus(InputFocus::PARENT, w, x11rb::CURRENT_TIME);
@@ -285,6 +287,14 @@ impl X {
         if v.len() >= 4 { Rect { x: v[0] as i32, y: v[1] as i32, w: v[2] as i32, h: v[3] as i32 } }
         else { let (w, h) = self.screen_size(); Rect { x: 0, y: 0, w, h } }
     }
+    /// The pane of Right Hand, glowhand's own assistant, and where it stands. It lies over everything, so the signs keep clear of it, and it makes way for a click.
+    pub fn pane(&self) -> Option<(Window, Rect)> {
+        self.windows().into_iter().find(|&w| self.is_pane(w)).and_then(|w| Some((w, self.geometry(w).ok()?)))
+    }
+    pub fn is_pane(&self, w: Window) -> bool { self.class(w).split(' ').next() == Some("righthand") && self.c.get_window_attributes(w).ok().and_then(|c| c.reply().ok()).is_some_and(|a| a.map_state == MapState::VIEWABLE) }
+    /// No longer over everything. It lifts itself up again when it has something to say, or when the person asks for it.
+    /// GTK does not hear of it from the window manager, so a mark is left for it.
+    pub fn let_behind(&self, w: Window) -> R<()> { let _ = std::fs::write(crate::glow::dir().join("pane-behind"), ""); self.tell_wm(w, "_NET_WM_STATE", [0, self.atom("_NET_WM_STATE_ABOVE")?, 0, 2, 0]) }
     pub fn minimize(&self, w: Window) -> R<()> { self.tell_wm(w, "WM_CHANGE_STATE", [3, 0, 0, 0, 0]) }
     /// What is on screen where the window is, 4 bytes a pixel, and whether the glow and its signs may be in it; None when it is wholly off screen.
     pub fn image(&self, w: Window) -> R<Option<(Rect, Vec<u8>, bool)>> {
