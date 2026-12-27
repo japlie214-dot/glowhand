@@ -19,6 +19,12 @@ all(){ # $1 what it is: a window with Name, Town, Day (Monday, Wednesday, Friday
   sleep 1; they to "$gift" click; agent fill --id "$W" "Name=Rosie Lind" "Gift=off"; done_
   ok "$1: a box they ticked stays ticked, and the rest is written" '[ $code = 0 ] && says "KEPT \"Gift\"" "\"on\"" "FILLED 1" && [ "$(now Name)" = "Rosie Lind" ] && [[ $(now Gift) == on ]] || { echo "$out"; now Gift; false; }'
   agent fill --id "$W" "Gift=off"; done_; ok "$1: asked for once more, knowing that, it is done" '[ $code = 0 ] && says "FILLED 1" && quiet && [[ $(now Gift) != on ]] || { echo "$out"; false; }'
+  # quicker than the look at the fields after a step, as on a busy computer: that look is taken away here
+  hasty(){ sleep 1.2; rm -f "$XDG_RUNTIME_DIR/glowhand/fields-$W"; }
+  hasty; they to "$gift" click; agent fill --id "$W" "Name=Rosa Lind" "Gift=off"; done_
+  ok "$1: also when they were quicker than the look at it"        '[ $code = 0 ] && says "KEPT \"Gift\"" "FILLED 1" && [[ $(now Gift) == on ]] || { echo "$out"; now Gift; false; }'
+  $D fill --id "$W" "Gift=off" >/dev/null; hasty; they to "$town" click; agent click --id "$W" --match Name; done_
+  ok "$1: a click into a text is not called a change of it"       'quiet'
   sleep 1; agent fill --id "$W" "Name=The garden club of the village by the river" "Town=Tabanan"; sleep 1.2; they to "$town" click key End type " Tengah"; done_
   ok "$1: while it writes one field they change the next"          '[ $code = 0 ] && says "KEPT \"Town\"" "THEY_CHANGED" && [ "$(now Town)" = "Ubud Selatan Tengah" ] && [ "$(now Name)" = "The garden club of the village by the river" ] || { echo "$out"; now Town; now Name; false; }'
   $D fill --id "$W" "Town=Ubud" >/dev/null; sleep 1; agent fill --id "$W" "Town=Gianyar" "Name=The garden club of the village behind the hill"; sleep 3; they to "$town" click key End type " Kota"; done_

@@ -109,10 +109,12 @@ fn hand(window: u32, at: Option<(i32, i32)>) {
     }
 }
 /// The presses in this window since then, and whether they wrote in it.
-pub fn hands(window: u32, since: SystemTime) -> (Vec<(i32, i32)>, bool) {
-    let from = since.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+pub fn hands(window: u32, since: SystemTime) -> (Vec<(i32, i32)>, bool) { hands_until(window, since, SystemTime::now()) }
+pub fn hands_until(window: u32, since: SystemTime, until: SystemTime) -> (Vec<(i32, i32)>, bool) {
+    let ms = |t: SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let (from, to) = (ms(since), ms(until));
     let all = std::fs::read_to_string(dir().join(format!("hands-{window}"))).unwrap_or_default();
-    let of = all.lines().map(|l| l.split(' ').filter_map(|n| n.parse::<i128>().ok()).collect::<Vec<_>>()).filter(|v| v.first().is_some_and(|t| *t >= from as i128)).collect::<Vec<_>>();
+    let of = all.lines().map(|l| l.split(' ').filter_map(|n| n.parse::<i128>().ok()).collect::<Vec<_>>()).filter(|v| v.first().is_some_and(|t| *t >= from as i128 && *t <= to as i128)).collect::<Vec<_>>();
     (of.iter().filter(|v| v.len() == 3).map(|v| (v[1] as i32, v[2] as i32)).collect(), of.iter().any(|v| v.len() == 1))
 }
 

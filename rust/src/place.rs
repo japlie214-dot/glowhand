@@ -61,7 +61,7 @@ pub fn keep(w: u32) {
     let me = std::process::id().to_string();
     let Ok(exe) = std::env::current_exe() else { return };
     if !noted { forget(); if std::fs::write(dir().join(WANTED), format!("{w} {me}")).is_err() { return } }
-    crate::noticed::wanted(&me);
+    crate::noticed::wanted(w, &me);
     let null = std::process::Stdio::null;
     let _ = std::process::Command::new(exe).args(["__place", &w.to_string(), &me, if noted { "noted" } else { "" }]).stdin(null()).stdout(null()).stderr(null()).process_group(0).spawn();
 }

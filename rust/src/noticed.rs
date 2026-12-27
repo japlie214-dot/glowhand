@@ -17,7 +17,7 @@ fn file(w: u32) -> std::path::PathBuf { dir().join(format!("fields-{w}")) }
 fn number(t: impl Hash) -> u64 { let mut h = std::collections::hash_map::DefaultHasher::new(); t.hash(&mut h); h.finish() }
 
 /// A field that a hand can change: which one, its name, what it holds, and whether the cursor is in it.
-struct Field { key: u64, name: String, holds: String, used: bool, ticks: bool, rect: (i32, i32, i32, i32) }
+struct Field { key: u64, name: String, holds: String, used: bool, ticks: bool, text: bool, rect: (i32, i32, i32, i32) }
 /// What a field holds, in a word: on or off, a number, its text. None where the app does not say.
 pub fn holds(ax: &A11y, n: &Node) -> Option<String> {
     let t = match kind_of(&n.role)? {
@@ -41,7 +41,7 @@ fn fields(s: &X, w: u32) -> Vec<Field> {
             let one = (n.role.clone(), n.name.trim().trim_end_matches(':').to_string());
             let nth = met.iter().filter(|m| **m == one).count();
             met.push(one.clone());
-            Some(Field { key: number((&one, nth)), name: one.1, holds, used: ax.has_state(n.obj, a11y::FOCUSED), ticks: matches!(kind_of(&n.role), Some("check" | "toggle" | "radio")), rect: n.rect })
+            Some(Field { key: number((&one, nth)), name: one.1, holds, used: ax.has_state(n.obj, a11y::FOCUSED), ticks: matches!(kind_of(&n.role), Some("check" | "toggle" | "radio")), text: kind_of(&n.role) == Some("input"), rect: n.rect })
         }).collect()
     })
 }
@@ -79,7 +79,10 @@ fn add(now: Vec<Field>, w: u32, since: std::time::SystemTime, was: impl Fn(&Fiel
 }
 
 /// Fields that are out of sight for now, as an offer lies over the page: `key number since` in each line. They are looked at again when they are back.
+/// In the place of a key: the person pressed something that was covered before the fields could be looked at, so it is not known which.
+const UNKNOWN: u64 = 0;
 fn covered(w: u32) -> std::path::PathBuf { dir().join(format!("fields-{w}-covered")) }
+fn at(ms: u128) -> std::time::SystemTime { std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms as u64) }
 fn millis(t: std::time::SystemTime) -> u128 { t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) }
 /// These were there with these values; those that are not among the fields of now are kept. What has come back is compared, by what the person did meanwhile:
 /// another page may have a field of the same name.
@@ -89,11 +92,11 @@ fn back(s: &X, w: u32, now: &[Field], gone: Vec<(u64, u64)>, since: std::time::S
     for (k, v) in gone { if !all.iter().any(|a| a.0 == k) { all.push((k, v, millis(since))) } }
     if all.is_empty() { return }
     let late = millis(std::time::SystemTime::now()).saturating_sub(COVERED_MS);
-    let (here, away): (Vec<_>, Vec<_>) = all.into_iter().filter(|a| a.2 > late).partition(|a| now.iter().any(|f| f.key == a.0));
+    let (here, away): (Vec<_>, Vec<_>) = all.into_iter().filter(|a| a.2 > late).partition(|a| if a.0 == UNKNOWN { let h = turn::hands(w, at(a.2)); now.iter().any(|f| by_hand(f, &h)) } else { now.iter().any(|f| f.key == a.0) });
     if let Some(first) = here.iter().map(|a| a.2).min() {
-        let first = std::time::UNIX_EPOCH + std::time::Duration::from_millis(first as u64);
+        let first = at(first);
         let hands = turn::hands(w, first);
-        let theirs: Vec<Field> = fields(s, w).into_iter().filter(|f| here.iter().any(|a| a.0 == f.key && a.1 != number(&f.holds)) && whose(f, None, &hands) == Whose::Theirs).collect();
+        let theirs: Vec<Field> = fields(s, w).into_iter().filter(|f| here.iter().any(|a| if a.0 == UNKNOWN { by_hand(f, &turn::hands(w, at(a.2))) } else { a.0 == f.key && a.1 != number(&f.holds) && whose(f, None, &hands) == Whose::Theirs })).collect();
         add(theirs, w, first, |_| Some(None));
     }
     let text = away.iter().map(|a| format!("{} {} {}\n", a.0, a.1, a.2)).collect::<String>();
@@ -105,10 +108,18 @@ pub fn begin(s: &X, w: u32) {
     if crate::place::is_busy() || crate::screen::private() { return }
     WINDOW.store(w, Ordering::Relaxed);
     still(s, w);
+    let left = std::fs::read_to_string(dir().join(WANTED)).is_ok_and(|t| t.split(' ').next() == Some(&w.to_string())).then(|| std::fs::metadata(dir().join(WANTED)).and_then(|m| m.modified()).ok()).flatten();
     let _ = std::fs::remove_file(dir().join(WANTED));
     let (was, since) = (std::fs::read_to_string(file(w)), std::fs::metadata(file(w)).and_then(|m| m.modified()));
     let _ = std::fs::remove_file(file(w));
-    let (Ok(was), Ok(since)) = (was, since) else { if covered(w).exists() { back(s, w, &fields(s, w), vec![], std::time::SystemTime::now()) } return };
+    let (Ok(was), Ok(since)) = (was, since) else {
+        let hasty = left.filter(|t| turn::used_since(w, *t));
+        if hasty.is_none() && !covered(w).exists() { return }
+        let now = fields(s, w);
+        back(s, w, &now, vec![], std::time::SystemTime::now());
+        if let Some(since) = hasty { unseen(now, w, since) }
+        return
+    };
     if !turn::used_since(w, since) && !covered(w).exists() { return }
     let was: std::collections::HashMap<u64, u64> = was.lines().filter_map(|l| { let (a, b) = l.split_once(' ')?; Some((a.parse().ok()?, b.parse().ok()?)) }).collect();
     let now = fields(s, w);
@@ -116,8 +127,22 @@ pub fn begin(s: &X, w: u32) {
     if turn::used_since(w, since) { add(now, w, since, |f| was.get(&f.key).is_some_and(|v| *v != number(&f.holds)).then_some(None)); }
 }
 
+/// They were quicker than the look at the fields after the last step, as on a busy computer: what these held before is not known, but where their hand was is.
+fn unseen(now: Vec<Field>, w: u32, since: std::time::SystemTime) {
+    let hands = turn::hands(w, since);
+    let theirs: Vec<Field> = now.into_iter().filter(|f| by_hand(f, &hands)).collect();
+    if theirs.is_empty() && !hands.0.is_empty() {
+        let old = std::fs::read_to_string(covered(w)).unwrap_or_default();
+        let _ = crate::tasks::write_private(&covered(w), &format!("{old}{UNKNOWN} 0 {}\n", millis(since)));
+    }
+    add(theirs, w, since, |_| Some(None));
+}
+/// A press ticks a box or turns a number; in a text it only sets the cursor, so there letters are needed as well.
+fn by_hand(f: &Field, hands: &(Vec<(i32, i32)>, bool)) -> bool { whose(f, None, hands) == Whose::Theirs && (hands.1 || !f.text) }
+
 /// Which fields there are and what they hold, as this command begins to wait for the person. The one it writes in looks after itself.
-pub struct Look(X, u32, Vec<Field>, std::time::SystemTime);
+/// The look itself takes a moment: the last is when it was done.
+pub struct Look(X, u32, Vec<Field>, std::time::SystemTime, std::time::SystemTime);
 pub fn look() -> Option<Look> {
     let w = WINDOW.load(Ordering::Relaxed);
     if w == 0 { return None }
@@ -126,15 +151,17 @@ pub fn look() -> Option<Look> {
     let s = X::open().ok()?;
     let own = WRITING.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let all = fields(&s, w).into_iter().filter(|f| if own.is_empty() { !f.used } else { plain(&f.name) != own }).collect();
-    Some(Look(s, w, all, since))
+    Some(Look(s, w, all, since, std::time::SystemTime::now()))
 }
 /// And when they are done.
 pub fn compare(l: Option<Look>) {
-    let Some(Look(s, w, was, since)) = l else { return };
+    let Some(Look(s, w, was, since, looked)) = l else { return };
     if was.is_empty() || !s.windows().contains(&w) { return }
     let now = fields(&s, w);
     back(&s, w, &now, was.iter().filter(|b| !now.iter().any(|f| f.key == b.key)).map(|b| (b.key, number(&b.holds))).collect(), since);
-    add(now, w, since, |f| was.iter().find(|b| b.key == f.key && b.holds != f.holds).map(|b| Some(b.rect)));
+    // what they did before it was looked at stands in both looks: there it is their hand that tells
+    let early = turn::hands_until(w, since, looked);
+    add(now, w, since, |f| was.iter().find(|b| b.key == f.key && (b.holds != f.holds || by_hand(f, &early))).map(|b| Some(b.rect)));
 }
 
 /// Their fields that the agent has heard of, but was not yet stopped at: a step that failed for another reason is often sent again as it was.
@@ -191,10 +218,10 @@ fn note() {
 }
 
 /// After a step: the fields as the agent leaves them. `id` is the step.
-pub fn wanted(id: &str) { let _ = std::fs::write(dir().join(WANTED), id); }
+pub fn wanted(w: u32, id: &str) { let _ = std::fs::write(dir().join(WANTED), format!("{w} {id}")); }
 /// In the helper.
 pub fn keep(s: &X, w: u32, id: &str) {
-    let wanted = || std::fs::read_to_string(dir().join(WANTED)).is_ok_and(|t| t == id);
+    let wanted = || std::fs::read_to_string(dir().join(WANTED)).is_ok_and(|t| t == format!("{w} {id}"));
     let Ok(since) = std::fs::metadata(dir().join(WANTED)).and_then(|m| m.modified()) else { return };
     let text = fields(s, w).iter().map(|f| format!("{} {}\n", f.key, number(&f.holds))).collect::<String>();
     if text.is_empty() || turn::used_since(w, since) || !wanted() { return }
