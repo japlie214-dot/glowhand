@@ -2577,6 +2577,7 @@ fn dispatch(a: &Args) -> R<()> {
         noticed::forget();
         diary::ended();
         diary::keep(&sign::Work { now: String::new(), ..sign::Work::read() }, "");
+        film::last_look();
         glow::drop_hold(); glow::stamp("until", glow::LINGER)?;
         let _ = std::fs::write(glow::dir().join("ended"), "");
         // the desk as it was: what they worked in themselves meanwhile is in front again

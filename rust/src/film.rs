@@ -40,6 +40,15 @@ impl Apart { pub fn new() -> Apart { set_apart(); Apart } }
 impl Drop for Apart { fn drop(&mut self) { show_again() } }
 pub fn set_apart() { if glow::dir().is_dir() || glow::held() { let _ = std::fs::write(dir().join("apart"), b""); } }
 pub fn show_again() { let _ = std::fs::remove_file(dir().join("apart")); }
+/// The job is over: before the windows go back to how they were, what was done last gets its picture. The recorder looks only now and then, and the last
+/// letters may have come after that.
+pub fn last_look() {
+    if !glow::held() || !file().exists() || crate::turn::theirs() || glow::stopped() { return }
+    let f = dir().join("look");
+    let _ = std::fs::write(&f, b"");
+    for _ in 0..70 { if !f.exists() { return } sleep(10); }
+    let _ = std::fs::remove_file(&f);
+}
 /// Not for ever, as a command may end without a word.
 fn apart() -> bool { std::fs::metadata(dir().join("apart")).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 60)) }
 
@@ -201,7 +210,8 @@ pub fn watch(m: Rect) -> R<()> {
         // their own turn is theirs
         if state != "agent" { was.clear(); looked = Instant::now() - Duration::from_secs(60); continue }
         if let Some(p) = s.pointer_at().filter(|p| at != Some(*p)) { at = Some(p); r.put(b'P', &[(p.0 as i16).to_le_bytes(), (p.1 as i16).to_le_bytes()].concat()); }
-        if Instant::now() < next { continue }
+        let last = dir().join("look").exists();
+        if Instant::now() < next && !last { continue }
         tell(r, &mut told, b'D', if dir().join("idle").exists() { String::new() } else { read("doing") });
         tell(r, &mut told, b'W', read("work"));
         tell(r, &mut told, b'R', read("frame"));
@@ -226,6 +236,7 @@ pub fn watch(m: Rect) -> R<()> {
         if let Some(f) = changed(screen, &mut was, m.w, m.h) { tell(r, &mut told, b'L', all); r.put(b'F', &f); unseen = apart }
         // the page may stand still by the time it may be seen again: then there is no other picture to say it with
         else if unseen && !apart { tell(r, &mut told, b'L', all); r.put(b'N', b""); unseen = false }
+        if last { let _ = std::fs::remove_file(dir().join("look")); }
         // it takes a tenth of the time at most; on a computer so busy that this means seconds, the film goes before that
         next = began + (began.elapsed() * 10).clamp(Duration::from_millis(100), Duration::from_millis(800));
     }
@@ -732,6 +743,13 @@ fn picture(out: &Path) -> R<usize> {
     if steps.is_empty() { steps.push(("The last thing seen".into(), 0.0, end)) }
     // a page that loads shows little: of each step the moment with the most to see is taken, or the later one of two alike. The last step shows how it ended
     let mut best: Vec<(f64, u32)> = steps.iter().map(|s| (s.1.max(s.2 - 0.05), 0)).collect();
+    // it is over when another window comes to the front, not already with its command: what is seen is written down up to a second later
+    if let (Some(s), Some(b)) = (steps.last(), best.last_mut()) {
+        let front = |d: &[u8]| windows(d).into_iter().find(|v| v[0] == 2);
+        let all: Vec<(f64, Option<Vec<i32>>)> = k.of(b'L').map(|(t, d)| (f64::from(t) / 1000.0, front(d))).collect();
+        let was = all.iter().rfind(|l| l.0 <= b.0).map(|l| l.1.clone());
+        b.0 = all.iter().find(|l| l.0 > b.0 && was.as_ref().is_some_and(|w| *w != l.1)).map_or(end, |l| l.0 - 0.001).max(s.2 - 0.05);
+    }
     let mut look = Stage::new(&k);
     let seen: Vec<f64> = k.of(b'F').map(|f| f64::from(f.0) / 1000.0).collect();
     for (i, t) in seen.iter().enumerate() {
