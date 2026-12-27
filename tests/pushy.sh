@@ -4,8 +4,9 @@
 . "$(dirname "$(readlink -f "$0")")/lib.sh"
 own_browser || { echo "SKIP  the pushy shop (no Chromium-based browser is installed)"; echo "0 passed, 0 failed"; exit 0; }
 port=$((20000 + RANDOM % 20000)); long="lavender and thyme and sage in small pots for the club"
-for at in ${AT:-0.6 1.4 2.2 3 4.5 6}; do
-  rm -f arrived; port=$((port+1)); /usr/bin/python3 "$here/shop.py" $port arrived $at & shop=$!
+# "3:1.5": it jumps in after 3 s, and the page then hangs for 1.5 s, as on a busy computer
+for at in ${AT:-0.6 1.4 2.2 3 4.5 6 2.6:1.5 3.4:1.5 4.2:1.5}; do
+  rm -f arrived; port=$((port+1)); /usr/bin/python3 "$here/shop.py" $port arrived ${at%:*} $([[ $at == *:* ]] && echo ${at#*:}) & shop=$!
   until curl -s -o /dev/null "http://127.0.0.1:$port/none"; do sleep 0.1; done
   $D browser "http://127.0.0.1:$port/" >/dev/null 2>&1; W=$($D find --title Bluebird --timeout 30); $D wait --id "$W" --text "Contact name" --timeout 20 >/dev/null; $D begin >/dev/null
   $D fill --id "$W" "Contact name=Rosa Lind" "Item=$long" "Note for the driver=by the side gate and not at the front door" > out 2>&1; code=$?; sleep 1; out=$(cat out)

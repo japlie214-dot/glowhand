@@ -1841,6 +1841,8 @@ fn point_out_field(n: &a11y::Node) { follow::point_out(&Rect { x: n.rect.0, y: n
 
 /// A letter of so many characters is still written before the eyes of whoever looks on; a longer one is pasted.
 const LETTER: usize = 900;
+/// So long, in milliseconds, letters may be on their way to a field on a busy computer before what comes after them is sent.
+const LATE: u128 = 5000;
 
 /// Types into this field for as long as it keeps the cursor: a press of the person's or the app itself can take it to another
 /// one, which may be for a password. An app that does not say where the cursor is now gets all of it, as before.
@@ -1869,27 +1871,38 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
     let presses = |i: usize| text.chars().nth(i).is_some_and(|c| c == ' ' || c == '\n' || c == '\t');
     // some fields write it in their own way, or tell nothing: they are not waited for a second time
     let echoes = std::cell::Cell::new(true);
-    // one that has shown its letters is only slow when they are late, as on a busy computer: it gets more time, and is given up after two misses
-    let (shown, misses) = (std::cell::Cell::new(false), std::cell::Cell::new(0));
+    // what stood before the cursor when that was last known. While it stands there unchanged nothing has arrived since, and the letters are late or went elsewhere
+    let stood = std::cell::RefCell::new(quietly(|| ax.before_caret(n, 40)));
     let check = |done: usize| -> R<()> {
         if done > 0 && done < total && echoes.get() && presses(done) && !presses(done - 1) && moved_to.borrow().is_none() && !turn::theirs() {
             // the last letters have to stand in the field before that is sent. Asked where the cursor is, a browser may still give the old answer when a window
             // in the page has taken it already; a letter that has arrived is certain
-            let last: String = text.chars().take(done).skip(done.saturating_sub(3)).filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+            let tail = |till: usize| text.chars().take(till).skip(till.saturating_sub(3)).filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+            let last = tail(done);
             let start = std::time::Instant::now();
-            let here = || quietly(|| ax.before_caret(n, 8)).is_some_and(|t| t.to_lowercase().split_whitespace().last().is_some_and(|t| t.ends_with(&last) || last.ends_with(t)));
-            let mut there = here();
-            while !there && start.elapsed().as_millis() < if shown.get() { 2500 } else { 500 } { sleep(15); there = here(); }
-            if there { (shown.set(true), misses.set(0)); }
-            if !there {
-                misses.set(misses.get() + 1);
-                (next.set(start), echoes.set(shown.get() && misses.get() < 2));
-                // a field behind a window of the page is not a part of the page any more, and still says that it has the cursor
+            let ends = |t: &str| t.to_lowercase().split_whitespace().last().is_some_and(|t| t.ends_with(&last) || last.ends_with(t));
+            // a field behind a window of the page is not a part of the page any more, and still says that it has the cursor
+            let covered = || -> R<()> {
                 if let Ok((other, nodes)) = access(s, w) {
                     if let Some(d) = aim::in_the_way(&other, &nodes) {
                         if let Some(o) = nodes.iter().rfind(|o| other.has_state(o.obj, a11y::FOCUSED)) { if (o.rect, &o.role) != (n.rect, &n.role) { return Err(left(done, o, false).found(d)) } }
                     }
                 }
+                Ok(())
+            };
+            let mut looks = [500, 1200, 2500, LATE].into_iter().peekable();
+            loop {
+                let now = quietly(|| ax.before_caret(n, 40));
+                if now.as_deref().is_some_and(ends) { break *stood.borrow_mut() = now }
+                if start.elapsed().as_millis() >= *looks.peek().unwrap_or(&LATE) {
+                    covered()?;
+                    looks.next();
+                    // nothing at all has arrived in a field that can be read, or not all of it: a page that is busy may be about to open a window over it, and
+                    // the next key is a space
+                    let late = now.as_ref().is_some_and(|t| Some(t) == stood.borrow().as_ref() || (1..done.min(40)).any(|k| { let part = tail(done - k); part.chars().count() == 3 && t.to_lowercase().ends_with(&part) }));
+                    if !late || looks.peek().is_none() { (next.set(start), echoes.set(false)); break }
+                }
+                sleep(15);
             }
         }
         if done > 0 && turn::theirs() { return match &*moved_to.borrow() { Some((ax, n)) => resume(s, w, Some((ax, n)), done, text), None => resume(s, w, Some((ax, n)), done, text) } }
