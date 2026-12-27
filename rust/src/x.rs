@@ -280,15 +280,18 @@ impl X {
         else { let (w, h) = self.screen_size(); Rect { x: 0, y: 0, w, h } }
     }
     pub fn minimize(&self, w: Window) -> R<()> { self.tell_wm(w, "WM_CHANGE_STATE", [3, 0, 0, 0, 0]) }
-    /// What is on screen where the window is, 4 bytes a pixel; None when it is wholly off screen.
-    pub fn image(&self, w: Window) -> R<Option<(Rect, Vec<u8>)>> {
+    /// What is on screen where the window is, 4 bytes a pixel, and whether the glow and its signs may be in it; None when it is wholly off screen.
+    pub fn image(&self, w: Window) -> R<Option<(Rect, Vec<u8>, bool)>> {
         let g = self.geometry(w)?;
         let (sw, sh) = self.screen_size();
         let (px, py) = (g.x.max(0), g.y.max(0));
         let (wd, h) = ((g.x + g.w).min(sw) - px, (g.y + g.h).min(sh) - py);
         if wd <= 0 || h <= 0 { return Ok(None) }
+        let area = Rect { x: px, y: py, w: wd, h };
+        // the screen itself is painted a little later than the windows, and has the signs of glowhand where they were until then
+        if let Some(pic) = self.without_glow(&area, true) { return Ok(Some((area, pic, false))) }
         let img = x(x(self.c.get_image(ImageFormat::Z_PIXMAP, self.root, px as i16, py as i16, wd as u16, h as u16, !0), "watching the window")?.reply(), "watching the window")?;
-        Ok((img.data.len() >= wd as usize * h as usize * 4).then(|| (Rect { x: px, y: py, w: wd, h }, img.data)))
+        Ok((img.data.len() >= wd as usize * h as usize * 4).then_some((area, img.data, true)))
     }
     /// Where the shown windows of this title are.
     pub fn windows_titled(&self, title: &str) -> Vec<Rect> {
@@ -698,13 +701,17 @@ impl X {
         Some((pixmap, area.x - g.x, area.y - g.y))
     }
     /// This part of the screen put together from the windows' own pictures, which a compositor keeps, without those of the glow: it need not go away for
-    /// it. None when that cannot be done faithfully; shadows are the one thing that is missing.
-    fn without_glow(&self, a: &Rect) -> Option<image::RgbImage> {
-        use x11rb::protocol::{composite::ConnectionExt as _, shape::{self, ConnectionExt as _}};
+    /// it. None when that cannot be done faithfully; shadows are the one thing that is missing. `always`: also when no sign of the glow is there.
+    fn without_glow(&self, a: &Rect, always: bool) -> Option<Vec<u8>> {
         if self.owner(self.atom(&format!("_NET_WM_CM_S{}", self.screen)).ok()?) == 0 { return None }
+        // a window that comes, goes or changes its size meanwhile spoils it: then once more
+        (0..3).find_map(|n| { if n > 0 { sleep(15) } self.put_together(a, always) })?.ok()
+    }
+    /// Four bytes a dot, as the screen gives them. Err when there is no need for it.
+    fn put_together(&self, a: &Rect, always: bool) -> Option<Result<Vec<u8>, ()>> {
+        use x11rb::protocol::{composite::ConnectionExt as _, shape::{self, ConnectionExt as _}};
         self.c.composite_query_version(0, 4).ok()?.reply().ok()?;
-        let faint = self.atom("_NET_WM_WINDOW_OPACITY").ok()?;
-        let mut stack: Vec<(Window, Rect, bool, Vec<Rect>)> = vec![];
+        let mut stack: Vec<(Window, Rect, bool, u32, Vec<Rect>)> = vec![];
         let mut lit = false;
         // from the top down, until one covers it all
         for w in self.c.query_tree(self.root).ok()?.reply().ok()?.children.into_iter().rev() {
@@ -714,36 +721,42 @@ impl X {
             let r = Rect { x: i32::from(g.x), y: i32::from(g.y), w: i32::from(g.width), h: i32::from(g.height) };
             if r.x >= a.x + a.w || a.x >= r.x + r.w || r.y >= a.y + a.h || a.y >= r.y + r.h { continue }
             if self.title(w) == crate::glow::TITLE { lit = true; continue }
-            if g.border_width != 0 || !matches!(g.depth, 24 | 32) || self.prop_bytes(w, faint).iter().any(|b| *b != 255) { return None }
+            if g.border_width != 0 || !matches!(g.depth, 24 | 32) { return None }
+            // a window may be faint as a whole, such as one that is being moved
+            let strong = self.prop32(w, "_NET_WM_WINDOW_OPACITY").first().map_or(255, |o| *o >> 24);
             let parts: Vec<Rect> = self.c.shape_get_rectangles(w, shape::SK::BOUNDING).ok()?.reply().ok()?.rectangles.iter().map(|p| Rect { x: r.x + i32::from(p.x), y: r.y + i32::from(p.y), w: i32::from(p.width), h: i32::from(p.height) }).collect();
-            let all = g.depth == 24 && parts.iter().any(|p| p.x <= a.x && p.y <= a.y && p.x + p.w >= a.x + a.w && p.y + p.h >= a.y + a.h);
-            stack.push((w, r, g.depth == 32, parts));
+            let all = g.depth == 24 && strong == 255 && parts.iter().any(|p| p.x <= a.x && p.y <= a.y && p.x + p.w >= a.x + a.w && p.y + p.h >= a.y + a.h);
+            stack.push((w, r, g.depth == 32, strong, parts));
             if all { break }
         }
-        if !lit { return None }
-        let mut out = image::RgbImage::new(a.w as u32, a.h as u32);
-        for (w, r, clear, parts) in stack.into_iter().rev() {
+        if !lit && !always { return Some(Err(())) }
+        let mut out: Vec<u8> = vec![];
+        for (w, r, clear, strong, parts) in stack.into_iter().rev() {
             let pixmap = self.c.generate_id().ok()?;
             self.c.composite_name_window_pixmap(w, pixmap).ok()?.check().ok()?;
             let part = Rect { x: r.x.max(a.x), y: r.y.max(a.y), w: (r.x + r.w).min(a.x + a.w) - r.x.max(a.x), h: (r.y + r.h).min(a.y + a.h) - r.y.max(a.y) };
             let img = self.c.get_image(ImageFormat::Z_PIXMAP, pixmap, (part.x - r.x) as i16, (part.y - r.y) as i16, part.w as u16, part.h as u16, !0).ok().and_then(|c| c.reply().ok());
             let _ = self.c.free_pixmap(pixmap);
             let img = img?;
-            let dots: &mut [u8] = &mut out;
+            // the lowest one mostly covers all of it, and is taken as it is
+            if out.is_empty() {
+                if !clear && strong == 255 && part.w == a.w && part.h == a.h && parts.iter().any(|p| p.x <= a.x && p.y <= a.y && p.x + p.w >= a.x + a.w && p.y + p.h >= a.y + a.h) { out = img.data; continue }
+                out = vec![0; a.w as usize * a.h as usize * 4];
+            }
             for p in parts {
                 let (x0, x1, y0, y1) = (p.x.max(part.x), (p.x + p.w).min(part.x + part.w), p.y.max(part.y), (p.y + p.h).min(part.y + part.h));
                 for y in y0..y1 {
-                    let (from, to) = ((((y - part.y) * part.w + x0 - part.x) * 4) as usize, (((y - a.y) * a.w + x0 - a.x) * 3) as usize);
+                    let (from, to) = ((((y - part.y) * part.w + x0 - part.x) * 4) as usize, (((y - a.y) * a.w + x0 - a.x) * 4) as usize);
                     let many = (x1 - x0).max(0) as usize;
-                    for (s, d) in img.data[from..from + many * 4].chunks_exact(4).zip(dots[to..to + many * 3].chunks_exact_mut(3)) {
+                    for (s, d) in img.data[from..from + many * 4].chunks_exact(4).zip(out[to..to + many * 4].chunks_exact_mut(4)) {
                         // what is see-through lets as much of what is below come through
-                        let through = if clear { 255 - u32::from(s[3]) } else { 0 };
-                        for (d, s) in d.iter_mut().zip([s[2], s[1], s[0]]) { *d = (u32::from(s) + u32::from(*d) * through / 255).min(255) as u8 }
+                        let through = 255 - if clear { u32::from(s[3]) * strong / 255 } else { strong };
+                        for (d, s) in d.iter_mut().zip([s[0], s[1], s[2]]) { *d = (u32::from(s) * strong / 255 + u32::from(*d) * through / 255).min(255) as u8 }
                     }
                 }
             }
         }
-        Some(out)
+        (out.len() == a.w as usize * a.h as usize * 4).then_some(Ok(out))
     }
     /// The screen as it is there, at full size, without the glow.
     pub fn picture(&self, area: Rect, own: Option<(u32, i32, i32)>) -> R<(Rect, image::RgbImage)> {
@@ -755,7 +768,8 @@ impl X {
                 .found(format!("window {}, screen {sw}x{sh}", area.text()))
                 .next("`move` or `tile` it onto the screen, or `workspace` to where it is"));
         }
-        if own.is_none() { if let Some(pic) = self.without_glow(&a) { return Ok((a, pic)) } }
+        let rgb = |four: &[u8]| { let mut rgb = Vec::with_capacity(a.w as usize * a.h as usize * 3); for p in four.chunks_exact(4) { rgb.extend_from_slice(&[p[2], p[1], p[0]]) } image::RgbImage::from_raw(a.w as u32, a.h as u32, rgb) };
+        if own.is_none() { if let Some(pic) = self.without_glow(&a, !crate::glow::gone()).and_then(|d| rgb(&d)) { return Ok((a, pic)) } }
         let grab = |from: u32, px: i32, py: i32| self.c.get_image(ImageFormat::Z_PIXMAP, from, px as i16, py as i16, a.w as u16, a.h as u16, !0).ok().and_then(|c| c.reply().ok());
         let kept = own.and_then(|(pixmap, dx, dy)| { let i = grab(pixmap, dx + a.x - area.x, dy + a.y - area.y); let _ = self.c.free_pixmap(pixmap); i });
         let img = match kept {
@@ -766,9 +780,7 @@ impl X {
                 x(x(self.c.get_image(ImageFormat::Z_PIXMAP, self.root, a.x as i16, a.y as i16, a.w as u16, a.h as u16, !0), "capturing the screen")?.reply(), "capturing the screen")?
             }
         };
-        let mut rgb = Vec::with_capacity(a.w as usize * a.h as usize * 3);
-        for p in img.data.chunks_exact(4) { rgb.extend_from_slice(&[p[2], p[1], p[0]]) }
-        let pic = image::RgbImage::from_raw(a.w as u32, a.h as u32, rgb).ok_or_else(|| Fail::new("UNSUPPORTED_DEPTH", "the screen is not in 24/32-bit colour")
+        let pic = rgb(&img.data).ok_or_else(|| Fail::new("UNSUPPORTED_DEPTH", "the screen is not in 24/32-bit colour")
             .found(format!("image depth {}", img.depth)).next("ask the user to set 24-bit colour in display settings"))?;
         Ok((a, pic))
     }

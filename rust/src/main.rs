@@ -2093,8 +2093,8 @@ struct Look { area: x::Rect, glow: Vec<x::Rect>, grey: Vec<u8> }
 const STEP: i32 = 4;
 
 fn look(s: &X, w: u32) -> Option<Look> {
-    let (area, image) = s.image(w).ok()??;
-    let glow = s.windows_titled(glow::TITLE);
+    let (area, image, signs) = s.image(w).ok()??;
+    let glow = if signs { s.windows_titled(glow::TITLE) } else { vec![] };
     let row = area.w as usize * 4;
     let grey = (0..area.h).step_by(STEP as usize).flat_map(|y| {
         let line = &image[y as usize * row..][..row];
@@ -2177,8 +2177,8 @@ fn is_read() -> bool {
 }
 
 /// The box round all that differs between two pictures of a window; None when nothing does.
-fn differs(a: &Option<(Rect, Vec<u8>)>, b: &Option<(Rect, Vec<u8>)>) -> Option<Rect> {
-    let (Some((at, a)), Some((to, b))) = (a, b) else { return a.as_ref().or(b.as_ref()).map(|p| p.0) };
+fn differs(a: &Option<(Rect, Vec<u8>, bool)>, b: &Option<(Rect, Vec<u8>, bool)>) -> Option<Rect> {
+    let (Some((at, a, _)), Some((to, b, _))) = (a, b) else { return a.as_ref().or(b.as_ref()).map(|p| p.0) };
     if at.text() != to.text() || a.len() != b.len() { return Some(*to) }
     let row = at.w as usize * 4;
     let mut found: Option<(usize, usize, usize, usize)> = None;
