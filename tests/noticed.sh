@@ -27,8 +27,19 @@ all(){ # $1 what it is: a window with Name, Town, Day (Monday, Wednesday, Friday
   ok "$1: a click into a text is not called a change of it"       'quiet'
   sleep 1; agent fill --id "$W" "Name=The garden club of the village by the river" "Town=Tabanan"; sleep 1.2; they to "$town" click key End type " Tengah"; done_
   ok "$1: while it writes one field they change the next"          '[ $code = 0 ] && says "KEPT \"Town\"" "THEY_CHANGED" && [ "$(now Town)" = "Ubud Selatan Tengah" ] && [ "$(now Name)" = "The garden club of the village by the river" ] || { echo "$out"; now Town; now Name; false; }'
-  $D fill --id "$W" "Town=Ubud" >/dev/null; sleep 1; agent fill --id "$W" "Town=Gianyar" "Name=The garden club of the village behind the hill"; sleep 3; they to "$town" click key End type " Kota"; done_
+  $D fill --id "$W" "Town=Ubud" >/dev/null; sleep 1; agent fill --id "$W" "Town=Gianyar" "Name=The garden club of the village behind the hill"; for _ in $(seq 40); do [ "$(now Town)" = Gianyar ] && break; sleep 0.1; done; sleep 0.7; they to "$town" click key End type " Kota"; done_
   ok "$1: or the one it has written already"                       '[ $code = 0 ] && says "KEPT \"Town\"" && [ "$(now Town)" = "Gianyar Kota" ] || { echo "$out"; now Town; false; }'
+  # their click into the next field may end the step: whichever way it goes, what they wrote is told, by that step or by the next
+  $D fill --id "$W" "Town=Ubud" >/dev/null; sleep 1.2; agent fill --id "$W" "Name=The garden club of the village behind the hill" "Town=Gianyar"; sleep 1.5; they to "$town" click key End type " Utara"; done_; one=$out
+  [[ $one == *"KEPT \"Town\""* ]] || { sleep 1; agent fill --id "$W" "Name=Rosa Lind" "Town=Gianyar"; done_; one+=$out; }
+  ok "$1: also when their click cuts the step short"               '[[ $one == *"KEPT \"Town\""* ]] && [[ $(now Town) == *Utara ]] || { echo "$one"; now Town; false; }'
+  # they write in the very field that it is about to fill in: before its first letter, and as that comes. What it held before may be gone by then, their words are not
+  for when in 0.2 0.7 1.3; do
+    $D fill --id "$W" "Town=Ubud" >/dev/null; $D fill --id "$W" "Town=Ubud" "Gift=off" >/dev/null; sleep 1.2; agent fill --id "$W" "Town=Gianyar"; sleep $when; they to "$town" click key End type " Utara"; done_
+    ok "$1: they write where it is about to write ($when s)"       '[[ $(now Town) == *\ Utara && $out == *Town* && $out != *FILLED* ]] || { echo "$out"; now Town; false; }'
+  done
+  $D fill --id "$W" "Town=Ubud" >/dev/null; $D fill --id "$W" "Town=Ubud" >/dev/null; sleep 1.2
+  agent fill --id "$W" "Gift=on"; sleep 0.3; they to "$gift" click wait 0.5 click; done_; ok "$1: a box they come back to is as they left it, or told" '[[ $(now Gift) != on && $out == *Gift* || $(now Gift) == on ]] || { echo "$out"; now Gift; false; }'
   sleep 1; they to $((${town%,*}+300)),40; agent click --id "$W" --match Name; done_; ok "$1: they only moved the mouse: nothing is told" 'quiet'
   for v in A B C D; do "$D" fill --id "$W" "Name=$v" "Town=$v$v"; "$D" type --id "$W" --text x; "$D" key --id "$W" --keys End; done > out 2>&1; they nudge 5; "$D" click --id "$W" --match Town >> out 2>&1; out=$(cat out)
   ok "$1: what the agent changed itself is never called theirs"    'quiet'

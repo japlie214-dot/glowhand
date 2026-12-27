@@ -1746,6 +1746,11 @@ fn set(s: &X, w: u32, a: &Args) -> R<()> {
     }
     glow::acquire()?;
     follow::show(s, w, &ax, &n)?;
+    if let Some(t) = noticed::theirs(&n.name).filter(|t| t != value) {
+        noticed::kept(&[&n.name]);
+        return Err(Fail::new(fill::THEIRS, format!("the person has just set {:?} to {:?} themselves; {:?} was not written", brief::name(&n.name, 60), brief::text(&t, 40, None), brief::text(value, 40, None)))
+            .next("go on with theirs, and mention it at the end; the same command once more writes over it"))
+    }
     let done = if text_field { ax.set_text(&n, value) } else {
         let v: f64 = value.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or(()).map_err(|_| Fail::new("NOT_A_NUMBER", format!("{:?} takes a number, got {value:?}", n.name)))?;
         ax.set_number(&n, v)

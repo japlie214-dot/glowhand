@@ -152,9 +152,9 @@ fn unseen(now: Vec<Field>, w: u32, since: std::time::SystemTime) {
 /// A press ticks a box or turns a number; in a text it only sets the cursor, so there letters are needed as well.
 fn by_hand(f: &Field, hands: &(Vec<(i32, i32)>, bool)) -> bool { whose(f, None, hands) == Whose::Theirs && (hands.1 || !f.text) }
 
-/// Which fields there are and what they hold, as this command begins to wait for the person. The one it writes in looks after itself.
-/// The look itself takes a moment: the last is when it was done.
-pub struct Look(X, u32, Vec<Field>, std::time::SystemTime, std::time::SystemTime);
+/// Which fields there are and what they hold, as this command begins to wait for the person, and whether it is the one that the agent is at: letters of its own
+/// may still arrive there, so only what the person wrote in it counts. The look itself takes a moment: the last is when it was done.
+pub struct Look(X, u32, Vec<(Field, bool)>, std::time::SystemTime, std::time::SystemTime);
 pub fn look() -> Option<Look> {
     let w = WINDOW.load(Ordering::Relaxed);
     if w == 0 { return None }
@@ -162,7 +162,7 @@ pub fn look() -> Option<Look> {
     let since = std::time::SystemTime::now() - std::time::Duration::from_millis(1500);
     let s = X::open().ok()?;
     let own = WRITING.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let all = fields(&s, w).into_iter().filter(|f| if own.is_empty() { !f.used } else { plain(&f.name) != own }).collect();
+    let all = fields(&s, w).into_iter().map(|f| { let at = if own.is_empty() { f.used } else { plain(&f.name) == own }; (f, at) }).collect();
     Some(Look(s, w, all, since, std::time::SystemTime::now()))
 }
 /// And when they are done.
@@ -170,10 +170,11 @@ pub fn compare(l: Option<Look>) {
     let Some(Look(s, w, was, since, looked)) = l else { return };
     if was.is_empty() || !s.windows().contains(&w) { return }
     let now = fields(&s, w);
-    back(&s, w, &now, was.iter().filter(|b| !now.iter().any(|f| f.key == b.key)).map(|b| (b.key, number(&b.holds))).collect(), since);
+    back(&s, w, &now, was.iter().filter(|(b, own)| !own && !now.iter().any(|f| f.key == b.key)).map(|(b, _)| (b.key, number(&b.holds))).collect(), since);
     // what they did before it was looked at stands in both looks: there it is their hand that tells
     let early = turn::hands_until(w, since, looked);
-    add(now, w, since, |f| was.iter().find(|b| b.key == f.key && (b.holds != f.holds || by_hand(f, &early))).map(|b| Some(b.rect)));
+    let all = turn::hands(w, since);
+    add(now, w, since, |f| was.iter().find(|(b, own)| b.key == f.key && (b.holds != f.holds && (!own || by_hand(f, &all)) || by_hand(f, &early))).map(|(b, _)| Some(b.rect)));
 }
 
 /// Their fields that the agent has heard of, but was not yet stopped at: a step that failed for another reason is often sent again as it was.

@@ -65,7 +65,7 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
     Ok(())
 }
 
-const THEIRS: &str = "KEPT_THEIRS";
+pub const THEIRS: &str = "KEPT_THEIRS";
 pub const ELSEWHERE: &str = "ELSEWHERE";
 /// While this waited for the person they may have changed the very field it was about to write in.
 fn mine(name: &str, value: &str) -> R<()> {
@@ -235,6 +235,8 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
             let (px, py) = (x.to_string(), y.to_string());
             let point = [("x", px.as_str()), ("y", py.as_str())];
             let to: &[(&str, &str)] = if seen { &point } else { &by };
+            // the person may be here just now: what they do is waited for, and may be in this very field
+            if glow::acquire().is_ok() { mine(name, value)? }
             match kind_of(&role).unwrap_or("") {
                 "check" | "toggle" | "radio" => {
                     let want = match value.trim().to_lowercase().as_str() { "on" | "yes" | "true" | "1" => "on", "off" | "no" | "false" | "0" => "off", _ => return Err(Fail::new("BAD_FIELD", format!("{name:?} is a {role}: it takes on or off, not {value:?}"))) };
@@ -269,7 +271,9 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
                     match typed(s, w, to, value, &by) {
                         Ok(()) if ax.field_text(n.obj).is_some_and(|t| t == value) => {}
                         // the person has the mouse, the keyboard or another window: it is not ours to go on
-                        Err(e) if matches!(e.code, "POINTER_MOVED" | "FIELD_CHANGED" | "FIELD_CHANGED_MIDSEND" | "FOCUS_LOST_MIDSEND" | "KEYBOARD_CHANGED_MIDSEND" | "PASSWORD_FIELD") => return Err(e),
+                        Err(e) if matches!(e.code, "POINTER_MOVED" | "FIELD_CHANGED" | "FIELD_CHANGED_MIDSEND" | "FOCUS_LOST_MIDSEND" | "KEYBOARD_CHANGED_MIDSEND" | "PASSWORD_FIELD") || e.code == THEIRS => return Err(e),
+                        // a part of ours stands in what they wrote: that is said, not only that theirs was kept
+                        Err(e) if e.code == "INTERRUPTED_MIDSEND" && mine(name, value).is_err() => return Err(e),
                         _ => go(&command("set", w, &[&by[..], &[("value", value)]].concat()))?,
                     }
                 }

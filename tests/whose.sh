@@ -41,8 +41,6 @@ if own_browser; then
   again; rm -f "$XDG_RUNTIME_DIR/glowhand/fields-$W"; they to "$q" click type 36; agent fill --id "$W" "Name=Rosa Lind of the garden club" "Amount=24"; done_; offer "right after a step"
   again
   agent fill --id "$W" "Name=Rosa Lind of the garden club, who has ordered here for many years" "Amount=24"; sleep 2.2; they to "$q" click type 36; done_; offer "within a step"
-  # the click into the next field comes as the agent is about to write, and ends its step
-  again; agent fill --id "$W" "Name=Rosa Lind of the garden club, who has ordered here for years" "Amount=24"; sleep 1.6; they to "$q" click type 36; done_; offer "as a step is cut short"
   $D close --id "$W" >/dev/null 2>&1
 else echo "SKIP  the pages (no Chromium-based browser is installed)"; fi
 $D end >/dev/null

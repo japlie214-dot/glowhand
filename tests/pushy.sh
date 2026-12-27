@@ -11,7 +11,7 @@ for at in ${AT:-0.6 1.4 2.2 3 4.5 6 2.6:1.5 3.4:1.5 4.2:1.5 3:8}; do
   $D browser "http://127.0.0.1:$port/" >/dev/null 2>&1; W=$($D find --title Bluebird --timeout 30); $D wait --id "$W" --text "Contact name" --timeout 20 >/dev/null; $D begin >/dev/null
   $D fill --id "$W" "Contact name=Rosa Lind" "Item=$long" "Note for the driver=by the side gate and not at the front door" > out 2>&1; code=$?; sleep 1; out=$(cat out)
   ok "it jumps in after $at s: nothing is pressed that nobody asked for"  '[ ! -s arrived ] || { cat arrived; echo "$out"; false; }'
-  ok "after $at s: what is said to be written is there, or it says what is in the way" '[ $code = 0 ] || [[ $out == *"Ten per cent off"* || $out == *"did not all arrive"* ]] || { echo "$out"; false; }'
+  ok "after $at s: what is said to be written is there, or it says what is in the way" '[ $code = 0 ] || [[ $out == *"Ten per cent off"* || ( $at == *:* && $out == *"did not all arrive"* ) ]] || { echo "$out"; false; }'
   [ "${at#*:}" = 8 ] && $D wait --id "$W" --text "No thanks" --timeout 15 >/dev/null
   # what an agent does next: the window is sent away, and the form is filled in once more
   $D click --id "$W" --match "No thanks" >/dev/null 2>&1; $D fill --id "$W" "Contact name=Rosa Lind" "Item=$long" "Note for the driver=by the side gate and not at the front door" > out 2>&1
