@@ -1890,6 +1890,7 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
     let echoes = std::cell::Cell::new(true);
     // what stood before the cursor when that was last known. While it stands there unchanged nothing has arrived since, and the letters are late or went elsewhere
     let stood = std::cell::RefCell::new(quietly(|| ax.before_caret(n, 40)));
+    let first = stood.borrow().clone();
     let check = |done: usize| -> R<()> {
         if done > 0 && done < total && echoes.get() && presses(done) && !presses(done - 1) && moved_to.borrow().is_none() && !turn::theirs() {
             // the last letters have to stand in the field before that is sent. Asked where the cursor is, a browser may still give the old answer when a window
@@ -1908,16 +1909,29 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
                 Ok(())
             };
             let mut looks = [500, 1200, 2500, LATE].into_iter().peekable();
+            let mut ping = None;
+            // the first letters only, as they are
+            let part_of_it = |t: &str| first.as_ref().is_some_and(|f| (0..done).any(|k| {
+                let whole: Vec<char> = f.chars().chain(text.chars().take(k)).collect();
+                t.chars().eq(whole[whole.len().saturating_sub(40)..].iter().copied())
+            }));
             loop {
                 let now = quietly(|| ax.before_caret(n, 40));
                 if now.as_deref().is_some_and(ends) { break *stood.borrow_mut() = now }
                 if start.elapsed().as_millis() >= *looks.peek().unwrap_or(&LATE) {
+                    let ping = ping.get_or_insert_with(|| s.ping(w));
                     covered()?;
                     looks.next();
                     // nothing at all has arrived in a field that can be read, or not all of it: a page that is busy may be about to open a window over it, and
                     // the next key is a space
-                    let late = now.as_ref().is_some_and(|t| Some(t) == stood.borrow().as_ref() || (1..done.min(40)).any(|k| { let part = tail(done - k); part.chars().count() == 3 && t.to_lowercase().ends_with(&part) }));
-                    if !late || looks.peek().is_none() { (next.set(start), echoes.set(false)); break }
+                    let late = ping.as_mut().is_some_and(|p| p.silent()) || now.as_ref().is_some_and(|t| Some(t) == stood.borrow().as_ref() || part_of_it(t) || (1..done.min(40)).any(|k| { let part = tail(done - k); part.chars().count() == 3 && t.to_lowercase().ends_with(&part) }));
+                    if !late { (next.set(start), echoes.set(false)); break }
+                    // where the letters went is not known, and the next key presses whatever has the focus when the app wakes up
+                    if looks.peek().is_none() {
+                        return Err(Fail::new("TEXT_NOT_ARRIVED", format!("the letters did not all arrive within {} s, so typing stopped before the next space", LATE / 1000))
+                            .found(format!("{} {:?} does not show them: the app hangs, or something else takes the keys", kind_of(&n.role).unwrap_or(&n.role), brief::name(&n.name, 60)))
+                            .next(format!("`wait --id {w}` until the app answers, look with `shot --id {w}`, then write the field once more")))
+                    }
                 }
                 sleep(15);
             }
