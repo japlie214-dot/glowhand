@@ -141,6 +141,12 @@ impl X {
         let all = self.c.randr_get_monitors(self.root, true).ok()?.reply().ok()?.monitors;
         all.iter().map(|m| Rect { x: m.x.into(), y: m.y.into(), w: m.width.into(), h: m.height.into() }).find(|m| m.has(px, py))
     }
+    /// The window of the desktop itself in which this one stands: its frame, or itself where it has none.
+    pub fn top_of(&self, w: Window) -> Window {
+        let mut at = w;
+        for _ in 0..8 { match self.c.query_tree(at).ok().and_then(|c| c.reply().ok()) { Some(t) if t.parent != self.root && t.parent != 0 => at = t.parent, _ => break } }
+        at
+    }
     /// The windows from the lowest to the one on top.
     pub fn stacked(&self) -> Vec<Window> { self.prop32(self.root, "_NET_CLIENT_LIST_STACKING") }
     /// What a program calls this window among its own, where it says so.

@@ -285,10 +285,14 @@ fn ask(s: &X, who: &str, text: &str, all: (&[Choice], bool), near: Option<Rect>,
     if glow::locked_screen() { return Err(Fail::new("SCREEN_LOCKED", "the screen is locked, so nobody would see the question; nothing was sent").next("ask in the chat, and wait for their answer")) }
     if glow::stopped() { return Err(glow::stopped_fail()) }
     crate::held::watch_stop();
+    while_asking("The agent waits for your answer", || put(s, who, &text, all, near, seconds, if all.0.is_empty() { Kind::YesNo } else { Kind::Choose }))
+}
+/// While the agent waits for something it has asked for: what the person does then is their answer, and not yet their turn.
+pub fn while_asking<T>(says: &str, f: impl FnOnce() -> R<T>) -> R<T> {
     let was = glow::said();
-    glow::doing("The agent waits for your answer");
+    glow::doing(says);
     let _ = std::fs::write(glow::dir().join(ASKING), std::process::id().to_string());
-    let r = put(s, who, &text, all, near, seconds, if all.0.is_empty() { Kind::YesNo } else { Kind::Choose });
+    let r = f();
     let _ = std::fs::remove_file(glow::dir().join(ASKING));
     glow::doing(&was);
     r

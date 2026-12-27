@@ -50,6 +50,9 @@ change a number or write to it on the card while it works.
   Only your own mouse and keyboard can answer, not a program. It waits 2 minutes, or 5 when you have not touched them for a while.
   Esc closes it, and no answer means no. What comes through a remote
   desktop counts as a program's, so answer in the chat then.
+- **It can show you where**: circles, boxes and arrows on your live screen, with a few words and a number for each step (`hand draw --id ID --mark
+  "Export=First this" --mark "Send=Then this"`). You click right through them, they move along with the window and the page, and each goes when you
+  have pressed it; Esc takes all away.
 - Typing stops when the text cursor goes to another field on the way, because you clicked or the app moved it, so that nothing
   ends up in the wrong place. The parts of a date, which go on by themselves, are filled as usual.
 - Screenshots have the boxes for passwords and card numbers blacked out, also when a password is shown, wherever the app

@@ -26,6 +26,7 @@ mod page;
 mod demo;
 mod diary;
 mod draft;
+mod draw;
 mod record;
 mod noticed;
 mod place;
@@ -103,6 +104,11 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   ask     --text \"QUESTION\" --choice \"LABEL (Recommended)=WHAT IT MEANS\" --choice \"LABEL=...\" [--many]   two to four answers to choose from,
                                        and a last row for a short one of their own: ANSWER A \"LABEL\", or ANSWER in their own words: \"...\".
                                        --many: boxes to tick, for several answers
+  draw    --id ID --mark \"Control=NOTE\" [--mark ...] [--shape circle|box|arrow] [--wait] [--timeout S]   circles, boxes and arrows on the
+                                       live screen, numbered when there are several, to show the person where to press; also --mark x,y,w,h=NOTE
+                                       or x,y=NOTE. Each goes when it is pressed, all with Esc or after S seconds (120). --wait: until all are
+                                       pressed (DONE, or NOT_DONE and what is left)
+  draw    --clear                      take them away
   click|key ... --ask \"QUESTION\"        the same beside what is to be pressed, which is then pressed only after a yes
   sound                                which apps play sound now
   sound   --record SECONDS [--app A | --id ID] [--timeout S] [--out F.wav]
@@ -161,7 +167,7 @@ A window may be given as --title TEXT instead of --id: part of its title, or its
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("begin", &["job"]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
-    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("film", &["out", "wide"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
+    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("film", &["out", "wide"]), ("draw", &["id", "title", "mark", "shape", "timeout", "wait", "clear"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct", "match"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
@@ -170,7 +176,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("b
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
 
 /// Options that stand alone, without a value.
-const FLAGS: &[&str] = &["many", "double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check", "wide", "numbered"];
+const FLAGS: &[&str] = &["many", "wait", "clear", "double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check", "wide", "numbered"];
 
 /// The line that was probably meant when words stand without an option: all of them as one text, under the option such words
 /// are for. Only a line that is accepted is given, so it is tried here first.
@@ -2609,6 +2615,7 @@ fn dispatch(a: &Args) -> R<()> {
             println!("YES the person agreed, to this one thing");
             return Ok(());
         }
+        "draw" => return drawing(a),
         "film" => return film::save(a.get("out"), a.get("wide").is_none()),
         "sound" => {
             if a.get("record").is_none() {
@@ -2770,6 +2777,37 @@ fn new_shot() -> String {
         if old && f.file_name().to_string_lossy().starts_with("shot-") { let _ = std::fs::remove_file(f.path()); }
     }
     dir.join(format!("shot-{}.png", std::process::id())).display().to_string()
+}
+
+/// `draw`: shapes on the live screen, for the person to follow.
+fn drawing(a: &Args) -> R<()> {
+    if a.get("clear").is_some() {
+        println!("{}", if draw::clear() { "CLEARED the drawing is gone" } else { "NOTHING_DRAWN there was no drawing" });
+        return Ok(());
+    }
+    let s = X::open()?;
+    let shape = a.get("shape").map(draw::Shape::read).transpose()?;
+    let seconds = if a.get("timeout").is_some() { a.num("timeout")?.clamp(3, draw::LONGEST as i32) as u64 } else { draw::STAYS };
+    let w = if a.get("id").is_some() || a.get("title").is_some() { target(&s, a)? } else { 0 };
+    let mut items = vec![];
+    for spec in a.get("mark").unwrap_or_default().split('\u{1f}').filter(|m| !m.is_empty()) {
+        items.push(match mark::parse(if spec.contains('=') { spec.into() } else { format!("{spec}=") }.as_str()) {
+            Ok(mark::Asked::At(m)) => { let at = (m.area.x + m.area.w / 2, m.area.y + m.area.h / 2); draw::Item::new(if w != 0 { w } else { s.window_at(at.0, at.1).unwrap_or(0) }, m.area, "", &m.label, shape) }
+            Ok(mark::Asked::Control(name, note)) => {
+                if w == 0 { return Err(Fail::new("NO_TARGET", "a control is found by its name in one window; nothing was drawn").next("add --id or --title")) }
+                let found = draw::whereabouts(&s, w, &name, None)?;
+                let [r] = found[..] else {
+                    return Err(Fail::new("CONTROL_NOT_FOUND", format!("{} controls in sight are named {name:?}; nothing was drawn", found.len())).next(format!("take the name from `hand tree --id {w} --compact`, or give the place as x,y,width,height; what is further down comes into sight with `hand scroll --id {w} --to`")));
+                };
+                draw::Item::new(w, r, &name, &note, shape)
+            }
+            Err(e) => return Err(e.next("use --mark \"Control name=note\" with --id, --mark x,y,width,height=note, or --mark x,y=note")),
+        });
+    }
+    let clear_of = (w, if w != 0 { draw::others(&s, w) } else { vec![] });
+    if shape.is_none() { if let Ok(g) = s.geometry(w) { items = items.into_iter().map(|i| i.among(&clear_of.1, (g.x, g.y))).collect() } }
+    println!("{}", draw::show(&s, &items, &clear_of, seconds, a.get("wait").is_some())?);
+    Ok(())
 }
 
 /// The marks asked for, with controls looked up by name.
@@ -3201,6 +3239,7 @@ fn main() {
         Some("browser") => { acting = true; visit::browser(&v[1..]) }
         Some("__reap") => { mcp::reap(v.get(1).map(String::as_str)); return }
         Some("__glow") => glow::run(),
+        Some("__draw") => draw::run(),
         Some("__view") => view::run(v.get(1).map_or("", String::as_str), std::path::Path::new(v.get(2).map_or("", String::as_str))),
         Some("__a11y") => a11y::keep_listening(),
         Some("__tell") => { let n: Vec<i32> = v[1..].iter().filter_map(|v| v.parse().ok()).collect(); if let [x, y, w, h] = n[..] { said::write(Rect { x, y, w, h }) } else { Ok(()) } }
@@ -3217,8 +3256,8 @@ fn main() {
             let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0) + a.get("record").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0).min(3600);
             let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let extra = if a.cmd == "ask" || a.get("ask").is_some() { 700 } else { extra };
-            unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "ask" || a.get("ask").is_some() { 700 } else { 300 })) };
-            acting = !matches!(a.cmd.as_str(), "doctor" | "demo" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound" | "film");
+            unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "ask" || a.cmd == "draw" || a.get("ask").is_some() { 700 } else { 300 })) };
+            acting = !matches!(a.cmd.as_str(), "doctor" | "demo" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound" | "film" | "draw");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); } else if let Some(c) = looking(&a).filter(|_| glow::held()) { glow::doing(&c); }
             // an address stays unseen on the film until something else is done; what only looks or waits leaves it there

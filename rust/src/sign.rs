@@ -44,6 +44,32 @@ impl Sheet {
             if tx >= 0 && ty >= 0 && tx < self.w && ty < self.h { let o = ((ty * self.w + tx) * 4) as usize; self.px[o..o + 4].copy_from_slice(&t.px[i..i + 4]); }
         } }
     }
+    /// Strokes of a pen this thick, with smooth edges and round ends. Where they cross, the colour is not doubled.
+    pub fn line(&mut self, lines: &[Vec<(f64, f64)>], thick: f64, c: Colour, a: f64) {
+        let half = thick / 2.0;
+        let mut on = vec![0f32; (self.w * self.h) as usize];
+        for p in lines { for k in 0..p.len().saturating_sub(1).max(1) {
+            let (Some(&a), Some(&b)) = (p.get(k), p.get(k + 1).or(p.get(k))) else { continue };
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let far = dx * dx + dy * dy;
+            for y in (a.1.min(b.1) - half - 1.0).max(0.0) as i32..((a.1.max(b.1) + half + 2.0) as i32).clamp(0, self.h) { for x in (a.0.min(b.0) - half - 1.0).max(0.0) as i32..((a.0.max(b.0) + half + 2.0) as i32).clamp(0, self.w) {
+                let (px, py) = (f64::from(x) + 0.5 - a.0, f64::from(y) + 0.5 - a.1);
+                let t = if far > 0.0 { ((px * dx + py * dy) / far).clamp(0.0, 1.0) } else { 0.0 };
+                let v = (half + 0.5 - (px - t * dx).hypot(py - t * dy)).clamp(0.0, 1.0) as f32;
+                let o = &mut on[(y * self.w + x) as usize]; if v > *o { *o = v }
+            } }
+        } }
+        for y in 0..self.h { for x in 0..self.w { let v = on[(y * self.w + x) as usize]; if v > 0.0 { self.blend(x, y, c, a * f64::from(v)) } } }
+    }
+    /// Another picture on top of this one, see-through where it is.
+    pub fn lay(&mut self, t: &Sheet, x: i32, y: i32) {
+        for row in 0..t.h { for col in 0..t.w {
+            let (tx, ty, i) = (x + col, y + row, ((row * t.w + col) * 4) as usize);
+            if tx < 0 || ty < 0 || tx >= self.w || ty >= self.h { continue }
+            let (o, left) = (((ty * self.w + tx) * 4) as usize, 255 - u32::from(t.px[i + 3]));
+            for n in 0..4 { self.px[o + n] = (u32::from(t.px[i + n]) + u32::from(self.px[o + n]) * left / 255).min(255) as u8 }
+        } }
+    }
     /// The dark ground of a card, all over it.
     pub fn panel(&mut self, em: i32) {
         let (all, round, rim) = (Rect { x: 0, y: 0, w: self.w, h: self.h }, em * 3 / 4, (em / 16).max(1));
