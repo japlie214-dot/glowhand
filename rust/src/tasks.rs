@@ -196,9 +196,9 @@ pub fn refresh() -> R<PathBuf> {
     }
     Ok(to)
 }
-/// Called when a session starts: tasks that are saved run with the program of now. Without any, nothing outside the job is written: this may be a program
+/// Called when a session starts: saved tasks, and Right Hand, run with the program of now. Without any, nothing outside the job is written: this may be a program
 /// that is only being tried.
-pub fn refresh_if_used() { if !all().is_empty() { let _ = refresh(); } }
+pub fn refresh_if_used() { if !all().is_empty() || crate::righthand::used() { let _ = refresh(); } }
 
 fn trash(p: &Path) { if p.exists() { let _ = Command::new("gio").arg("trash").arg(p).stdout(Stdio::null()).stderr(Stdio::null()).status(); } }
 

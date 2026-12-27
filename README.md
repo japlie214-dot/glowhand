@@ -83,6 +83,19 @@ change a number or write to it on the card while it works.
 - After ctrl+c it says what was copied, and after ctrl+s which file was written. So the agent sees the beginning of what it
   copies; what a password manager marks as secret is left out.
 
+## Right Hand: your assistant in the notification area
+`hand righthand` opens it, and from then on it is there when the computer starts, as an icon only (its menu switches that off, and your choice stays).
+
+- **The icon** shows by its shape and colour whether it rests, works, waits for you, is done or got stuck. A click opens or closes a small pane to talk in.
+- **It asks before it changes something.** Only your own mouse can answer: a click that comes from a program, this one included, does nothing. The menu has two
+  freer ways, which only your own mouse can choose too.
+- **Your turn** makes it stop where it is, and **Go on** has it look first at what you did. **Stop** ends the job. With the pane closed it works on.
+- It is Claude Code, signed in as you are, with these hands; it needs the command `claude`. It begins with Haiku 5.5 at medium effort. Another model takes the same
+  conversation over; a long one (more than 100,000 tokens) is made shorter first. After 15 quiet minutes it leaves the memory, and comes back when you write.
+- What it should know about you and your computer is in `~/.config/glowhand/righthand.md`, yours to edit (menu: Its instructions).
+
+It needs GTK 3 for Python, which Ubuntu's Xfce has (`python3-gi`, `python3-gi-cairo`). Other agents use glowhand as before, by the two ways below.
+
 ## Two skills
 - **glowhand**: the agent operates the desktop itself, look-act-check, through the MCP `exec` tool by default.
 - **glowhand-automate**: the agent writes and tests a script that does a repeated task without it

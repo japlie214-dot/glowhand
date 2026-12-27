@@ -91,6 +91,9 @@ Use words they would use, about their job: not "start control session", not the 
 **"What did you do yesterday?"** `hand diary` has every job of the last days: when, the steps, the files, and whether those are still there. Look there first, not
 in the person's history or files. It holds nothing that was typed; `hand diary off` and `forget` are for the person to order.
 
+**Right Hand** (`hand righthand`) is the person's own assistant in the notification area, a Claude Code with these hands. Open it when they ask for it. Its questions and how freely
+it acts are answered with their own mouse only: do not try to press them.
+
 **"Show me what you can do"**: `hand demo` gives you a made-up shop and a small job in it, in which they can reach over without a risk.
 
 **They may take the mouse at any time.** A command under way then waits where it is, and goes on by itself once they have been still for

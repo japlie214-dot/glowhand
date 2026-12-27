@@ -28,6 +28,7 @@ mod diary;
 mod draft;
 mod draw;
 mod record;
+mod righthand;
 mod noticed;
 mod place;
 mod places;
@@ -146,6 +147,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
                                        and text is typed, so that the user can follow; quick leaves that out. HAND_PACE=quick
                                        before a command does so once
   runs | report [--id RUN | --name N]  past runs; an HTML report of one
+  righthand [--quiet]                  the person's own assistant in the notification area; --quiet shows only its icon
   (also: click --mod ctrl+shift --triple, scroll --mod ctrl, key --hold SECONDS, shot --region x,y,w,h)
   click   --id ID (--x N --y N | --match NAME [--role R]) [--button 3] [--double]
           --timeout S waits for the control; --nth N takes the Nth of several alike; --role R alone also works;
@@ -3267,6 +3269,7 @@ fn main() {
         Some("task") => match tasks::command(&v[1..]) { Ok(code) => std::process::exit(code), Err(e) => Err(e) },
         Some("pace") => follow::command(&v[1..]),
         Some("diary") => diary::command(&v[1..]),
+        Some("righthand") => righthand::command(&v[1..]),
         Some("report") => run::report(&v[1..]),
         Some("runs") => run::list(),
         Some("__notify") => { run::notify(&v[1..]); return }
