@@ -1869,6 +1869,8 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
     let presses = |i: usize| text.chars().nth(i).is_some_and(|c| c == ' ' || c == '\n' || c == '\t');
     // some fields write it in their own way, or tell nothing: they are not waited for a second time
     let echoes = std::cell::Cell::new(true);
+    // one that has shown its letters is only slow when they are late, as on a busy computer: it gets more time, and is given up after two misses
+    let (shown, misses) = (std::cell::Cell::new(false), std::cell::Cell::new(0));
     let check = |done: usize| -> R<()> {
         if done > 0 && done < total && echoes.get() && presses(done) && !presses(done - 1) && moved_to.borrow().is_none() && !turn::theirs() {
             // the last letters have to stand in the field before that is sent. Asked where the cursor is, a browser may still give the old answer when a window
@@ -1877,9 +1879,11 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
             let start = std::time::Instant::now();
             let here = || quietly(|| ax.before_caret(n, 8)).is_some_and(|t| t.to_lowercase().split_whitespace().last().is_some_and(|t| t.ends_with(&last) || last.ends_with(t)));
             let mut there = here();
-            while !there && start.elapsed().as_millis() < 500 { sleep(15); there = here(); }
+            while !there && start.elapsed().as_millis() < if shown.get() { 2500 } else { 500 } { sleep(15); there = here(); }
+            if there { (shown.set(true), misses.set(0)); }
             if !there {
-                (next.set(start), echoes.set(false));
+                misses.set(misses.get() + 1);
+                (next.set(start), echoes.set(shown.get() && misses.get() < 2));
                 // a field behind a window of the page is not a part of the page any more, and still says that it has the cursor
                 if let Ok((other, nodes)) = access(s, w) {
                     if let Some(d) = aim::in_the_way(&other, &nodes) {
