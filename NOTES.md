@@ -38,6 +38,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.27.0 | The agent can ask yes or no on the screen, beside what it wants to press (`click --ask`, `hand ask`), and only the person's own mouse can say yes; typing stops when the text cursor goes to another field on the way; paste no longer loses what was copied before on a busy computer |
 | 0.27.1 | A question on the screen can have up to four answers to choose from, one or several, and a last row for a short one of the person's own (`hand ask --choice`, `--many`); its text is larger; it waits 2 minutes, or 5 when they are away |
 | 0.28.0 | Working side by side: the agent gives way when the person takes the mouse or the keyboard, goes on where it was, keeps what they changed, and hears what they write on its card; the card shows the whole job, and at its end keeps a film or a picture of it, only when asked; a diary answers "what did you do yesterday?"; `hand draw` puts circles, boxes and arrows on the live screen to show where to press; `hand demo`; fewer wrong presses when a page shifts, hangs or a window jumps in; the window of a password manager is black in pictures |
+| 0.29.0 | Right Hand: the person's own assistant in the notification area, with a small pane to talk in. What the person writes in the very field that the agent is about to fill in stays (0.28.0 waited, and then wrote over it). Menus that belong to no window (a right click, an icon) are read by their own items; `--button right` works, as glowhand's own advice said it would |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -48,10 +49,6 @@ Ideas:
 - [ ] A window that opens over a page, and hangs it, between the last letter that arrived and the space after it (a few hundredths of a second) still gets that
       space: once in four runs of the suite on a busy computer. Writing the space into the field itself, not as a key, would close that.
 - [ ] `hand draw`: a point given as x,y does not notice a page that is rolled with the keys; and it was not tried with several monitors.
-- [ ] glowhand as an app of its own (the user, 27 Dec 2026): an icon in the notification area that shows whether the agent rests, works, waits for the
-      person or is done; a click opens a small pane to talk in, with what it is doing and a menu, and no figure over the windows. The agent behind it
-      is the person's everyday assistant, and goes on when the pane is closed. This is to be the usual way to use glowhand; agents elsewhere
-      keep the same hands, through MCP and the command line.
 - [ ] Stay with the person (after that, in the pane): after a first draft the agent stays, and hears at the hand-back what they did in the windows of the job.
 - [ ] `hand demo`: its step "Open the demo shop" is marked as not done, though it was.
 - [ ] Recorder on a busy computer: the file manager did not say in time what was double-clicked, and the name was read off the picture ("words.tx!",
@@ -82,6 +79,17 @@ Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.29.0:
+- [x] Right Hand (`righthand.py`, started by `righthand.rs`): a GTK 3 window drawn from Python, as the window of a saved task is, and an icon as a StatusNotifierItem.
+      Behind it runs `claude -p` with JSON in both directions; what it wants to do comes as `can_use_tool` and is answered from the pane. Yes, and how
+      freely it acts, take only presses whose source device is not XTEST. Model, effort, freedom and the size of the conversation go by Claude Code's own commands
+      (`set_model`, `apply_flag_settings`, `set_permission_mode`, `get_context_usage`), tried with 2.1.358: nothing of that is kept or counted here.
+      It starts with the computer from the first opening on (`~/.config/autostart`), and the choice in its menu is kept in `righthand.json`.
+- [x] The field that the agent is at (`Look` in `noticed.rs`): it was left out of the look at what the person changed, as if it looked after itself. In 12 of 12 tries
+      their words were lost in 0.28.0; in 30 of 30, in a GTK window and a web page, they stay now. `set` asks as well before it writes.
+- [x] Free menus (`free_menu` in `a11y.rs` and `main.rs`): GTK 3 tells of a menu without a window as a nameless top-level "window" in its very place.
+- [ ] Not tried: Right Hand with several monitors, and in a desktop whose panel does not show StatusNotifierItems (Xfce's does).
 
 Done in 0.28.0:
 - [x] Turns (`turn.rs`, `noticed.rs`, `said.rs`): the person's own devices are told from the XTEST ones, as for `ask`. At their first touch the command
