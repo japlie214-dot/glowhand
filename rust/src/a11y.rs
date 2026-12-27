@@ -65,6 +65,7 @@ pub struct A11y {
     _lib: std::mem::ManuallyDrop<libloading::Library>,
 }
 
+pub const BUSY: c_int = 3;
 pub const CHECKED: c_int = 4;
 pub const FOCUSED: c_int = 12;
 pub const EDITABLE: c_int = 7;
@@ -610,6 +611,14 @@ impl A11y {
     }
     pub fn number(&self, n: &Node) -> f64 {
         unsafe { let i = (self.value_iface)(n.obj); if i.is_null() { f64::NAN } else { (self.get_value)(i, std::ptr::null_mut()) } }
+    }
+    /// How far along it is, from 0 to 1.
+    pub fn part(&self, n: &Node) -> Option<f64> {
+        unsafe {
+            let i = (self.value_iface)(n.obj); if i.is_null() { return None }
+            let (v, min, max) = ((self.get_value)(i, std::ptr::null_mut()), (self.min_value)(i, std::ptr::null_mut()), (self.max_value)(i, std::ptr::null_mut()));
+            (max > min).then(|| (v - min) / (max - min))
+        }
     }
     pub fn apps(&self) -> Vec<String> {
         unsafe { self.children((self.desktop)(0)).into_iter().map(|a| take((self.name)(a, std::ptr::null_mut()))).collect() }

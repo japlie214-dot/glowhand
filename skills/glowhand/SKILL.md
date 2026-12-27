@@ -29,7 +29,7 @@ Shell variables last one call; the working directory carries over.
 | Click one | `hand click --id ID --match Save` (`--nth 2` = the second of that name; `--index 7` = `#7` of the list; `--role button`) |
 | Fill a form in one call | `hand fill --id ID "Name=Ann" "Subscribe=on" --press "Save"`. `FILLED` counts only what was read back; look at what it calls `NOT_VERIFIED` |
 | Type, paste, press keys | `hand type --id ID --text "..."` (a letter with line breaks too; `--match Name` for what a field shall hold), `hand paste --id ID --file f`, `hand key --id ID --keys "ctrl+s enter"` |
-| Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = window stops changing) |
+| Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = the window stops changing and shows no sign of work, such as a bar halfway or "Loading…"; `SETTLED so far` = such a sign is still there) |
 | See it | `hand shot --id ID` / `hand shot` for the screen (`--pointer` shows where the pointer is) |
 | An app that `tree` cannot read | `hand look --id ID` lists what is on the picture, with numbers; `hand click --id ID --seen 12`, or by name in one go: `--seen "Reset for free"` |
 | Read a web page | `hand page` (the tabs of the shared browser), `hand page https://example.org` (any address, out of sight) |

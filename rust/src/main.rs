@@ -684,7 +684,7 @@ fn compact(s: &X, w: u32, a: &Args, ax: &A11y, nodes: &[a11y::Node], want: Optio
         // forget windows that have closed
         let open = s.windows();
         for f in std::fs::read_dir(glow::dir()).into_iter().flatten().flatten() {
-            let id = f.file_name().to_str().and_then(|n| n.strip_prefix("tree-").or_else(|| n.strip_prefix("idx-"))).and_then(|n| n.parse::<u32>().ok());
+            let id = f.file_name().to_str().and_then(|n| n.strip_prefix("tree-").or_else(|| n.strip_prefix("idx-")).or_else(|| n.strip_prefix("lasting-"))).and_then(|n| n.parse::<u32>().ok());
             if id.map(|id| !open.contains(&id) && !s.is_popup(id)).unwrap_or(false) { let _ = std::fs::remove_file(f.path()); }
         }
     }
@@ -2272,6 +2272,25 @@ fn count_repeats(a: &Args, w: u32, worked: bool) {
     }
 }
 
+/// What a window at rest shows of work that goes on, in whatever language: a part that calls itself busy, a bar that is neither
+/// empty nor full, or one short text that ends in dots and is nothing to press. The sign, and what to wait for.
+fn at_work(s: &X, w: u32) -> Option<(String, Option<String>)> {
+    let (ax, nodes) = access(s, w).ok()?;
+    let shown = |n: &&a11y::Node| n.rect.2 > 1 && n.rect.3 > 1 && ax.has_state(n.obj, a11y::SHOWING);
+    let at = |n: &a11y::Node| format!("{},{}", n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2);
+    if let Some((n, p)) = nodes.iter().filter(|n| n.role == "progress bar").filter(shown).find_map(|n| ax.part(n).filter(|p| (0.001..0.999).contains(p)).map(|p| (n, p))) {
+        return Some((format!("a bar at {} stands at {:.0} %", at(n), p * 100.0), None));
+    }
+    if let Some(n) = nodes.iter().filter(shown).find(|n| ax.has_state(n.obj, a11y::BUSY)) {
+        return Some((format!("{} at {} says that it is busy", if n.name.trim().is_empty() { format!("a {}", n.role) } else { format!("{:?}", brief::name(&n.name, 40)) }, at(n)), None));
+    }
+    let mut dots: Vec<&a11y::Node> = nodes.iter().filter(|n| { let t = n.name.trim(); (t.ends_with('…') || t.ends_with("...")) && (4..=40).contains(&t.chars().count()) }).filter(shown).collect();
+    if dots.iter().any(|n| kind_of(&n.role).is_some()) { return None }
+    dots.dedup_by(|a, b| a.name.trim() == b.name.trim());
+    if let [n] = dots[..] { return Some((format!("{:?} stands at {}", n.name.trim(), at(n)), Some(n.name.trim().to_string()))) }
+    None
+}
+
 fn wait(s: &X, w: u32, a: &Args) -> R<()> {
     let limit = if a.get("timeout").is_some() { a.num("timeout")?.clamp(1, 300) as u64 } else { 10 };
     let start = std::time::Instant::now();
@@ -2296,6 +2315,8 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
     if let Some(ax) = &watcher { quietly(|| ax.watch(s.pid(w))); }
     let mut seen = 0;
     let (mut same, mut changed, mut asks) = (0, false, true);
+    // where it moved lately; and a sign of work that outlived a wait is part of this window, and not waited for again
+    let (mut moved, lasting) = (Vec::<(std::time::Instant, Rect)>::new(), glow::dir().join(format!("lasting-{w}")));
     while start.elapsed().as_secs() < limit {
         if let Some(t) = text.as_ref().or(gone.as_ref()) {
             let here = match access(s, w) {
@@ -2315,7 +2336,9 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
             let events = watcher.as_ref().map(|ax| quietly(|| ax.events())).unwrap_or(0);
             // A text cursor that blinks is a window at rest, also one that fades in and out: compared with the last picture that
             // was really another one, dot by dot, as a cursor is thin and a faint change is one as well.
-            if events == seen && differs(&still, &now).is_none_or(|r| is_caret(&r)) { same += 1 } else { same = 0; changed = true; still = now; seen = events }
+            let other = differs(&still, &now);
+            if let Some(r) = other { moved.push((std::time::Instant::now(), r)) }
+            if events == seen && other.is_none_or(|r| is_caret(&r)) { same += 1 } else { same = 0; changed = true; still = now; seen = events }
             // a frozen window does not move either: at rest is only one that answers
             if same >= 4 {
                 let (mut ping, page, asked) = (s.ping(w), page::Question::ask(s.pid(w), &s.title(w)), std::time::Instant::now());
@@ -2333,11 +2356,36 @@ fn wait(s: &X, w: u32, a: &Args) -> R<()> {
                     return Ok(());
                 }
             }
+            if same >= 4 {
+                if let Some((sign, words)) = at_work(s, w) {
+                    let what = words.as_deref().unwrap_or("bar or busy");
+                    let longest = if words.is_some() { limit.min(5) } else { limit } * 1000;
+                    if std::fs::read_to_string(&lasting).is_ok_and(|t| t == what) || start.elapsed().as_millis() as u64 + 700 >= longest {
+                        let _ = std::fs::write(&lasting, what);
+                        println!("SETTLED so far, after {} ms: nothing moves, but {sign}, so it may still be at work", start.elapsed().as_millis());
+                        println!("NOTE if you expect more here: {}", words.map_or(format!("`hand wait --id {w} --text WORDS` with words that will show, or look with `hand shot --id {w}`"), |t| format!("`hand wait --id {w} --gone {t:?} --timeout 60`")));
+                        say_changed(s, w, before); return Ok(())
+                    }
+                    same = 0; changed = true; sleep(150); continue
+                }
+                let _ = std::fs::remove_file(&lasting);
+            }
             if same >= 4 { println!("SETTLED after {} ms ({})", start.elapsed().as_millis(), if changed { "it changed, then stopped" } else { "nothing moved" });
                 // toolkits such as Tk take no questions, and a frozen window looks the same as one at rest
                 if !asks { println!("NOTE this app cannot be asked whether it is still at work: if you expect more, wait again with --text and words that will show") }
                 say_changed(s, w, before); return Ok(()) }
         }
+    }
+    // all that moved in the last seconds, when it is only a small place: a wheel, or a picture that moves
+    let small = (text.is_none() && gone.is_none()).then(|| {
+        let g = s.geometry(w).ok()?; let mut last = moved.iter().filter(|m| m.0.elapsed().as_millis() < 2500).map(|m| m.1);
+        let one = last.next()?;
+        let all = last.fold(one, |a, b| { let (x, y) = (a.x.min(b.x), a.y.min(b.y)); Rect { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y } });
+        (all.w as i64 * all.h as i64 * 20 < g.w as i64 * g.h as i64).then_some((all.x, all.y, all.w, all.h))
+    }).flatten();
+    if let Some((x, y, wide, high)) = small {
+        return Err(Fail::new("WAIT_TIMEOUT", format!("something small at {x},{y},{wide},{high} still moves after {limit} s; the rest of the window stands still"))
+            .next(format!("see what it is: `hand shot --region {x},{y},{wide},{high}`. A wheel that turns: it is still at work, wait again. Anything else, such as a moving picture: go on")))
     }
     let what = match (&text, &gone) { (Some(t), _) => format!("{t:?} did not appear"), (_, Some(t)) => format!("{t:?} did not go away"), _ => "the window never stopped changing".into() };
     Err(Fail::new("WAIT_TIMEOUT", format!("{what} within {limit} s"))
