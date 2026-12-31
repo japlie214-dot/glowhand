@@ -2947,6 +2947,8 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             sleep(40);
             let out = a.get("out").map(String::from).unwrap_or_else(new_shot);
             let without = if a.get("without").is_some() { a.num("without")? as u32 } else { 0 };
+            // one that is there but hidden is well left out; for one that is not, the picture would show what it was to leave out
+            if without != 0 && s.content(without).is_err() { return Err(Fail::new("NO_SUCH_WINDOW", format!("there is no window {without} that could be left out; no picture was taken")).next("run `windows` for current ids")) }
             x::WITHOUT.store(without, std::sync::atomic::Ordering::Relaxed);
             // a picture for the person to look at keeps its full size
             let max = if a.get("max-width").is_some() { a.num("max-width")?.max(100) as u32 } else if a.get("show").is_some() { u32::MAX } else { 1280 };

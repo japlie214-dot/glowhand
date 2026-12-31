@@ -61,8 +61,13 @@ import time, gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk,
 w=Gtk.Window(title="Slow"); g=Gtk.Grid(); w.add(g)
 for i in range(120): e=Gtk.Entry(text=f"text {i}", width_chars=6); g.attach(e, i%10, i//10, 1, 1)
 w.show_all(); w.move(20,60); GLib.timeout_add_seconds(3, lambda: (GLib.timeout_add(1, lambda: (time.sleep(0.06), True)[1]), False)[1]); Gtk.main()' 2>/dev/null & slow=$!; $D find --title Slow --timeout 20 >/dev/null; sleep 3.5
-$D gone >/dev/null 2>&1; t=$(date +%s%N); $D shot --without "$W" --out slow.png > slow.out; t=$((($(date +%s%N) - t) / 1000000)); kill $slow
+$D gone >/dev/null 2>&1; t=$(date +%s%N); $D shot --without "$W" --out slow.png > slow.out; t=$((($(date +%s%N) - t) / 1000000))
 ok "an app that is slow to answer does not hold the picture up"  '[ -s slow.png ] && [ $t -lt 3500 ] || { echo "$t ms"; cat slow.out; false; }'
+$D click --id "$W" --match "Show my screen" >/dev/null; say "one of them takes its time"
+ok "it goes nowhere when it could not be looked through for passwords"  'T=60 until_ "[ -n \"\$(heard \"one of them takes its time\")\" ]"; [ "$(heard "one of them takes its time")" = "0 one of them takes its time" ] && says "Your screen did not go along this time" || { heard "one of them takes its time"; false; }'
+kill $slow; $D click --id "$W" --match "Show my screen" >/dev/null
+out=$($D shot --without 99999999 --out none.png 2>&1)
+ok "a window that is not there cannot be left out"  '[[ $out == *NO_SUCH_WINDOW* ]] && [ ! -e none.png ] || { echo "$out"; false; }'
 # words are chosen and answered
 $D end >/dev/null; sleep 1; p=$($D tree --id "$W" --full | grep "thought about it" | grep -oE "@[0-9]+,[0-9]+ [0-9]+" | tr -d @ | tail -1); x=${p%%,*}; y=${p#*,}; w=${y#* }; y=${y% *}; they to $((x+14)),$((y+18)) down to $((x+w-4)),$((y+18)) up; sleep 0.7
 b=$(at "$W" Reply); [ -n "$b" ] || for m in $(popups); do b=$(at "$m" Reply); [ -n "$b" ] && break; done

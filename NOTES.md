@@ -86,6 +86,8 @@ Done in 0.31.0:
       `cancel_async_message` (Claude Code's own, by the `uuid` a message was sent under; tried with 2.1.358) takes it back first, and it stands in the text box again (`Agent.stop`, `give_back`).
 - [x] What is written and not sent outlives a restart (`righthand.unsent`, for the person's eyes only, removed when the box is empty).
 - [x] A turn in which nothing is heard for 90 s, and no tool runs, says so; one that does not answer Stop within 6 s is ended, and the next message goes on with the same conversation.
+- [x] A screen that could not be looked through for passwords in time went along with a message all the same, with a note that only the agent saw. Now the message goes without it, and the pane says so.
+      `shot --without` refuses a window that is not there.
 
 Done in 0.30.0:
 - [x] The pane was slow with long answers: each few letters laid out all of it anew, at 98 % of a processor, and 7,000 letters that came in 7 s were shown after 35 s. `piece` gathers them now (20 %,
