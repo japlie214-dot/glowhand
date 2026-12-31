@@ -4,6 +4,8 @@
 . "$(dirname "$(readlink -f "$0")")/lib.sh"
 mkdir -p "$HOME/.local/bin"; ln -s "$here/fake_claude.py" "$HOME/.local/bin/claude"; log=$HOME/fake.log; conf=$HOME/.config/glowhand/righthand.json; export HAND_REST=1
 kick(){ "$D" righthand "$@"; }
+# on a busy computer it needs longer to go, and one that is started meanwhile only calls the old one
+quit(){ kill "$side"; for _ in $(seq 100); do kill -0 "$side" 2>/dev/null || return 0; sleep 0.1; done; echo "Right Hand $side does not end"; }
 they(){ /usr/bin/python3 "$here/theirs.py" "$@"; }
 at(){ $D tree --id "$1" --compact --match "$2" 2>/dev/null | grep -oE '" [0-9]+,[0-9]+' | tail -1 | tr -d '" '; }
 until_(){ for _ in $(seq "${T:-30}"); do eval "$1" && return 0; sleep 0.2; done; return 1; }
@@ -52,9 +54,9 @@ $D begin "Press it again" >/dev/null; $D click --id "$U" --x $((x+200)) --y $((y
 $D type --id "$W" --text "delete the old file" >/dev/null 2>&1 || { $D click --id "$W" --match "Message to Right Hand" >/dev/null; $D type --id "$W" --text "delete the old file" >/dev/null; }; $D key --id "$W" --keys enter >/dev/null
 $D focus --id "$U" >/dev/null; ok "with a question it comes up by itself"           '[ $gone = 1 ] && until_ above && says "May I?"'
 $D end >/dev/null; kill $under
-kill $side; sleep 1; side=$(kick | grep -oE "process [0-9]+" | cut -d" " -f2); sleep 1
+quit; side=$(kick | grep -oE "process [0-9]+" | cut -d" " -f2); sleep 1
 ok "also after a restart"                        '[ "$(place)" = "$two" ] || { echo "$two / $(place)"; false; }'
-kill $side; sleep 1; sed -i -z 's/"place": \[[^]]*\]/"place": [9000, 9000, 420, 620]/' "$conf"; side=$(kick | grep -oE "process [0-9]+" | cut -d" " -f2); sleep 1; three=$(place); size=$(xdpyinfo | grep -oE '[0-9]+x[0-9]+ pixels' | cut -d' ' -f1)
+quit; sed -i -z 's/"place": \[[^]]*\]/"place": [9000, 9000, 420, 620]/' "$conf"; side=$(kick | grep -oE "process [0-9]+" | cut -d" " -f2); sleep 1; three=$(place); size=$(xdpyinfo | grep -oE '[0-9]+x[0-9]+ pixels' | cut -d' ' -f1)
 ok "never out of sight, when a screen is gone"   'x=${three%%,*}; y=${three#*,}; y=${y%% *}; [ -n "$three" ] && [ $((x+420)) -le ${size%x*} ] && [ $((y+620)) -le ${size#*x} ] || { echo "$three"; false; }'
 menu "Its instructions"; ok "its instructions open in an app to write in"  'E=$($D find --title righthand --timeout 20) && [ -n "$E" ] && says "counts from the next conversation" && ! ps --ppid "$side" -o stat= | grep -q Z'; $D close --id "$E" >/dev/null 2>&1; $D end >/dev/null
 # an update puts another program in its place
