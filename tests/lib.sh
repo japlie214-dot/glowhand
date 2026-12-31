@@ -9,7 +9,7 @@ D=$here/../skills/glowhand/bin/hand; A=$here/app.py
 export HAND=$D   # drafts and saved scripts run the program that is tested, not the one on the PATH
 tmp=$(mktemp -d); cd "$tmp" || exit 1
 pass=0; fail=0
-ok(){ if eval "$2"; then echo "PASS  $1"; pass=$((pass+1)); else echo "FAIL  $1"; fail=$((fail+1)); fi; }
+ok(){ if eval "$2"; then echo "PASS  $1"; pass=$((pass+1)); else printf "\nFAIL  %s\n" "$1"; fail=$((fail+1)); fi; }
 last(){ grep '^text' main.log | tail -1; }
 win(){ local w; for _ in $(seq 30); do w=$($D windows | awk -F'\t' -v t="$1" '$3==t{print $1}'); [ -n "$w" ] && break; sleep 0.2; done; echo "$w"; }
 clear_text(){ $D key --id "$W" --keys "ctrl+a delete" >/dev/null; sleep 0.2; }

@@ -44,9 +44,8 @@ $D click --id "$W" --match "Send my screen" >/dev/null
 
 # Stop, while a message waits that it has not come to
 say "slow work please"; says "Sorting the pictures" >/dev/null; say "and then the garden"; writes "half a thought"; click Stop
-ok "Stop gives back what it had not read, before what was being written"  '[ "$(box)" = "and then the garden
-
-half a thought" ] || { box; false; }'
+printf "and then the garden\n\nhalf a thought" > want   # kept a moment after it is in the box, and later on a busy computer
+ok "Stop gives back what it had not read, before what was being written"  'until_ "diff -q <(cat \$unsent) want" || { cat "$unsent"; false; }'
 ok "and it has stopped: that is not begun with after all"  'says "Stopped." && sleep 1 && ! rows | grep -q "Your list has" && ! rows | grep -q "Right Hand is working"'
 ok "in the conversation it is no longer said"    '! rows | grep -q "\"and then the garden\""'
 again
