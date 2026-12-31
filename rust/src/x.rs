@@ -41,6 +41,9 @@ impl Ping {
     }
 }
 
+/// A window that is left out of the pictures of the screen, or 0.
+pub static WITHOUT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 impl X {
     pub fn open() -> R<X> { X::open_on(None) }
     /// A named display, or the one this command runs on.
@@ -723,12 +726,19 @@ impl X {
         // a window that comes, goes or changes its size meanwhile spoils it: then once more
         (0..3).find_map(|n| { if n > 0 { sleep(15) } self.put_together(a, always) })?.ok()
     }
+    /// The window that the desktop has put around this one, or itself: a child of the root.
+    fn outermost(&self, w: Window) -> Window {
+        let mut top = w;
+        for _ in 0..8 { match self.c.query_tree(top).ok().and_then(|c| c.reply().ok()) { Some(t) if t.parent != self.root && t.parent != 0 => top = t.parent, _ => break } }
+        top
+    }
     /// Four bytes a dot, as the screen gives them. Err when there is no need for it.
     fn put_together(&self, a: &Rect, always: bool) -> Option<Result<Vec<u8>, ()>> {
         use x11rb::protocol::{composite::ConnectionExt as _, shape::{self, ConnectionExt as _}};
         self.c.composite_query_version(0, 4).ok()?.reply().ok()?;
         let mut stack: Vec<(Window, Rect, bool, u32, Vec<Rect>)> = vec![];
         let mut lit = false;
+        let without = match WITHOUT.load(std::sync::atomic::Ordering::Relaxed) { 0 => 0, w => self.outermost(w) };
         // from the top down, until one covers it all
         for w in self.c.query_tree(self.root).ok()?.reply().ok()?.children.into_iter().rev() {
             let Some(at) = self.c.get_window_attributes(w).ok()?.reply().ok() else { continue };
@@ -736,6 +746,7 @@ impl X {
             let g = self.c.get_geometry(w).ok()?.reply().ok()?;
             let r = Rect { x: i32::from(g.x), y: i32::from(g.y), w: i32::from(g.width), h: i32::from(g.height) };
             if r.x >= a.x + a.w || a.x >= r.x + r.w || r.y >= a.y + a.h || a.y >= r.y + r.h { continue }
+            if w == without && w != 0 { continue }
             if self.title(w) == crate::glow::TITLE { lit = true; continue }
             if g.border_width != 0 || !matches!(g.depth, 24 | 32) { return None }
             // a window may be faint as a whole, such as one that is being moved
@@ -785,7 +796,12 @@ impl X {
                 .next("`move` or `tile` it onto the screen, or `workspace` to where it is"));
         }
         let rgb = |four: &[u8]| { let mut rgb = Vec::with_capacity(a.w as usize * a.h as usize * 3); for p in four.chunks_exact(4) { rgb.extend_from_slice(&[p[2], p[1], p[0]]) } image::RgbImage::from_raw(a.w as u32, a.h as u32, rgb) };
-        if own.is_none() { if let Some(pic) = self.without_glow(&a, !crate::glow::gone()).and_then(|d| rgb(&d)) { return Ok((a, pic)) } }
+        let without = WITHOUT.load(std::sync::atomic::Ordering::Relaxed) != 0;
+        if own.is_none() { if let Some(pic) = self.without_glow(&a, without || !crate::glow::gone()).and_then(|d| rgb(&d)) { return Ok((a, pic)) } }
+        if without {
+            return Err(Fail::new("CANNOT_LEAVE_OUT", "the picture could not be put together without that window, so none was taken")
+                .next("switch on the compositor (Settings, Window Manager Tweaks), or take the picture with the window in it"))
+        }
         let grab = |from: u32, px: i32, py: i32| self.c.get_image(ImageFormat::Z_PIXMAP, from, px as i16, py as i16, a.w as u16, a.h as u16, !0).ok().and_then(|c| c.reply().ok());
         let kept = own.and_then(|(pixmap, dx, dy)| { let i = grab(pixmap, dx + a.x - area.x, dy + a.y - area.y); let _ = self.c.free_pixmap(pixmap); i });
         let img = match kept {

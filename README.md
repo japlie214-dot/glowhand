@@ -90,9 +90,14 @@ change a number or write to it on the card while it works.
 - **It asks before it changes something.** Only your own mouse can answer: a click that comes from a program, this one included, does nothing. The menu has two
   freer ways, which only your own mouse can choose too.
 - **Your turn** makes it stop where it is, and **Go on** has it look first at what you did. **Stop** ends the job. With the pane closed it works on.
-- It is Claude Code, signed in as you are, with these hands; it needs the command `claude`. It begins with Haiku 5.5 at medium effort. Another model takes the same
-  conversation over; a long one (more than 100,000 tokens) is made shorter first. After 15 quiet minutes it leaves the memory, and comes back when you write.
-- The pane opens where you dragged it, and its edges make it larger or smaller. When glowhand has to click on something under it, it goes behind, and comes back when it has something to say.
+- **It sees what you see.** With each message goes a picture of your screen, without the pane, and passwords painted over ("Show my screen" switches that off). Ctrl+V or Alt+V adds a picture
+  from the clipboard. Choose words in the conversation with the mouse, and **Reply** answers just those.
+- **It keeps out of the way.** While its hands are on your screen the pane is gone, and it is back when they let go or when it has a question. It opens where you dragged it, and its edges make
+  it larger or smaller.
+- **How full the conversation is** stands above the box to write in; a click on it tells what fills it, and **Compact** makes it shorter.
+- It is Claude Code, signed in as you are, with these hands and little else: no skills, no planning, no plugins, so that it starts quickly and stays light. The menu lets in those of your
+  plugins that you want (a memory, say). It needs the command `claude`. It begins with Sonnet 5.6 at low effort. Another model takes the same conversation over; a long one (more than 100,000
+  tokens) is made shorter first. After 15 quiet minutes it leaves the memory, and comes back when you write. It works in your home folder.
 - What it should know about you and your computer is in `~/.config/glowhand/righthand.md`, yours to edit (menu: Its instructions).
 
 It needs GTK 3 for Python, which Ubuntu's Xfce has (`python3-gi`, `python3-gi-cairo`). Other agents use glowhand as before, by the two ways below.

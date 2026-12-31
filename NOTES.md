@@ -92,9 +92,13 @@ Done in 0.29.0:
 - [x] The pane of Right Hand opens where the person left it, as large as they made it. It lies over everything, so it was in the way of glowhand's own clicks: `on_target` lets it go
       behind (`let_behind`, and a mark for it, as GTK 3 does not hear of that), and it comes up again when it has something to say or its icon is pressed. The card at the end
       and the one of the job stand beside it. GTK's own check of markup refuses links, so an answer with a link was shown raw. An update restarts it when nobody is looking.
-- [x] `PLACE_LOST` stopped one command, and the next one of the same script typed all the same (an address went into a page that the person had just opened). `place.lost` holds for the script.
+- [x] The pane was slow with long answers: each few letters laid out all of it anew, at 98 % of a processor, and 7,000 letters that came in 7 s were shown after 35 s. `piece` gathers them now (20 %,
+      in time). The rest of the weight was Claude Code with all plugins of the person: 4.1 s of processor time and 320 MB at each start; with its own few tools 0.4 s and 79 MB (`Agent.command`).
+- [x] GPUI, asked for by the person, would not have helped with either: GTK was not the cause. It would bring some hundred crates, a renderer that needs Vulkan, and a window that no `tree` can read.
+- [x] What was said to an agent that has been sent away still arrived, so a new conversation got the end of the old one (`Agent.heard` looks whose line it is).
 - [x] After the person's turn the agent heard only that there was one, and guessed what had become of its window. `turn::settle` names the windows from before and now. The windows are noted
       when the mouse first moves: at the first press a browser has changed its title already.
+- [x] `PLACE_LOST` stopped one command, and the next one of the same script typed all the same (an address went into a page that the person had just opened). `place.lost` holds for the script.
 - [ ] Right Hand asks for each step on the screen in "Ask me before it changes something" (four times for three lines in Mousepad), also when a step only looks.
 - [ ] Not tried: Right Hand with several monitors, and in a desktop whose panel does not show StatusNotifierItems (Xfce's does).
 

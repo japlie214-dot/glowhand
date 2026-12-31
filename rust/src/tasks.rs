@@ -189,13 +189,18 @@ fn all() -> Vec<Task> {
 pub fn refresh() -> R<PathBuf> {
     let to = share().join("hand");
     let me = std::env::current_exe().map_err(unwritten(&to))?;
+    // a session that began before an update still has the older program
+    let made = share().join("hand.version");
+    if to.exists() && std::fs::read_to_string(&made).is_ok_and(|v| number(&v) > number(env!("CARGO_PKG_VERSION"))) { return Ok(to) }
     if me != to && std::fs::read(&me).ok() != std::fs::read(&to).ok() {
         std::fs::create_dir_all(share()).map_err(unwritten(&to))?;
         let new = share().join(format!("hand.{}", std::process::id()));
         std::fs::copy(&me, &new).and_then(|_| std::fs::rename(&new, &to)).map_err(unwritten(&to))?;
     }
+    if me != to { let _ = std::fs::write(&made, env!("CARGO_PKG_VERSION")); }
     Ok(to)
 }
+fn number(v: &str) -> Vec<u32> { v.trim().split('.').map(|n| n.parse().unwrap_or(0)).collect() }
 /// Called when a session starts: saved tasks, and Right Hand, run with the program of now. Without any, nothing outside the job is written: this may be a program
 /// that is only being tried.
 pub fn refresh_if_used() { if !all().is_empty() || crate::righthand::used() { let _ = refresh(); } }

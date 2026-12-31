@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Speaks as Claude Code does with a program (`-p --input-format stream-json`), for the tests. What it was started with and what it heard is in $FAKE_LOG."""
 import json, os, sys, threading, time, uuid
-log = open(os.path.join(os.environ["HOME"], "fake.log"), "a", buffering=1); a = sys.argv[1:]; log.write("START " + " ".join(a) + "\n")
+log = open(os.path.join(os.environ["HOME"], "fake.log"), "a", buffering=1); a = sys.argv[1:]; log.write("START " + " ".join(a).replace("\n", " ") + "\n")
 s = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4()); gone = threading.Event(); answers = {}
 # how long the conversation is outlives this program, as the real one reads it from its record
 held = os.path.join(os.environ["HOME"], "fake.size"); size = int(open(held).read()) if "--resume" in a and os.path.exists(held) else 30000
@@ -21,7 +21,10 @@ def ask(name, i):
 def turn(t):
     global size
     gone.clear(); out(type="system", subtype="init")
-    if t == "/compact": time.sleep(0.5); size = 9000; out(type="system", subtype="compact_boundary", compact_metadata={"post_tokens": 9000})
+    # words, and pictures with them
+    if isinstance(t, list): t = "\n".join(c["text"] for c in t if c["type"] == "text")
+    if t.startswith("(My screen"): t = t.split("\n", 1)[1]
+    if t == "/compact": time.sleep(float(os.environ.get("FAKE_SLOW") or 0.5)); size = 9000; out(type="system", subtype="compact_boundary", compact_metadata={"post_tokens": 9000})
     elif "long" in t: size = 150000; words("That was a lot to read.")
     elif "delete" in t:
         r = ask("Bash", {"command": "rm old.txt", "description": "Delete old.txt"}); words("Deleted." if r and r["behavior"] == "allow" else "Then I leave it.")
@@ -31,6 +34,11 @@ def turn(t):
     elif "slow" in t:
         tool("Bash", {"command": "sleep 60", "description": "Sorting the pictures"})
         while not gone.wait(0.1): pass
+    elif "card" in t:
+        tool("mcp__hand__exec", {"command": "hand click", "description": "Pressing the button"}); time.sleep(0.4)
+        out(type="user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": 'ERROR THEY_SPOKE: the person says: "not that one, the \\"blue\\" one"\nDiagnosis: they wrote it'}]}]})
+        time.sleep(0.4); words("The blue one, then.")
+    elif "think" in t: time.sleep(3); words("I have thought about it.")
     elif "break" in t: out(type="result", subtype="error", is_error=True, result="The limit is reached until 3 pm."); return
     else: words("**Done.** Your list has `three` things:\n- milk\n- bread & butter\n- six eggs <fresh>")
     open(held, "w").write(str(size)); out(type="result", subtype="success", is_error=False, result="")
@@ -38,6 +46,6 @@ for l in sys.stdin:
     log.write("HEARD " + l); o = json.loads(l)
     if o["type"] == "user": threading.Thread(target=turn, args=(o["message"]["content"],), daemon=True).start()
     elif o["type"] == "control_request" and o["request"]["subtype"] == "interrupt": gone.set()
-    elif o["type"] == "control_request": out(type="control_response", response={"subtype": "success", "request_id": o["request_id"], "response": {"totalTokens": size} if o["request"]["subtype"] == "get_context_usage" else {}})
+    elif o["type"] == "control_request": out(type="control_response", response={"subtype": "success", "request_id": o["request_id"], "response": {"totalTokens": size, "maxTokens": 400000, "categories": [{"name": "System prompt", "tokens": 2600}, {"name": "Messages", "tokens": size - 2600}, {"name": "Free space", "tokens": 1}]} if o["request"]["subtype"] == "get_context_usage" else {}})
     elif o["type"] == "control_response": r = o["response"]; answers[r["request_id"]][1] = r["response"]; answers[r["request_id"]][0].set()
 log.write("END\n")

@@ -309,6 +309,8 @@ pub fn acquire() -> R<()> {
     }
     if stopped() { return Err(stopped_fail()) }
     crate::held::watch_stop();
+    // whose hands these are: the pane of Right Hand goes out of the way of its own
+    if std::env::var_os("GLOWHAND_RIGHT").is_some() { let _ = fs::write(dir().join("righthand"), ""); } else { let _ = fs::remove_file(dir().join("righthand")); }
     let _ = fs::remove_file(dir().join("ended"));
     stamp("until", 60.0)?;
     if held() { stamp("hold", HOLD)?; }

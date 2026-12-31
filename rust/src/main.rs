@@ -98,6 +98,7 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
                                        reports them
   shot ... --mark x,y,w,h=NOTE [--mark ...] [--show]   red boxes and notes (or x,y=NOTE, or \"Control=NOTE\"); --show opens it
   shot ... --pointer                   with a dot where the pointer is
+  shot ... --without ID                the screen as it is without that window, and what is in front then (needs the compositor)
   text    [--id ID] [--region x,y,w,h] [--match T] [--lang eng]
                                        read text off the screen (needs tesseract): for what `tree` cannot see
   ask     --text \"QUESTION\" [--timeout S]   yes or no from the person, in a small window on their screen: YES, or an error when they
@@ -170,7 +171,7 @@ A window may be given as --title TEXT instead of --id: part of its title, or its
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("begin", &["job"]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
-    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer"]), ("film", &["out", "wide"]), ("draw", &["id", "title", "mark", "shape", "timeout", "wait", "clear"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
+    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer", "without"]), ("film", &["out", "wide"]), ("draw", &["id", "title", "mark", "shape", "timeout", "wait", "clear"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
     ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct", "match"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
@@ -2932,6 +2933,8 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             };
             sleep(40);
             let out = a.get("out").map(String::from).unwrap_or_else(new_shot);
+            let without = if a.get("without").is_some() { a.num("without")? as u32 } else { 0 };
+            x::WITHOUT.store(without, std::sync::atomic::Ordering::Relaxed);
             // a picture for the person to look at keeps its full size
             let max = if a.get("max-width").is_some() { a.num("max-width")?.max(100) as u32 } else if a.get("show").is_some() { u32::MAX } else { 1280 };
             let marks = marks(s, w, a)?;
@@ -2962,7 +2965,8 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             print!("{say}");
             let kept = spot::keep(&pic);
             let (r, k) = s.save_picture(at, pic, &out, max, &marks, a.get("pointer").is_some())?;
-            note_picture(s, w, &r, k, &kept);
+            if without == 0 { note_picture(s, w, &r, k, &kept); }
+            else if let Some(f) = s.stacked().into_iter().rev().find(|&f| f != without && !s.minimized(f) && !s.is_backdrop(f)) { println!("FRONT {:?}", brief::name(&s.title(f), 90)) }
             if let Some(list) = std::env::var_os("HAND_SHOTS_FILE") {
                 let _ = std::fs::OpenOptions::new().create(true).append(true).open(list).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{out}\n").as_bytes()));
             }
