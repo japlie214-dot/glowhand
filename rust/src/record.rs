@@ -199,13 +199,33 @@ fn see(s: &X, w: u32) -> Option<Seen> {
 }
 
 /// What is around a point, small enough to take in an instant.
-fn around(s: &X, (px, py): (i32, i32)) -> Option<(Rect, image::RgbImage)> { s.picture(Rect { x: px - 170, y: py - 70, w: 340, h: 140 }, None).ok() }
+fn around(s: &X, (px, py): (i32, i32)) -> Option<(Rect, image::RgbImage)> { s.picture(Rect { x: px - 340, y: py - 140, w: 680, h: 280 }, None).ok() }
 
-/// What is written at a point; `icons`: a file's icon is known by the name under it.
-fn written(at: Rect, pic: &image::RgbImage, (px, py): (i32, i32), icons: bool) -> Option<String> {
+/// What is written at a point; `icons`: a file's icon is known by the name under it. What is close by is read first, which is quick and mostly enough. Where
+/// a line goes on beyond that, or nothing is found, letters may be larger, as on a screen at double size: then all of the picture is read.
+fn written(at: Rect, pic: &image::RgbImage, p: (i32, i32), icons: bool) -> Option<String> {
+    let (l, t) = ((p.0 - at.x - 170).max(0), (p.1 - at.y - 70).max(0));
+    let (w, h) = (340.min(at.w - l), 140.min(at.h - t));
+    if w <= 0 || h <= 0 || at.w <= 340 && at.h <= 140 { return words_at(at, pic, p, icons, 1).map(|v| v.0) }
+    let near = image::imageops::crop_imm(pic, l as u32, t as u32, w as u32, h as u32).to_image();
+    let first = words_at(Rect { x: at.x + l, y: at.y + t, w, h }, &near, p, icons, 1);
+    if let Some((t, true)) = first { return Some(t) }
+    words_at(at, pic, p, icons, 2).or(first).map(|v| v.0)
+}
+
+/// Whether nothing is drawn between two places of a row, and the picture goes that far.
+fn empty(pic: &image::RgbImage, from: i32, to: i32, row: &Rect) -> bool {
+    if from < 0 || to > pic.width() as i32 { return false }
+    let light = |x: i32, y: i32| { let p = pic.get_pixel(x as u32, y as u32).0; (i32::from(p[0]) * 3 + i32::from(p[1]) * 6 + i32::from(p[2])) / 10 };
+    let all: Vec<i32> = (row.y.max(0)..(row.y + row.h).min(pic.height() as i32)).flat_map(|y| (from..to).map(move |x| (x, y))).map(|(x, y)| light(x, y)).collect();
+    all.iter().max().zip(all.iter().min()).is_none_or(|(a, b)| a - b < 40)
+}
+
+/// The words at a point of a picture, and whether all of the line can be seen there. `times`: how large the letters may be.
+fn words_at(at: Rect, pic: &image::RgbImage, (px, py): (i32, i32), icons: bool, times: i32) -> Option<(String, bool)> {
     let (cx, cy) = (px - at.x, py - at.y);
     let lines = crate::ocr::read(pic, "eng").unwrap_or_default();
-    let under = lines.iter().filter(|_| icons).map(|l| (crate::ocr::around(l), crate::ocr::joined(l))).filter(|(r, _)| r.y > cy && (r.x + r.w / 2 - cx).abs() < 30).min_by_key(|(r, _)| r.y).map(|v| v.1);
+    let under = lines.iter().filter(|_| icons).map(|l| (crate::ocr::around(l), crate::ocr::joined(l))).filter(|(r, _)| r.y > cy && (r.x + r.w / 2 - cx).abs() < 30 * times).min_by_key(|(r, _)| r.y).map(|v| (v.1, v.0.x > 2 && v.0.x + v.0.w < at.w - 2));
     lines.into_iter().find_map(|l| {
         let i = l.iter().position(|v| cx >= v.area.x - 6 && cx <= v.area.x + v.area.w + 6 && cy >= v.area.y - 8 && cy <= v.area.y + v.area.h + 8)?;
         // the words next to it on the line, up to a wide gap
@@ -214,8 +234,11 @@ fn written(at: Rect, pic: &image::RgbImage, (px, py): (i32, i32), icons: bool) -
         while a > 0 && !gap(a - 1) { a -= 1 }
         while b + 1 < l.len() && !gap(b) { b += 1 }
         let cut = |v: &crate::ocr::Word| v.area.x <= 2 || v.area.x + v.area.w >= at.w - 2;
-        Some(if cut(&l[a]) || cut(&l[b]) || b - a > 5 { l[i].text.clone() } else { crate::ocr::joined(&l[a..=b]) })
-    }).or(under).filter(|t| t.chars().filter(|c| c.is_alphanumeric()).count() > 1)
+        // a word that the rim runs through is often not read at all: only empty room behind the last one shows that it was the last
+        let (room, end) = (l[i].area.h * 3 / 2, l[b].area.x + l[b].area.w);
+        let whole = empty(pic, l[a].area.x - room, l[a].area.x - 3, &l[i].area) && empty(pic, end + 3, end + room, &l[i].area);
+        Some(if cut(&l[a]) || cut(&l[b]) || b - a > 5 { (l[i].text.clone(), whole || b - a > 5) } else { (crate::ocr::joined(&l[a..=b]), whole) })
+    }).or(under).filter(|(t, _)| t.chars().filter(|c| c.is_alphanumeric()).count() > 1)
 }
 
 /// The name of the menu item in whose row a point lies: people click anywhere in the row, often between the name on the

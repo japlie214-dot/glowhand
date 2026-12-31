@@ -11,7 +11,7 @@ diary.rs: diary
 sign.rs farewell.rs: signs ownsigns film
 vault.rs: vault guarded
 sound.rs: sound
-record.rs draft.rs: record record2 record3 record4 runs
+record.rs draft.rs: record record2 record3 record4 record5 runs
 tasks.rs task_window.py: task runs righthand
 timer.rs: timer
 notices.rs: notices

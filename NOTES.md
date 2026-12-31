@@ -55,11 +55,6 @@ Ideas:
 - [ ] Recorder on a busy computer: the file manager did not say in time what was double-clicked, and the name was read off the picture ("words.tx!",
       marked weak). Asking once more after the click would have helped (`tests/record2.sh`, once in four runs, with the whole suite beside it).
 - [ ] `page ADDRESS` in Firefox: it has no tabs out of sight, so it is refused there (`NO_HIDDEN_TAB`). Low priority (the user, 26 Dec 2026).
-- [ ] The recorder at double size (as on the person's screen): it looks at 340 by 140 dots round a click, which hold half as many words
-      there, so "Water plants" is kept as "Water" (marked weak, with the point as a way out). `record.sh` and `record3.sh` fail in
-      two checks each with `GDK_SCALE=2`; at least one of them is a number in the test. To measure the letters round the click does not
-      help, as there are too few. All other
-      parts of the suite pass at double size (26 Dec 2026), but for one check in `ported.sh` that reads a fixed strip of dots.
 - [ ] A task by the clock that reads web pages needs the shared browser to be open: when it is closed, the run fails and says so.
 - [ ] A task that starts Mousepad on the second screen and leaves text in it unsaved: Mousepad keeps it and offers it to the person at
       its next start, as both use the same home. The guide says to close what was opened.
@@ -86,6 +81,8 @@ Done in 0.32.1:
 - [x] Right Hand asks only before something is changed: a line for the shell that does nothing but look goes through (`only_looks` in `righthand.py`). It names what is known to look; all else is asked
       about, so a new option asks until it is put on the list. `looks.py` has the lines that must not get through; 35,000 more, made by chance, were run in bash with stand-ins, and none did more than look.
 - [x] What `edit` and `fill` say of a change is in words: `"Dear" taken out`, `" and wax" put in` (it was `-"Dear"`).
+- [x] The recorder on a screen at double size kept "Water" of "Water plants". It takes a larger picture round a click now and reads the middle first; all of it only when something is drawn beside the words that were found, so
+      no size of screen has to be known, and a small one takes no longer (`record5.sh`).
 
 Done in 0.32.0:
 - [x] A press lands somewhere on a thing (`follow::spot_in`): spread like a hand's, up to a third of its size from the middle, on nothing else that lies in it. It holds for every way of naming one: controls, `--seen`,
