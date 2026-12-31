@@ -96,7 +96,7 @@ pub fn started(pid: u32) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir().join(GUESTS)) { let _ = writeln!(f, "{pid}"); }
 }
 pub struct Launching;
-impl Launching { pub fn new() -> Launching { let _ = std::fs::write(dir().join(LAUNCHING), ""); Launching } }
+impl Launching { pub fn new() -> Launching { glow::note(LAUNCHING); Launching } }
 impl Drop for Launching { fn drop(&mut self) { let _ = std::fs::remove_file(dir().join(LAUNCHING)); } }
 
 /// What their own hands did in a window: where they pressed, and that they wrote; never what. It is the proof for "the person changed this".
@@ -186,7 +186,7 @@ fn guest(s: &X, w: u32, theirs: u32, known: &[u32]) -> bool {
     let mut up = Some(pid).filter(|p| *p > 1);
     for _ in 0..12 { let Some(p) = up else { break }; if started.contains(&p) { return true } up = parent(p).filter(|p| *p > 1); }
     // a program that was running already opens the window itself; and one the agent works in brings up its own dialogs
-    !known.contains(&w) && (dir().join(LAUNCHING).exists() || pid != 0 && crate::film::worked().iter().any(|&o| s.pid(o) == pid))
+    !known.contains(&w) && (glow::noted(LAUNCHING) || pid != 0 && crate::film::worked().iter().any(|&o| s.pid(o) == pid))
 }
 
 /// Runs beside the glow for as long as it is there.
@@ -284,7 +284,7 @@ pub fn fail() -> Fail {
 pub fn waiting_in(group: i32) -> bool {
     std::fs::read_to_string(dir().join(WAITING)).ok().and_then(|p| p.trim().parse::<i32>().ok()).is_some_and(|p| p > 0 && unsafe { libc::getpgid(p) } == group)
 }
-pub fn waited_for() -> bool { dir().join(WAITING).exists() }
+pub fn waited_for() -> bool { glow::noted(WAITING) }
 
 static WAITED: Mutex<Duration> = Mutex::new(Duration::ZERO);
 pub fn waited() -> Duration { *WAITED.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -310,7 +310,7 @@ pub fn give_way() -> R<bool> {
     let limit = unsafe { libc::alarm(0) };
     let start = Instant::now();
     glow::unframe();
-    let _ = std::fs::write(dir().join(WAITING), std::process::id().to_string());
+    glow::note(WAITING);
     let mut stamped = None::<Instant>;
     let fields = crate::noticed::look();
     let r = loop {

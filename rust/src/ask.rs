@@ -90,7 +90,7 @@ pub fn idle(s: &X) -> Option<Duration> {
 /// The file that says which command is waiting for the person, so that its time limit does not run meanwhile.
 const ASKING: &str = "asking";
 /// Whether a question is on the screen now.
-pub fn open() -> bool { glow::dir().join(ASKING).exists() }
+pub fn open() -> bool { glow::noted(ASKING) }
 /// Whether a command of this process group is showing a question.
 pub fn waiting_in(group: i32) -> bool {
     std::fs::read_to_string(glow::dir().join(ASKING)).ok().and_then(|p| p.trim().parse::<i32>().ok()).is_some_and(|p| p > 0 && unsafe { libc::getpgid(p) } == group)
@@ -291,7 +291,7 @@ fn ask(s: &X, who: &str, text: &str, all: (&[Choice], bool), near: Option<Rect>,
 pub fn while_asking<T>(says: &str, f: impl FnOnce() -> R<T>) -> R<T> {
     let was = glow::said();
     glow::doing(says);
-    let _ = std::fs::write(glow::dir().join(ASKING), std::process::id().to_string());
+    glow::note(ASKING);
     let r = f();
     let _ = std::fs::remove_file(glow::dir().join(ASKING));
     glow::doing(&was);

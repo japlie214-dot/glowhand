@@ -220,6 +220,18 @@ fn shell_word(w: &str) -> String {
     if !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || "-_./:=,+@%".contains(c)) { w.into() } else { format!("'{}'", w.replace('\'', "'\\''")) }
 }
 
+/// Nothing may hang for ever; long texts and long waits get longer, and the person's time to answer or to press is not the command's.
+fn time_limit(a: &Args) -> u32 {
+    let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0) + a.get("record").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0).min(3600);
+    let timeout = a.get("timeout").and_then(|t| t.parse::<u32>().ok());
+    let person = ask::LONGEST_WAIT.max(draw::LONGEST) as u32 + 100;
+    90 + text + if a.cmd == "ask" || a.get("ask").is_some() { person } else {
+        // without --timeout a drawing stays for a time of its own
+        let extra = timeout.unwrap_or(if a.cmd == "draw" { draw::STAYS as u32 } else { 0 });
+        extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "draw" { person } else { 300 })
+    }
+}
+
 struct Args { cmd: String, opt: HashMap<String, String> }
 
 impl Args {
@@ -3502,11 +3514,7 @@ fn main() {
         }
         _ => Args::parse(v).and_then(|a| {
             held::watch_signals();
-            // nothing may hang for ever; long texts and long waits get longer
-            let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0) + a.get("record").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0).min(3600);
-            let extra = a.get("timeout").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
-            let extra = if a.cmd == "ask" || a.get("ask").is_some() { 700 } else { extra };
-            unsafe { libc::alarm(90 + text + extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "ask" || a.cmd == "draw" || a.get("ask").is_some() { 700 } else { 300 })) };
+            unsafe { libc::alarm(time_limit(&a)) };
             acting = !matches!(a.cmd.as_str(), "doctor" | "demo" | "windows" | "tree" | "wait" | "begin" | "end" | "shortcuts" | "panes" | "page" | "apps" | "text" | "find" | "look" | "notes" | "sound" | "film" | "draw");
             let started = std::time::Instant::now();
             if let Some(c) = caption(&a) { glow::doing(&c); } else if let Some(c) = looking(&a).filter(|_| glow::held()) { glow::doing(&c); }
@@ -3540,6 +3548,14 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_command_that_waits_for_the_person_outlives_its_wait() {
+        let limit = |line: &str| u64::from(super::time_limit(&super::Args::parse(line.split(' ').map(String::from).collect()).unwrap()));
+        assert!(limit("draw --mark 1,2=x --wait") > super::draw::STAYS + 60, "without --timeout as well");
+        assert!(limit("draw --mark 1,2=x --wait --timeout 9999") > super::draw::LONGEST + 60);
+        for line in ["ask --text a", "click --id 1 --match a --ask b", "key --id 1 --keys a --ask b"] { assert!(limit(line) > super::ask::LONGEST_WAIT + 60, "{line}") }
+        assert_eq!((limit("windows"), limit("wait --id 1 --timeout 20"), limit("wait --id 1 --timeout 9999")), (90, 110, 390));
+    }
     #[test]
     fn a_page_is_learned_from_the_lines_that_stayed() {
         let at = |lines: &[(&str, i32)]| lines.iter().map(|l| (l.0.to_string(), 0, l.1)).collect::<Vec<Named>>();

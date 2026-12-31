@@ -1,12 +1,12 @@
 # Which parts of the suite try which source, for `tests/virtual.sh --changed`. What is not named here is used by everything: a change in it runs the whole suite.
 righthand.py righthand.rs fake_claude.py: righthand pane talk unsent looks stay_pane stopped
-ask.rs: ask form pane
-turn.rs: turns theirs theirs_web place whose
+ask.rs: ask form pane killed
+turn.rs: turns killed theirs theirs_web place whose
 place.rs: place turns theirs
 noticed.rs: noticed whose slowlist cutshort
 said.rs: said theirs
 film.rs: film filmed ready
-draw.rs: drawn
+draw.rs: drawn killed
 diary.rs: diary
 sign.rs farewell.rs: signs ownsigns film
 vault.rs: vault guarded

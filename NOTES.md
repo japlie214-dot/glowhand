@@ -80,6 +80,10 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
+Done in 0.34.0:
+- [x] The glow stayed blue while the person moved, after a drawing they had been asked to follow. `draw --wait` without `--timeout` was killed by its own limit after 90 s, though the drawing stays 120 s, and the killed
+      command left the note `asking` behind, with which their moves count as an answer. Such notes (`glow::note`) now count only while their writer is alive, and the limit is made in one place (`time_limit`).
+
 Done in 0.33.2:
 - [x] An agent that is stopped gives the screen back at once. `begin` holds the glow for 180 s, and a stopped agent never says `end`. The state folder now names whose hands acted last (`by`: the number of the
       MCP server, given to commands as `HAND_BY`), and `glow::let_go` ends that hold when the call is cancelled, when the server is gone (`__reap`), and when a turn of Right Hand is over or stopped (`__let_go`).

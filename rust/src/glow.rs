@@ -288,6 +288,16 @@ fn lead() {
     let _ = fs::remove_file(dir().join("waiting"));
 }
 
+/// A note that a command leaves for as long as it does something, with its number: one that was killed cannot take its note away, so a
+/// note counts only while its writer is alive.
+pub fn note(file: &str) { let _ = fs::write(dir().join(file), std::process::id().to_string()); }
+pub fn noted(file: &str) -> bool {
+    let Ok(t) = fs::read_to_string(dir().join(file)) else { return false };
+    // just being written: it is there
+    let Ok(pid) = t.trim().parse::<u32>() else { return true };
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit_once(')').is_some_and(|(_, r)| !r.trim_start().starts_with(['Z', 'X'])))
+}
+
 /// Whether the glow is away for a picture just now.
 pub fn picture_being_taken() -> bool { capture_lock(false).is_none() }
 /// Held while the screen is being photographed; the glow stays off meanwhile. The kernel lets go if the holder dies.
