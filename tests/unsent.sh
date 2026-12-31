@@ -40,7 +40,7 @@ box(){ sleep 0.6; cat "$unsent" 2>/dev/null; }
 click(){ $D click --id "$W" --match "$1" --role button >/dev/null; }
 writes(){ $D click --id "$W" --match "Message to Right Hand" >/dev/null; $D type --id "$W" --text "$1" >/dev/null; }
 again(){ $D end >/dev/null; kill "$side"; until_ '! kill -0 $side 2>/dev/null'; side=$(kick 2>>side.err | grep -oE "process [0-9]+" | cut -d" " -f2); W=$($D find --title "Right Hand" --timeout 30); }
-$D click --id "$W" --match "Show my screen" >/dev/null
+$D click --id "$W" --match "Send my screen" >/dev/null
 
 # Stop, while a message waits that it has not come to
 say "slow work please"; says "Sorting the pictures" >/dev/null; say "and then the garden"; writes "half a thought"; click Stop

@@ -90,7 +90,7 @@ change a number or write to it on the card while it works.
 - **It asks before it changes something.** Only your own mouse can answer: a click that comes from a program, this one included, does nothing. The menu has two
   freer ways, which only your own mouse can choose too.
 - **Your turn** makes it stop where it is, and **Go on** has it look first at what you did. **Stop** ends the job; what you sent meanwhile and it had not read yet is back in the box. With the pane closed it works on.
-- **It sees what you see.** With each message goes a picture of your screen, without the pane, and passwords painted over ("Show my screen" switches that off). Ctrl+V or Alt+V adds a picture
+- **It sees what you see.** With each message goes a picture of your screen, without the pane, and passwords painted over ("Send my screen" switches that off). Ctrl+V or Alt+V adds a picture
   from the clipboard. Choose words in the conversation with the mouse, and **Reply** answers just those.
 - **It keeps out of the way.** While its hands are on your screen the pane is gone, and it is back when they let go or when it has a question. It opens where you dragged it, and its edges make
   it larger or smaller.

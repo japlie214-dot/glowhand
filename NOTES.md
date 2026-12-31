@@ -97,6 +97,7 @@ Done in 0.31.0:
       lines into something that is not known to take them, such as a terminal, where a line break would send.
 - [x] A space is held down until it stands in the field (150 ms at most). A button takes a space when it is let go; one that has opened under it meanwhile gets no release, and stays unpressed.
       A GTK button takes it when it goes down already: there the check of the window before each letter has to do.
+- [x] A message to Right Hand says "with your screen" when a picture of it went along, and shows that picture under the pointer. The switch is called "Send my screen".
 - [x] A message written while Right Hand works is begun with right after the answer before it. The pane said "Ready" then, and had no Stop, until the first word came.
 
 Done in 0.30.0:

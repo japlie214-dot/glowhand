@@ -60,6 +60,7 @@ CSS = b"""
 .righthand .small { font-size: 9.5pt; color: #a4abb8; }
 .righthand .mine { background: #1d5fae; border-radius: 14px 14px 4px 14px; padding: 8px 12px; }
 .righthand .mine .quoted { color: #cfe0f7; border-left: 2px solid #9cc4f5; padding-left: 8px; }
+.righthand .mine .seen { color: #cfe0f7; }
 .righthand .chip { background: #262a32; border-radius: 9px; padding: 4px 4px 4px 10px; }
 .righthand button.slim { padding: 1px 9px; min-height: 20px; font-size: 9.5pt; background: transparent; }
 .righthand button.slim label { font-size: 9.5pt; color: #a4abb8; }
@@ -391,9 +392,9 @@ def history(session):
         said += [(True, t) for t in on_card(o)]
         t = c if isinstance(c, str) else "\n".join(x["text"] for x in c or [] if x.get("type") == "text" and not x["text"].startswith("[Image"))
         t = t.strip().removeprefix(AGAIN).strip()
-        t = re.sub(r"^" + re.escape(SEEN) + r"[^\n]*\n?", "", t).strip()
+        seen = t.startswith(SEEN); t = re.sub(r"^" + re.escape(SEEN) + r"[^\n]*\n?", "", t).strip()
         if t.startswith("[Request interrupted") and said[-1:] != [(None, "Stopped.")]: said.append((None, "Stopped."))
-        if t and not t.startswith(("<command", "<local-command", "<system-reminder", "<task-notification", "<agent-message", "[Request interrupted", "/compact")): said.append((o["type"] == "user", t))
+        if t and not t.startswith(("<command", "<local-command", "<system-reminder", "<task-notification", "<agent-message", "[Request interrupted", "/compact")): said.append((o["type"] == "user", t, seen))
     return said, size
 
 
@@ -540,7 +541,7 @@ class Pane(Gtk.Window):
         # the text box looks at the key first, so that Enter still ends a word of an input method (Japanese, say)
         self.write.connect("key-press-event", self.key)
         row = Gtk.Box(spacing=8); low.pack_start(row, False, False, 0)
-        self.look = Gtk.CheckButton(label="Show my screen", active=bool(self.app.s["screen"]), can_focus=False); self.look.set_tooltip_text("With each message goes a picture of your screen, without this pane")
+        self.look = Gtk.CheckButton(label="Send my screen", active=bool(self.app.s["screen"]), can_focus=False); self.look.set_tooltip_text("With each message goes a picture of your screen, without this pane")
         self.look.connect("toggled", lambda b: (self.app.s.__setitem__("screen", b.get_active()), save(self.app.s))); row.pack_start(self.look, True, True, 0)
         self.turn = button("Your turn", self.app.your_turn); self.stop = button("Stop", self.app.stop); self.go = button("Send", self.send, "go")
         for b in (self.turn, self.stop): b.set_no_show_all(True); row.pack_start(b, False, False, 0)
@@ -696,14 +697,25 @@ class Pane(Gtk.Window):
     def earlier(self):
         """The 40 before those that are shown."""
         a = self.roll.get_vadjustment(); self.end, self.keep = False, a.get_upper() - a.get_value(); more, self.before = self.before[-40:], self.before[:-40]; self.most += len(more)
-        for n, (mine, t) in enumerate(more): self.was(mine, t); self.talk.reorder_child(self.talk.get_children()[-1], n)
+        for n, one in enumerate(more): self.was(*one); self.talk.reorder_child(self.talk.get_children()[-1], n)
         self.show_older()
 
     def show_older(self):
         if self.older: self.older.destroy(); self.older = None
         if self.before: self.older = button("Earlier messages", self.earlier, "slim"); self.older.set_halign(Gtk.Align.CENTER); self.add(self.older); self.talk.reorder_child(self.older, 0)
 
-    def was(self, mine, t): self.note(t) if mine is None else self.says(t, mine)
+    def was(self, mine, t, seen=False):
+        if mine is None: return self.note(t)
+        self.says(t, mine)
+        if seen: self.with_screen(self.talk.get_children()[-1])
+
+    def with_screen(self, row, pic=None):
+        """The message says that the screen went with it, and shows under the pointer what was sent."""
+        if not row.get_parent(): return
+        l = self.label("with your screen", "small", "seen"); l.set_halign(Gtk.Align.END); row.pack_start(l, False, False, 0); l.show()
+        if pic is None: return
+        see = self.small(pic, 560, 360); see.show()
+        l.set_has_tooltip(True); l.connect("query-tooltip", lambda _l, _x, _y, _k, tip: (tip.set_custom(see), True)[1])
 
     most = 120   # so many are kept in the pane
 
@@ -727,7 +739,7 @@ class Pane(Gtk.Window):
     def says(self, text, mine=False, wrong=False, quote="", pictures=()):
         l = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True, can_focus=False, max_width_chars=44); box = l
         l.connect("button-release-event", self.chosen); self.fill(l, text, mine)
-        if quote or pictures:
+        if quote or pictures or mine:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             if quote: box.pack_start(self.label(short(quote, 300), "small", "quoted", wrap=True, max_width_chars=44), False, False, 0)
             for p in pictures: box.pack_start(self.small(p, 300, 200), False, False, 0)
@@ -834,7 +846,7 @@ class App:
         self.pane = Pane(self); self.wait = collections.OrderedDict()
         before, self.size = history(self.s["session"])
         self.pane.before = before[:-40]; self.pane.show_older()
-        for mine, t in before[-40:]: self.pane.was(mine, t)
+        for one in before[-40:]: self.pane.was(*one)
         if not before: self.pane.says("Hello. Tell me what you would like to have done on this computer, in your own words.")
         # it comes with the computer from the first time on, and says so; what the person chose in the menu, or did to that entry, stands
         if "start" not in self.s:
@@ -886,18 +898,18 @@ class App:
         if self.theirs: self.theirs = False; t = AGAIN + "\n" + t
         self.sending += 1; era, look, me = self.era, self.s["screen"], self.pane.get_window() or None; me = me.get_xid() if me else 0
         def work():
-            data, words = [saved(p) for p in pictures], t
+            data, words, view = [saved(p) for p in pictures], t, None
             if look:
                 pic, front = screen(me)
-                if pic: data.append(("image/png", pic)); words = f"{SEEN}{front})\n{t}"
+                if pic: data.append(("image/png", pic)); words = f"{SEEN}{front})\n{t}"; view = opened(pic)
                 elif front: GLib.idle_add(self.pane.note, front)
-            GLib.idle_add(go, data, words)
-        def go(data, words):
+            GLib.idle_add(go, data, words, view)
+        def go(data, words, view):
             self.sending -= 1
             # stopped, or a new conversation, before it was sent
             if era != self.era: return self.busy() or self.state("rests")
             self.going.remove(shown)
-            if self.agent.say(words, data, shown): self.state("waits" if self.wait else "works", self.step)
+            if self.agent.say(words, data, shown): view and self.pane.with_screen(shown[3], view); self.state("waits" if self.wait else "works", self.step)
             else: self.give_back(shown, "It could not be sent. Your words are back in the box."); self.agent.busy or self.state("failed" if self.icon.state == "failed" else "rests")
         self.eyes.submit(work); self.state("waits" if self.wait else "works")
 
@@ -1086,6 +1098,10 @@ def screen(pane):
     finally:
         try: os.remove(f)
         except OSError: pass
+
+
+def opened(pic):
+    l = GdkPixbuf.PixbufLoader(); l.write(pic); l.close(); return l.get_pixbuf()
 
 
 def short_lines(t, n=30): l = t.split("\n"); return "\n".join(l[:n]) + ("\n…" if len(l) > n else "")

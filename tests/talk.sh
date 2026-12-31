@@ -50,9 +50,10 @@ d, n, r = p.get_pixels(), p.get_n_channels(), p.get_rowstride()
 # the blue of the button to send with is nowhere else on this screen
 print(p.get_width(), sum(d[y * r + x * n:y * r + x * n + 3] == b"\x1d\x6f\xd1" for y in range(p.get_height()) for x in range(p.get_width())))
 P
+ok "the message says that the screen went with it"  'says "with your screen"'
 ok "without the pane itself"                     'read -r a b < seen; [ "$a" = 1400 ] && [ "$b" = 0 ] || { cat seen; false; }'
-$D click --id "$W" --match "Show my screen" >/dev/null; say "What is on my list?"; says "bread & butter" >/dev/null
-ok "unless that is switched off"                 'h=$(heard "What is on my list?"); [ "$h" = "0 What is on my list?" ] || { echo "$h"; false; }'
+went=$(rows | grep -o "with your screen" | wc -l); $D click --id "$W" --match "Send my screen" >/dev/null; say "What is on my list?"; says "bread & butter" >/dev/null
+ok "unless that is switched off"                 '[ "$(rows | grep -o "with your screen" | wc -l)" = "$went" ] && h=$(heard "What is on my list?"); [ "$h" = "0 What is on my list?" ] || { echo "$h"; false; }'
 $D end >/dev/null; for _ in $(seq 60); do [ -z "$(mine __glow)" ] && break; sleep 0.2; done; (they nudge 100) & t=$(date +%s%N); $D shot --without "$W" --out quick.png > /dev/null; t=$((($(date +%s%N) - t) / 1000000)); g=$(mine __glow); wait $!
 ok "a look at the screen is no use of it: no glow, and no waiting for the person"  '[ -s quick.png ] && [ $t -lt 1500 ] && [ -z "$g" ] || { echo "$t ms, glow: $g"; false; }'
 # an app that takes its time over each question
@@ -63,9 +64,9 @@ for i in range(120): e=Gtk.Entry(text=f"text {i}", width_chars=6); g.attach(e, i
 w.show_all(); w.move(20,60); GLib.timeout_add_seconds(3, lambda: (GLib.timeout_add(1, lambda: (time.sleep(0.06), True)[1]), False)[1]); Gtk.main()' 2>/dev/null & slow=$!; $D find --title Slow --timeout 20 >/dev/null; sleep 3.5
 $D gone >/dev/null 2>&1; t=$(date +%s%N); $D shot --without "$W" --out slow.png > slow.out; t=$((($(date +%s%N) - t) / 1000000))
 ok "an app that is slow to answer does not hold the picture up"  '[ -s slow.png ] && [ $t -lt 3500 ] || { echo "$t ms"; cat slow.out; false; }'
-$D click --id "$W" --match "Show my screen" >/dev/null; say "one of them takes its time"
+$D click --id "$W" --match "Send my screen" >/dev/null; say "one of them takes its time"
 ok "it goes nowhere when it could not be looked through for passwords"  'T=60 until_ "[ -n \"\$(heard \"one of them takes its time\")\" ]"; [ "$(heard "one of them takes its time")" = "0 one of them takes its time" ] && says "Your screen did not go along this time" || { heard "one of them takes its time"; false; }'
-kill $slow; $D click --id "$W" --match "Show my screen" >/dev/null
+kill $slow; $D click --id "$W" --match "Send my screen" >/dev/null
 out=$($D shot --without 99999999 --out none.png 2>&1)
 ok "a window that is not there cannot be left out"  '[[ $out == *NO_SUCH_WINDOW* ]] && [ ! -e none.png ] || { echo "$out"; false; }'
 # words are chosen and answered
@@ -101,7 +102,7 @@ sleep 7.5
 ok "and nothing of the old one comes into it"    'new=$(grep -o "\"session\": \"[^\"]*\"" "$conf"); [ -n "$new" ] && [ "$new" != "$old" ] && ! rows | grep -q "made shorter" || { echo "$old $new"; rows; false; }'
 # once without and once with a picture of the screen, which takes a moment to be made
 for with in 0 1; do
-  $D click --id "$W" --match "Show my screen" >/dev/null; [ "$(grep -o '"screen": [a-z]*' "$conf")" = "\"screen\": $([ $with = 1 ] && echo true || echo false)" ] || $D click --id "$W" --match "Show my screen" >/dev/null
+  $D click --id "$W" --match "Send my screen" >/dev/null; [ "$(grep -o '"screen": [a-z]*' "$conf")" = "\"screen\": $([ $with = 1 ] && echo true || echo false)" ] || $D click --id "$W" --match "Send my screen" >/dev/null
   say "a long read"; says "150k of 400k" >/dev/null; says Ready >/dev/null; n=$(wc -l < "$log"); $D click --id "$W" --match Compact >/dev/null; sleep 0.4; say "What did we buy, $with?"; typed=$(tail -n +$((n+1)) "$log" | grep -c ^SHORTER)
   T=60 until_ "[ -n \"\$(heard \"What did we buy, $with\")\" ]"; tail -n +$((n+1)) "$log" | grep -oE "^SHORTER|What did we buy, $with" | tr '\n' ' ' > order
   ok "what is written meanwhile waits for it$([ $with = 1 ] && echo ", also with a picture")"  '[ $typed = 0 ] && [ "$(cat order)" = "SHORTER What did we buy, $with " ] && [[ "$(heard "What did we buy, $with")" == $with* ]] || { echo "ended before it was typed: $typed; order: $(cat order)"; false; }'
