@@ -45,6 +45,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.32.1 | Nothing is typed while a menu is open. Right Hand no longer asks when it only looks. `edit` and `fill` say in words what was put in and taken out. The recorder keeps whole names on a screen at double size. |
 | 0.33.0 | "Stay with me" in Right Hand: after a job the person works on what it left, and when they say go on, the agent hears in words what is different in its windows and files, and does the rest the same way. |
 | 0.33.1 | What Right Hand could not compare after the person's turn is told to them in words meant for them. |
+| 0.33.2 | An agent that is stopped, or goes away, gives the screen back at once: the glow does not stay for minutes. |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
