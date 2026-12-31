@@ -992,7 +992,7 @@ class App:
             if again:
                 found = stay("tell")
                 words = (FOUND + "\n" + found + SO_FAR if found else AGAIN) + "\n" + t
-                if found.startswith("CHANGED"): GLib.idle_add(self.pane.note, "It hears what is different:\n" + short_lines(re.sub(r"(?<![\w.])/(?:[^/\s\"]+/)+", "", re.sub(r" \(id \d+\)", "", "\n".join(found.split("\n")[1:]))), 12))
+                if found and not found.startswith("NO_CHANGE"): GLib.idle_add(self.pane.note, ("It hears what is different:\n" if found.startswith("CHANGED") else "Not all of it could be compared, and it hears that:\n") + short_lines(re.sub(r"(?<![\w.])/(?:[^/\s\"]+/)+", "", re.sub(r" \(id \d+\)", "", "\n".join(found.split("\n")[1:]))), 12))
             if look:
                 pic, front = screen(me)
                 if pic: data.append(("image/png", pic)); words = f"{SEEN}{front})\n{words}"; view = opened(pic)

@@ -81,7 +81,7 @@ Decided against:
 Done in 0.33.0:
 - [x] Stay with me (`stay.rs`, Right Hand): after each job of its own hands, with `begin` or without, the words of its windows, a picture of each and copies of their files are kept in `$XDG_RUNTIME_DIR/glowhand/stay`
       (24 MB a file, 64 MB in all). "Go on" compares: fields and lists in words, text files line by line, of other files the agent gets the copy to compare, of an app without words the two pictures. Who did it is
-      not known, and the words do not claim it. "Your turn" in the middle of a job tells the same way. A file that was changed while its window looks as before: the agent is told to open it anew first; with
+      not known, and the words do not claim it; what could not be compared is told as not known (`NOT_KNOWN`), never as unchanged. "Your turn" in the middle of a job tells the same way. A file that was changed while its window looks as before: the agent is told to open it anew first; with
       the real Claude, WordCraft wrote over such a change once before that was there (`stay.sh`, `stay_web.sh`, `stay_pane.sh`).
 - [x] `MENU_OPEN` says which command to send again.
 

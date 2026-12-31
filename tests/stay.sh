@@ -39,7 +39,13 @@ kill $app; sleep 0.3
 # an app that tells nothing of itself; how large it is made is what the person did
 /usr/bin/python3 "$here/canvas.py" drawn draw.log & W=$($D find --title drawn --timeout 20); sleep 0.5; g=$($D windows | awk -F'\t' '$3=="drawn"{print $2}'); gx=${g%%,*}; gy=$(cut -d, -f2 <<<"$g" | cut -d' ' -f1); job $D click --id "$W" --x $((gx+300)) --y $((gy+300)); tell; first=$out
 they to $((gx+60)),$((gy+120)) click; sleep 0.5; xdotool windowsize "$W" 700 500; sleep 0.5; tell
-ok "an app without words: its pictures from before and now" '[[ $first == NO_CHANGE* ]] && says "it looks different" && [ -s "$(grep -oE "looked: [^ ]+png" <<<"$out" | cut -d" " -f2)" ] || { echo "first: $first"; echo "$out"; false; }'
+ok "an app without words: its pictures from before and now" '[[ $first == NO_CHANGE* && $first == *"tells no words"*"out of sight is not known"* ]] && says "it looks different" && [ -s "$(grep -oE "looked: [^ ]+png" <<<"$out" | cut -d" " -f2)" ] || { echo "first: $first"; echo "$out"; false; }'
+# nothing to compare with: that is not the same as nothing changed
+job $D click --id "$W" --x $((gx+300)) --y $((gy+300)); rm "$XDG_RUNTIME_DIR/glowhand/stay/$W.png"; tell
+ok "without a picture to compare it says that it is not known" '[[ $out == NOT_KNOWN* && $out != *NO_CHANGE* ]] && says "could not be compared" || { echo "$out"; false; }'
+/usr/bin/python3 "$here/stay.py" 3 & app=$!; F=$W; W=$($D find --title "stay three" --timeout 20); $D wait --id "$W" >/dev/null; job $D click --id "$W" --match "With pictures"; : > "$XDG_RUNTIME_DIR/glowhand/stay/words-$W"; tell
+ok "words that could not be read are not all new"          '[[ $out != *"new:"* ]] && says "its words could not be compared" || { echo "$out"; false; }'
+kill $app; W=$F
 ok "what is kept is for the person alone"                  '[ "$(stat -c %a "$XDG_RUNTIME_DIR/glowhand/stay")" = 700 ]'
 $D __stay forget; out=$($D __stay tell 2>&1)
 ok "forgotten, nothing is left"                            '[ ! -e "$XDG_RUNTIME_DIR/glowhand/stay" ] && says "ERROR NOTHING_KEPT"'

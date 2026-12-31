@@ -215,7 +215,9 @@ fn tell() -> R<()> {
     let open = s.windows();
     let was: Vec<Vec<&str>> = list.lines().map(|l| l.splitn(4, '\t').collect()).filter(|l: &Vec<&str>| l.len() == 4).collect();
     let mut out: Vec<(String, Vec<String>)> = vec![];
-    let (mut before, mut now, mut unlike) = (vec![], vec![], vec![]);
+    let (mut before, mut now) = (vec![], vec![]);
+    // what was found to be as it was, how far that is known, and whether something could not be compared at all
+    let (mut same, mut unknown) = (vec![], false);
     let q = |t: &str| format!("{:?}", brief::name(t, 90));
     let windows: Vec<(u32, u32, &str)> = was.iter().filter(|l| l[0] == "window").filter_map(|l| Some((l[1].parse().ok()?, l[2].parse().ok()?, l[3]))).collect();
     let mut new_files: Vec<PathBuf> = vec![];
@@ -227,15 +229,27 @@ fn tell() -> R<()> {
         let files: Vec<PathBuf> = shown(&s, w).into_iter().filter_map(|f| f.canonicalize().ok()).collect();
         let old: Vec<Item> = std::fs::read_to_string(home().join(format!("words-{w}"))).unwrap_or_default().lines().filter_map(Item::read).collect();
         let new = items(&s, w);
-        let mut said = differences(&old, &new);
+        // an app that has told words once and none the other time was not heard: that is no difference
+        let deaf = old.is_empty() != new.is_empty();
+        let mut said = if deaf { vec![] } else { differences(&old, &new) };
         if is != title { said.insert(0, format!("its title is now {}", q(&is))) }
         let named = |t: &str| format!("window {} (id {w})", q(t));
+        let mut known = String::new();
         if said.is_empty() {
             // an app that tells little of itself: its picture still shows that something is different
             let (pic, then) = (home().join(format!("{w}-now.png")), home().join(format!("{w}.png")));
-            if let (true, Ok(a), Ok(b)) = (then.exists() && picture(w, &pic), image::open(&then), image::open(&pic)) { if other(&a.to_rgb8(), &b.to_rgb8()) { said.push(format!("it looks different, but tells no words for it. How it looked: {}. How it looks now: {}", then.display(), pic.display())) } }
+            let dots = if then.exists() && picture(w, &pic) { image::open(&then).ok().zip(image::open(&pic).ok()).map(|(a, b)| other(&a.to_rgb8(), &b.to_rgb8())) } else { None };
+            let seen = format!("How it looked: {}. How it looks now: {}", then.display(), pic.display());
+            let words = if deaf { "its words could not be compared" } else if old.is_empty() { "it tells no words" } else { "its words are as they were" };
+            match dots {
+                Some((_, true)) => said.push(format!("it looks different; {words}. {seen}")),
+                Some((0, _)) => known = format!("{words}, and it looks as it did; what is out of sight is not known"),
+                Some((n, _)) => known = format!("{words}, and it looks almost as it did: {n} dots differ, as much as a cursor makes, or a small change. {seen}"),
+                None => { known = format!("{words}, and its picture could not be compared: look at it yourself"); unknown |= deaf || old.is_empty() }
+            }
         }
-        if said.is_empty() { stale.extend(files.iter().map(|f| (f.clone(), w))); unlike.push(named(title)) } else { out.push((named(title), said)) }
+        unknown |= deaf && said.is_empty();
+        if said.is_empty() { stale.extend(files.iter().map(|f| (f.clone(), w))); same.push(format!("{}: {known}", named(title))) } else { out.push((named(title), said)) }
         before.extend(old); now.extend(new); new_files.extend(files);
     }
     for w in open.iter().filter(|&&w| !windows.iter().any(|o| o.0 == w) && !s.is_popup(w) && !s.is_pane(w) && windows.iter().any(|o| o.1 != 0 && o.1 == s.pid(w))) { out.push((format!("a window was opened: {} (id {w})", q(&s.title(*w))), vec![])) }
@@ -266,22 +280,22 @@ fn tell() -> R<()> {
     new_files = new_files.into_iter().filter(|f| !known.contains(f)).collect();
     new_files.dedup();
     for f in new_files { out.push((format!("a window of the job shows this file now: {}", f.display()), vec![])) }
-    if out.is_empty() { println!("NO_CHANGE seen in what the job left{}", if unlike.is_empty() { String::new() } else { format!(": {}", brief::list(&unlike, 4, ", ")) }); return Ok(()) }
-    println!("CHANGED while it was the person's turn:");
+    if out.is_empty() { println!("{}", if unknown { "NOT_KNOWN whether something is different: not all that the job left could be compared" } else { "NO_CHANGE seen so far in what the job left" }) }
+    else { println!("CHANGED while it was the person's turn:") }
     for (head, lines) in out {
         println!("- {head}");
         for l in lines.iter().take(MOST) { println!("  - {l}") }
         if lines.len() > MOST { println!("  - and {} more: look for yourself", lines.len() - MOST) }
     }
-    if !unlike.is_empty() { println!("- as it was: {}", brief::list(&unlike, 4, ", ")) }
+    for l in same { println!("- {l}") }
     Ok(())
 }
-/// More than a cursor that blinks.
-fn other(a: &image::RgbImage, b: &image::RgbImage) -> bool {
-    if a.dimensions() != b.dimensions() { return true }
+/// How many dots differ, and whether that is more than a cursor that blinks.
+fn other(a: &image::RgbImage, b: &image::RgbImage) -> (u64, bool) {
+    if a.dimensions() != b.dimensions() { return (u64::from(b.width()) * u64::from(b.height()), true) }
     let area = u64::from(a.width()) * u64::from(a.height());
-    let n = a.pixels().zip(b.pixels()).filter(|(x, y)| (0..3).any(|i| x[i].abs_diff(y[i]) > 24)).count() as u64;
-    n > 150.max(area / 20_000)
+    let n = a.pixels().zip(b.pixels()).filter(|(x, y)| (0..3).any(|i| x[i] != y[i])).count() as u64;
+    (n, n > 150.max(area / 20_000))
 }
 /// Only what this module has put there: its folder holds nothing else.
 fn forget() { let _ = std::fs::remove_dir_all(home()); }
