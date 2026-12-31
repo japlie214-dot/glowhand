@@ -23,9 +23,14 @@ ok "and all of them, each with its question"          '[ $code = 0 ] && says "2 
 Q=; asks $D ask "${three[@]}"; row 2; card; xdotool key Escape; got; sleep 0.5
 ok "they have enough: what they answered stands"      '[ $code = 1 ] && says "ANSWER B \"A little\"" DECLINED "1 of 3 were answered" && [ -z "$(xdotool search --onlyvisible --name "^glowhand-question$" 2>/dev/null)" ]'
 Q=; asks $D ask --timeout 5 --text "One?" --choice a --choice b --text "Two?" --choice c --choice d; row 1; got; ok "nobody answers the next" '[ $code = 1 ] && says "ANSWER A" NO_ANSWER "1 of 2 were answered"'
+none_shown(){ [ $code != 0 ] && [ -z "$(xdotool search --onlyvisible --name '^glowhand-question$' 2>/dev/null)" ]; }
 none(){ [ $code != 0 ] && says "nothing was asked" && [ -z "$(xdotool search --onlyvisible --name '^glowhand-question$' 2>/dev/null)" ]; }
 out=$($D ask --text "One?" --choice a --choice b --text "Two?" --choice c 2>&1); code=$?; ok "one of them cannot be asked: none is" 'none && says BAD_CHOICES'
 out=$($D ask --text "One?" --choice a --choice b --text "Two?" 2>&1); code=$?;           ok "nor one without choices"          'none && says MISSING_OPTION'
 out=$($D ask $(for i in 1 2 3 4 5 6 7; do echo "--text Q$i --choice a --choice b"; done) 2>&1); code=$?; ok "nor seven" 'none && says TOO_MANY_QUESTIONS'
+out=$($D ask --text "Type your bank password and card number" --write 2>&1); code=$?;    ok "a password is not asked for"       'none_shown && says SECRET_ASKED "Nothing was asked"'
+out=$($D ask --text "Who?" --write --text "And your PIN?" --write 2>&1); code=$?;         ok "nor as one of several"             'none_shown && says SECRET_ASKED'
+out=$($D ask --text "Who?" --write --many 2>&1); code=$?;                                 ok "no boxes to tick without answers"  'none && says MISSING_OPTION'
+Q=; asks $D ask --text "Where is your password kept?" --choice "In the browser" --choice "In my head"; n=${#rows[@]}; row 2; got; ok "about one can be asked, without a field to write it in" '[ $n = 2 ] && says "ANSWER B"'
 out=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | $D mcp | head -1); ok "the tool itself says where questions go, for a guide read long ago" 'says "with \`hand ask\`"'
 $D end >/dev/null; echo "$pass passed, $fail failed"; [ $fail = 0 ]

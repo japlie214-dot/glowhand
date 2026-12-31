@@ -389,7 +389,7 @@ pub const SEVERAL: usize = 6;
 /// Each on its own card, one after the other, and each answer is printed as it comes: what was answered before they had enough still counts.
 pub fn several(s: &X, them: &[Asked], seconds: impl Fn() -> u64) -> R<()> {
     // all of it is looked at before the first is shown
-    for q in them { fits(&plain(&q.text), DECIDE)? }
+    for q in them { fits(&plain(&q.text), DECIDE, if q.all.is_empty() { Kind::Write } else { Kind::Choose })? }
     let n = them.len();
     for (i, q) in them.iter().enumerate() {
         match choose(s, &format!("{} of {n}: ", i + 1), &q.text, &q.all, q.many, seconds()) {
@@ -413,7 +413,7 @@ pub fn choose(s: &X, which: &str, text: &str, all: &[Choice], many: bool, second
 
 fn ask(s: &X, who: &str, text: &str, (all, kind): ((&[Choice], bool), Kind), near: Option<Rect>, seconds: u64, say: &str) -> R<Answer> {
     let text = plain(text);
-    fits(&text, say)?;
+    fits(&text, say, kind)?;
     if crate::screen::private() { return Err(Fail::new("NOBODY_THERE", "this is the second screen, where nobody sees a question; nothing was sent").next("ask with `hand ask`, without `hand screen --`, or in the chat")) }
     if glow::locked_screen() { return Err(Fail::new("SCREEN_LOCKED", "the screen is locked, so nobody would see the question; nothing was sent").next("ask in the chat, and wait for their answer")) }
     if glow::stopped() { return Err(glow::stopped_fail()) }
@@ -421,9 +421,12 @@ fn ask(s: &X, who: &str, text: &str, (all, kind): ((&[Choice], bool), Kind), nea
     while_asking("The agent waits for your answer", || put(s, who, &text, all, near, seconds, kind))
 }
 /// Whether it can be asked like this at all.
-fn fits(text: &str, say: &str) -> R<()> {
+fn fits(text: &str, say: &str, kind: Kind) -> R<()> {
     if text.is_empty() { return Err(Fail::new("NO_QUESTION", "there is nothing to ask; nothing was sent").next(say)) }
     if text.chars().count() > LONGEST { return Err(Fail::new("QUESTION_TOO_LONG", format!("a question has {LONGEST} characters at most, as it has to be read before it is answered; nothing was sent")).next("put the details in the chat, and ask here in one sentence")) }
+    if kind == Kind::Write && crate::fill::refuse_secret(text).is_err() {
+        return Err(Fail::new("SECRET_ASKED", "a password, a card number or a one-time code is not asked for: they type it themselves where it belongs. Nothing was asked").next("show them the field: hand draw --id ID --mark \"Password=Yours to type\" --wait. A question about it, not for it, goes with --choice"))
+    }
     Ok(())
 }
 /// While the agent waits for something it has asked for: what the person does then is their answer, and not yet their turn.
@@ -462,7 +465,8 @@ fn put(s: &X, who: &str, text: &str, (all, many): (&[Choice], bool), near: Optio
         .unwrap_or(Rect { x: 0, y: 0, w: sw, h: sh });
     // as large as the text of an app at the size this screen is used at, and always whole on it
     let mut em = (monitor.w / 80).min(monitor.h / 48).clamp(14, 44);
-    let reader = if kind == Kind::YesNo { None } else { Reader::new(s) };
+    // under a question about passwords there is no field to write one in
+    let reader = if kind == Kind::YesNo || kind == Kind::Choose && std::iter::once(text).chain(all.iter().map(|c| c.label.as_str())).any(|t| crate::fill::refuse_secret(t).is_err()) { None } else { Reader::new(s) };
     if kind == Kind::Write && reader.is_none() { return Err(Fail::new("NO_KEYBOARD", "the keys they press cannot be read here, so there is no field to write in; nothing was asked").next("ask in the chat; for later: install libxkbcommon0")) }
     let mut now = Now { left: seconds, over: None, ticked: vec![false; all.len()], written: reader.as_ref().map(|_| Field::new(LONG)), writing: false, look: Look::default() };
     let sized = |now: &Now, em: i32, monitor: &Rect| if now.look.folded { bar(text, now, em, now.look.width(if kind == Kind::Write { 40 } else { 34 } * em, 24 * em, monitor.w - 2 * em)) } else if kind == Kind::YesNo { yes_no(who, text, now, em, monitor.w - 2 * em) } else { {
@@ -749,5 +753,11 @@ mod tests {
     fn the_edges_can_be_pulled_and_the_rest_moves_it() {
         assert_eq!([(300, 200), (2, 200), (597, 200), (300, 397), (595, 395), (3, 398)].map(|p| edge(p.0, p.1, 600, 400, 20)),
             [None, Some(Hold::Size(-1, false)), Some(Hold::Size(1, false)), Some(Hold::Size(0, true)), Some(Hold::Size(1, true)), Some(Hold::Size(-1, true))]);
+    }
+    #[test]
+    fn a_password_is_not_asked_for_but_may_be_asked_about() {
+        for t in ["Type your bank password and card number", "Which PIN?", "The one-time code from the SMS?", "Kata sandi?"] { assert_eq!(fits(t, "", Kind::Write).unwrap_err().code, "SECRET_ASKED", "{t}") }
+        for t in ["Your father: name, age, job?", "Which pass for the season?"] { assert!(fits(t, "", Kind::Write).is_ok(), "{t}") }
+        assert!(fits("Shall I press Forgot password?", "", Kind::YesNo).is_ok() && fits("Where is your password kept?", "", Kind::Choose).is_ok());
     }
 }

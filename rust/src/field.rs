@@ -76,7 +76,8 @@ impl Laid {
             let open = |n: &str| libloading::Library::new(n).map_err(|e| missing(e.to_string()));
             let lib = Libs { cairo: open("libcairo.so.2")?, pango: open("libpango-1.0.so.0")?, pc: open("libpangocairo-1.0.so.0")?, gobject: open("libgobject-2.0.so.0")? };
             // the libraries keep state of their own, so they stay loaded until the command ends
-            for n in ["libcairo.so.2", "libpango-1.0.so.0", "libpangocairo-1.0.so.0", "libgobject-2.0.so.0"] { std::mem::forget(open(n)?) }
+            static KEPT: std::sync::Once = std::sync::Once::new();
+            KEPT.call_once(|| for n in ["libcairo.so.2", "libpango-1.0.so.0", "libpangocairo-1.0.so.0", "libgobject-2.0.so.0"] { std::mem::forget(open(n)) });
             let mut px = vec![0u8; 4];
             let surface = f!(lib.cairo, b"cairo_image_surface_create_for_data", unsafe extern "C" fn(*mut u8, c_int, c_int, c_int, c_int) -> P)(px.as_mut_ptr(), 1, 1, 1, 4);
             let cr = f!(lib.cairo, b"cairo_create", unsafe extern "C" fn(P) -> P)(surface);

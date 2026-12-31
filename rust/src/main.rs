@@ -2844,10 +2844,13 @@ fn dispatch(a: &Args) -> R<()> {
             let s = X::open()?;
             let seconds = if a.get("timeout").is_some() { a.num("timeout")?.clamp(5, ask::LONGEST_WAIT as i32) as u64 } else { ask::patience(&s) };
             if a.get("write").is_some() && a.get("choice").is_some() { return Err(Fail::new("OPTIONS_CONFLICT", "--write is a question without choices; nothing was asked").next("leave out one of them: under choices there is a field for words of their own anyway")) }
+            let lone = |p: &Args| if p.get("many").is_some() && p.get("choice").is_none() { Err(Fail::new("MISSING_OPTION", "--many goes with --choice; nothing was asked").next("give two to four of --choice \"Label=what it means\"")) } else { Ok(()) };
+            lone(a)?;
             if let Some(more) = a.get("more") {
                 let mut them = vec![];
                 let (mut part, mut more) = (Args { cmd: "ask".into(), opt: a.opt.clone() }, Some(more.to_string()));
                 loop {
+                    lone(&part)?;
                     let all = match part.get("choice") {
                         Some(given) if part.get("write").is_none() => ask::choices(given)?,
                         None if part.get("write").is_some() => vec![],
@@ -2866,7 +2869,6 @@ fn dispatch(a: &Args) -> R<()> {
                 println!("{}", ask::choose(&s, "", a.need("text")?, &all, a.get("many").is_some(), seconds)?);
                 return Ok(());
             }
-            if a.get("many").is_some() { return Err(Fail::new("MISSING_OPTION", "--many goes with --choice; nothing was asked").next("give two to four of --choice \"Label=what it means\"")) }
             ask::question(&s, "The agent asks:", a.need("text")?, None, seconds)?;
             println!("YES the person agreed, to this one thing");
             return Ok(());

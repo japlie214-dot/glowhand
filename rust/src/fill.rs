@@ -387,7 +387,7 @@ pub fn refuse_secret(name: &str) -> R<()> {
     // a season pass is none
     let alone = joined == "pass";
     if alone || spaced.split_whitespace().any(|t| ["pin", "passwd", "pwd", "cvv", "cvc", "csc", "secret", "token", "otp", "iban"].contains(&t))
-        || ["password", "passwort", "passcode", "passphrase", "cardnumber", "cardno", "creditcard", "debitcard", "securitycode", "accountnumber", "apikey", "katasandi"].iter().any(|p| joined.contains(p)) {
+        || ["password", "passwort", "passcode", "passphrase", "cardnumber", "cardno", "creditcard", "debitcard", "securitycode", "accountnumber", "apikey", "katasandi", "onetimecode", "onetimepass", "verificationcode", "kodeverifikasi"].iter().any(|p| joined.contains(p)) {
         return Err(Fail::new("PASSWORD_FIELD", "this tool does not write passwords or card numbers").next("ask the user to type it"));
     }
     Ok(())
@@ -526,7 +526,7 @@ mod tests {
     }
     #[test]
     fn secrets_are_known_however_they_are_written() {
-        for n in ["Card number", "Card-number", "card_number", "CardNumber", "Credit card no.", "PIN", "Your PIN:", "New Password", "API key", "CVV2 / CVC", "Pass", "pass:", "pwd"] { assert!(refuse_secret(n).is_err(), "{n}") }
+        for n in ["Card number", "Card-number", "card_number", "CardNumber", "Credit card no.", "PIN", "Your PIN:", "New Password", "API key", "CVV2 / CVC", "One-time code", "Verification code", "Pass", "pass:", "pwd"] { assert!(refuse_secret(n).is_err(), "{n}") }
         for n in ["Name", "Season pass", "Passenger", "Pinned", "Postcard text", "Spinning", "Opinion", "Number of cards"] { assert!(refuse_secret(n).is_ok(), "{n}") }
     }
     #[test]

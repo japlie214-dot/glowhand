@@ -91,6 +91,7 @@ Done in 0.34.0:
 - [x] The card of a question can be dragged, pulled wider and taller, and folded to a bar; place and width are kept (`question/place` in the data folder) for the next one that does not belong beside a button.
 - [x] The glow stayed blue while the person moved, after a drawing they had been asked to follow. `draw --wait` without `--timeout` was killed by its own limit after 90 s, though the drawing stays 120 s, and the killed
       command left the note `asking` behind, with which their moves count as an answer. Such notes (`glow::note`) now count only while their writer is alive, and the limit is made in one place (`time_limit`).
+- [x] A question for a password, card number or one-time code is refused (`SECRET_ASKED`); about one it can be asked with choices, and then without the field.
 - [ ] No input method (ibus, fcitx) in this field: Japanese can be pasted, not composed.
 - [ ] Not shown yet that the three places are enough after a long time: in a short trial (Sonnet 5.6, 31 Dec 2026) the guide of 0.33.2 was enough as well.
 
