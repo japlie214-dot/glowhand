@@ -992,7 +992,7 @@ class App:
             if again:
                 found = stay("tell")
                 words = (FOUND + "\n" + found + SO_FAR if found else AGAIN) + "\n" + t
-                if found and not found.startswith("NO_CHANGE"): GLib.idle_add(self.pane.note, ("It hears what is different:\n" if found.startswith("CHANGED") else "Not all of it could be compared, and it hears that:\n") + short_lines(re.sub(r"(?<![\w.])/(?:[^/\s\"]+/)+", "", re.sub(r" \(id \d+\)", "", "\n".join(found.split("\n")[1:]))), 12))
+                if not found.startswith("NO_CHANGE"): GLib.idle_add(self.pane.note, told(found))
             if look:
                 pic, front = screen(me)
                 if pic: data.append(("image/png", pic)); words = f"{SEEN}{front})\n{words}"; view = opened(pic)
@@ -1220,6 +1220,13 @@ def screen(pane):
 
 def opened(pic):
     l = GdkPixbuf.PixbufLoader(); l.write(pic); l.close(); return l.get_pixbuf()
+
+
+def told(found):
+    """What the agent hears after the person's turn, as the person reads it: short names, and what is asked of the agent is not asked of them."""
+    if not found: return "What is different is not known this time. It is told to look first."
+    lines = re.sub(r" \(id \d+\)", "", "\n".join(found.split("\n")[1:])).replace("look at it yourself", "it is told to look there")
+    return ("It hears what is different:\n" if found.startswith("CHANGED") else "It is not known whether something is different, and it hears that:\n") + short_lines(re.sub(r"(?<![\w.])/(?:[^/\s\"]+/)+", "", lines), 12)
 
 
 def short_lines(t, n=30): l = t.split("\n"); return "\n".join(l[:n]) + ("\n…" if len(l) > n else "")

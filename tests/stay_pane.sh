@@ -29,6 +29,12 @@ ok "a click goes through to the window, and nobody is asked meanwhile" '! $D tre
 write "make the rest like this"
 ok "the agent hears what is different, and then the words"   'until_ "heard | grep -q \"make the rest like this\"" && heard | grep -qE "It is your turn again.*centre.*put in.*gone: words .*Page about Honey.*make the rest like this" || { heard; false; }'
 ok "the person sees what it heard, and the line is gone"     'says "It hears what is different" && [ "$(lines)" = 0 ]'
+# what was kept to compare with is gone: of one window, and then altogether
+k=$XDG_RUNTIME_DIR/glowhand/stay
+sleep 1; write "a second draft"; press "Stay with me"; says "Let go" >/dev/null; rm "$k/$A3.png"; : > "$k/words-$A3"; press "Go on"
+ok "what could not be compared is named, and who looks there" 'says "It is not known whether something is different" && says "stay three" && says ": its words could not be compared" && says "it is told to look there" && until_ "heard | grep -q \"NOT_KNOWN.*look at it yourself\"" && ! $D tree --id "$W" --full | grep -q "look at it yourself"'
+sleep 1; write "a third draft"; press "Stay with me"; says "Let go" >/dev/null; rm "$k/list"; press "Go on"
+ok "when nothing is left to compare with, the person hears that" 'says "What is different is not known this time" && until_ "heard | grep -q \"look first\"" || { heard | tail -c 600; false; }'
 sleep 1; write "another draft"; press "Stay with me"; says "Let go" >/dev/null; press "Let go"
 ok "let go: it is forgotten"                                 'says "I have forgotten" && until_ "[ ! -e $XDG_RUNTIME_DIR/glowhand/stay ]" && [ "$(lines)" = 0 ] && [ -z "$(at "$W" "Go on")" ]'
 ok "nothing went wrong inside"                               '! grep -A6 Traceback "$XDG_RUNTIME_DIR/glowhand/righthand.err"'

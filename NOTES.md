@@ -78,6 +78,9 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
+Done in 0.33.1:
+- [x] What the pane says when something could not be compared after "Your turn" is meant for the person: "it is told to look there", where the agent hears "look at it yourself". When nothing kept is left, the pane says that too.
+
 Done in 0.33.0:
 - [x] Stay with me (`stay.rs`, Right Hand): after each job of its own hands, with `begin` or without, the words of its windows, a picture of each and copies of their files are kept in `$XDG_RUNTIME_DIR/glowhand/stay`
       (24 MB a file, 64 MB in all). "Go on" compares: fields and lists in words, text files line by line, of other files the agent gets the copy to compare, of an app without words the two pictures. Who did it is
