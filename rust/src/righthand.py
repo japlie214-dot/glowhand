@@ -964,7 +964,10 @@ def screen(pane):
     """What the person has before them, without the pane, and the window in front; glowhand paints over passwords."""
     f = os.path.join(GLOW, "view.png")
     try:
-        r = subprocess.run([hand, "shot", "--without", str(pane), "--max-width", "1400", "--out", f], capture_output=True, text=True, timeout=8)
+        for again in (True, False):
+            r = subprocess.run([hand, "shot", "--without", str(pane), "--max-width", "1400", "--out", f], capture_output=True, text=True, timeout=8)
+            # a browser that is looked into for the first time is slow, and quick from then on: passwords are looked for once more
+            if not (again and "not every window" in r.stdout): break
         if r.returncode: print("no picture of the screen:", r.stdout.strip()[:300], r.stderr.strip()[:300], file=sys.stderr); return None, ""
         front = next((l[6:] for l in r.stdout.split("\n") if l.startswith("FRONT ")), "")
         with open(f, "rb") as d: return d.read(), f"; in front: {front}" if front else ""

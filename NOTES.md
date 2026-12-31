@@ -99,6 +99,8 @@ Done in 0.29.0:
 - [x] After the person's turn the agent heard only that there was one, and guessed what had become of its window. `turn::settle` names the windows from before and now. The windows are noted
       when the mouse first moves: at the first press a browser has changed its title already.
 - [x] `PLACE_LOST` stopped one command, and the next one of the same script typed all the same (an address went into a page that the person had just opened). `place.lost` holds for the script.
+- [x] `shot` announces itself with the glow and waits for the person to pause, up to 15 s; so did each message to Right Hand, with its picture of the screen (19 s on a real screen, nothing in
+      the tests, where nobody else is at the mouse). `shot --without` only looks, and asks for neither. Boxes for passwords are looked for beside it, 2.5 s at most.
 - [ ] Right Hand asks for each step on the screen in "Ask me before it changes something" (four times for three lines in Mousepad), also when a step only looks.
 - [ ] Not tried: Right Hand with several monitors, and in a desktop whose panel does not show StatusNotifierItems (Xfce's does).
 

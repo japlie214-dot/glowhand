@@ -53,6 +53,16 @@ P
 ok "without the pane itself"                     'read -r a b < seen; [ "$a" = 1400 ] && [ "$b" = 0 ] || { cat seen; false; }'
 $D click --id "$W" --match "Show my screen" >/dev/null; say "What is on my list?"; says "bread & butter" >/dev/null
 ok "unless that is switched off"                 'h=$(heard "What is on my list?"); [ "$h" = "0 What is on my list?" ] || { echo "$h"; false; }'
+$D end >/dev/null; for _ in $(seq 60); do [ -z "$(mine __glow)" ] && break; sleep 0.2; done; (they nudge 100) & t=$(date +%s%N); $D shot --without "$W" --out quick.png > /dev/null; t=$((($(date +%s%N) - t) / 1000000)); g=$(mine __glow); wait $!
+ok "a look at the screen is no use of it: no glow, and no waiting for the person"  '[ -s quick.png ] && [ $t -lt 1500 ] && [ -z "$g" ] || { echo "$t ms, glow: $g"; false; }'
+# an app that takes its time over each question
+/usr/bin/python3 -c '
+import time, gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk, GLib
+w=Gtk.Window(title="Slow"); g=Gtk.Grid(); w.add(g)
+for i in range(120): e=Gtk.Entry(text=f"text {i}", width_chars=6); g.attach(e, i%10, i//10, 1, 1)
+w.show_all(); w.move(20,60); GLib.timeout_add_seconds(3, lambda: (GLib.timeout_add(1, lambda: (time.sleep(0.06), True)[1]), False)[1]); Gtk.main()' 2>/dev/null & slow=$!; $D find --title Slow --timeout 20 >/dev/null; sleep 3.5
+$D gone >/dev/null 2>&1; t=$(date +%s%N); $D shot --without "$W" --out slow.png > slow.out; t=$((($(date +%s%N) - t) / 1000000)); kill $slow
+ok "an app that is slow to answer does not hold the picture up"  '[ -s slow.png ] && [ $t -lt 3500 ] || { echo "$t ms"; cat slow.out; false; }'
 # words are chosen and answered
 $D end >/dev/null; sleep 1; p=$($D tree --id "$W" --full | grep "thought about it" | grep -oE "@[0-9]+,[0-9]+ [0-9]+" | tr -d @ | tail -1); x=${p%%,*}; y=${p#*,}; w=${y#* }; y=${y% *}; they to $((x+14)),$((y+18)) down to $((x+w-4)),$((y+18)) up; sleep 0.7
 b=$(at "$W" Reply); [ -n "$b" ] || for m in $(popups); do b=$(at "$m" Reply); [ -n "$b" ] && break; done

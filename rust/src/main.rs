@@ -1225,7 +1225,18 @@ fn still_there(s: &X, w: u32, asked: &str, was: &spot::Kept, corner: (i32, i32),
 
 /// Boxes for passwords and card numbers on this part of the screen, and whether all windows could be gone through. `only`: the
 /// picture is this window's own, whatever covers it. An empty box hides nothing.
-fn secrets(s: &X, area: &Rect, only: Option<u32>) -> (Vec<Rect>, bool) {
+/// An app may take its time over each single question, such as a browser that is asked for the first time: so they are looked for beside the picture, which waits
+/// 2.5 s for it at most and takes what has been found by then.
+fn secrets(area: &Rect, only: Option<u32>) -> (Vec<Rect>, bool) {
+    let found = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let (done, hear) = std::sync::mpsc::channel();
+    let (into, area) = (found.clone(), Rect { x: area.x, y: area.y, w: area.w, h: area.h });
+    std::thread::spawn(move || { let whole = X::open().is_ok_and(|s| look_for_secrets(&s, &area, only, &into)); let _ = done.send(whole); });
+    let whole = hear.recv_timeout(std::time::Duration::from_millis(2500)).unwrap_or(false);
+    let all = std::mem::take(&mut *found.lock().unwrap_or_else(|e| e.into_inner()));
+    (all, whole)
+}
+fn look_for_secrets(s: &X, area: &Rect, only: Option<u32>, out: &std::sync::Mutex<Vec<Rect>>) -> bool {
     let start = std::time::Instant::now();
     let shown = |w: u32| -> bool {
         let Ok(g) = s.content(w) else { return false };
@@ -1235,7 +1246,7 @@ fn secrets(s: &X, area: &Rect, only: Option<u32>) -> (Vec<Rect>, bool) {
         only == Some(w) || (0..5).any(|i| (0..5).any(|j| s.window_at(l + (r - l) * (2 * i + 1) / 10, t + (b - t) * (2 * j + 1) / 10) == Some(w)))
     };
     let all: Vec<u32> = match only { Some(w) => vec![frame_of(s, w)], None => s.stacked().into_iter().rev().filter(|&w| !s.is_backdrop(w)).collect() };
-    let (mut out, mut whole) = (vec![], true);
+    let mut whole = true;
     for w in all {
         if !shown(w) { continue }
         let left = 2500u64.saturating_sub(start.elapsed().as_millis() as u64);
@@ -1254,17 +1265,17 @@ fn secrets(s: &X, area: &Rect, only: Option<u32>) -> (Vec<Rect>, bool) {
             let r = Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 };
             if r.w <= 0 || r.h <= 0 { continue }
             let on_top = || [(1, 1), (1, 5), (1, 9), (5, 5), (9, 1), (9, 9)].iter().any(|(i, j)| s.window_at(r.x + r.w * i / 10, r.y + r.h * j / 10) == Some(w));
-            if only.is_some() || on_top() { out.push(r) }
+            if only.is_some() || on_top() { out.lock().unwrap_or_else(|e| e.into_inner()).push(r) }
         }
     }
-    (out, whole)
+    whole
 }
 
 /// Takes the picture as `s.picture` does, with those boxes blacked out: (where, the picture, what to say of it). The caller says it, after what
 /// a script reads line by line.
 fn safe_picture(s: &X, area: Rect, own: Option<(u32, i32, i32)>, w: u32) -> R<(Rect, image::RgbImage, String)> {
     let only = own.filter(|_| w != 0).map(|_| w);
-    let (boxes, whole) = secrets(s, &area, only);
+    let (boxes, whole) = secrets(&area, only);
     let mut vaults = vault::places(s, &area, only);
     let (at, mut pic) = s.picture(area, own)?;
     // one may have come up or moved meanwhile: where it was and where it is
@@ -2771,6 +2782,8 @@ fn dispatch(a: &Args) -> R<()> {
                 "key" => for k in a.need("keys")?.split_whitespace() { for p in parts(k) { keysym(p)?; } },
                 _ => {}
             }
+            // the pane of Right Hand looks at the screen as the person writes to it: that takes nothing out of their hands, so there is no warning and no waiting
+            if cmd == "shot" && w == 0 && a.get("without").is_some() { return act(&s, w, a) }
             let _turn = glow::input_lock()?;
             glow::acquire()?;
             // before anything else is done the agent hears what they said

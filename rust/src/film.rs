@@ -170,7 +170,7 @@ pub fn watch(m: Rect) -> R<()> {
     let boxes: Arc<Mutex<Option<String>>> = Arc::default();
     { let (ask, boxes) = (ask.clone(), boxes.clone()); std::thread::spawn(move || { let Ok(s) = X::open() else { return }; loop {
         if ask.lock().unwrap_or_else(|e| e.into_inner()).take().is_none() { sleep(150); continue }
-        let (found, _) = crate::secrets(&s, &m, None);
+        let found = Mutex::new(vec![]); crate::look_for_secrets(&s, &m, None, &found); let found = found.into_inner().unwrap_or_default();
         *boxes.lock().unwrap_or_else(|e| e.into_inner()) = Some(found.iter().map(|r| format!("{} {} {} {}\n", r.x, r.y, r.w, r.h)).collect());
     } }); }
     let (mut looked, mut front) = (Instant::now() - Duration::from_secs(60), (0, String::new()));
