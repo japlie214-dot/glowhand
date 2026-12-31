@@ -3,6 +3,8 @@
 . "$(dirname "$(readlink -f "$0")")/lib.sh"
 B=$HOME/.local/state/glowhand/diary
 agent(){ /usr/bin/python3 "$here/steps.py" "$D" "$1" > "$1.out" 2>&1; }
+# one that is still there after its last step, as an agent that thinks: only then the job goes on
+stays(){ HAND_STAYS=$PWD/$1.go /usr/bin/python3 "$here/steps.py" "$D" "$1" > "$1.out" 2>&1 & for _ in $(seq 100); do [ -e "$1.go" ] && return; sleep 0.1; done; echo "$1 did not get there"; cat "$1.out"; }
 say(){ out=$($D diary "$@" 2>&1); }
 no(){ local w; for w in "$@"; do ! grep -qF -- "$w" <<<"$out" || { echo "there: $w"; return 1; }; done; }
 yes_(){ local w; for w in "$@"; do grep -qF -- "$w" <<<"$out" || { echo "without: $w"; return 1; }; done; }
@@ -20,7 +22,7 @@ cat > two <<X
 X
 agent one; agent two; sleep 2; say
 ok "two jobs in a row, each with its own steps and no others"      '[ "$(grep -cE "^[0-9]{2}:[0-9]{2}  " <<<"$out")" = 2 ] && [ "$(grep -c "Write the letter" <<<"$out")" = 1 ] && [ "$(sed -n "/on the list/,\$p" <<<"$out" | grep -cE "^ +- ")" -le 3 ] || { echo "$out"; false; }'
-ok "with the day, and the file that was written"                   'yes_ "Today, $(date "+%A %-d %B %Y")" "file $PWD/rosa.txt (as it was left)" || { echo "$out"; false; }'
+ok "with the day, and the file that was written"                   'yes_ "Today, $(date "+%A %-d %B %Y")" "file $PWD/rosa.txt (as it was left)" || { echo "$out"; cat one.out; false; }'
 ok "what did not work is not passed off as done"                   'yes_ "not done: Look for a thing" || { echo "$out"; false; }'
 ok "nothing that was typed is in it, and only they can read it"    '! grep -qiE "moonlight|Rosa Lind" "$B" && [ "$(stat -c %a "$B")" = 600 ] || { cat "$B"; stat -c %a "$B"; false; }'
 rm rosa.txt; say --match letter
@@ -32,11 +34,11 @@ ok "what comes after the end does not change it"                   '[ "$(grep -c
 cat > three <<X
 {"description": "Write the name", "command": "hand begin 'Fill in the list'; hand type --id $F --match Name --text 'Ada'"}
 X
-agent three; printf 'done\tYou said: call the doctor about the rash\ndone\tYou changed Name to Beatrix\n' >> "$XDG_RUNTIME_DIR/glowhand/work"
+stays three; printf 'done\tYou said: call the doctor about the rash\ndone\tYou changed Name to Beatrix\n' >> "$XDG_RUNTIME_DIR/glowhand/work"
 cat > four <<X
 {"description": "Look at the form", "command": "hand begin 'Another job'; hand windows"}
 X
-agent four; sleep 1; say
+stays four; sleep 1; say
 ok "a job that nobody ended is there, and said to be"              'yes_ "Fill in the list" "the agent left it without an end" || { echo "$out"; false; }'
 ok "that they told or changed something is there, not what"        'yes_ "You told the agent something" "You changed Name" && ! grep -qiE "rash|Beatrix" "$B" || { cat "$B"; false; }'
 xdotool key Escape; sleep 0.2; xdotool key Escape; for _ in $(seq 40); do sleep 0.3; say; grep -q "you stopped it" <<<"$out" && break; done
@@ -44,4 +46,4 @@ ok "one that they stopped says so"                                 'grep -q "Ano
 $D diary off >/dev/null; was=$(cat "$B"); agent two; sleep 1.5
 ok "switched off, nothing is added"                                '[ "$(cat "$B")" = "$was" ] || { cat "$B"; false; }'
 $D diary on >/dev/null; $D diary forget >/dev/null; say; ok "and it can be forgotten" '[ ! -e "$B" ] && yes_ "NO_JOBS" || { echo "$out"; false; }'
-kill $p; echo "$pass passed, $fail failed"; [ $fail = 0 ]
+rm -f three.go four.go; kill $p; echo "$pass passed, $fail failed"; [ $fail = 0 ]

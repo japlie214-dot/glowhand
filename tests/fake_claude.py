@@ -38,6 +38,10 @@ def turn(t):
     elif "draft" in t:
         # a job of its own on the screen, as the test has written it down
         tool("mcp__hand__exec", {"command": "hand click", "description": "Writing the draft"}); subprocess.run(["bash", os.path.join(os.environ["HOME"], "fake.job")]); words("The draft is there.")
+    elif "hold on" in t:
+        # its hands have the screen, and it thinks before the next step
+        tool("mcp__hand__exec", {"command": "hand begin", "description": "Looking at the plan"}); subprocess.run(["bash", os.path.join(os.environ["HOME"], "fake.job")]); words("Now I think.")
+        while not gone.wait(0.1): pass
     elif "which" in t:
         r = ask("AskUserQuestion", {"questions": [{"question": "Which Budi?", "options": [{"label": "Budi Santoso", "description": "from work"}, {"label": "Budi Hartono", "description": "from the club"}]}]}); words("You said " + json.dumps(r["updatedInput"]["answers"]) if r else "")
     elif "table" in t: words("| Bird | Weight |\n|---|---|\n| House sparrow | about 30 g |\n\nThis is *simple*. See https://example.org/a_b?x=1&y=2.")

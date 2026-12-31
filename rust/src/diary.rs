@@ -61,6 +61,8 @@ fn step(t: &str) -> String {
 
 /// How a job ended that did not come to its end.
 pub const STOPPED: &str = "you stopped it";
+/// Its step was called off. That may have been the person, or the agent's own program after a while.
+pub const HALTED: &str = "it was stopped in the middle";
 pub const LEFT: &str = "the agent left it without an end";
 /// The job that has just ended. The same one again takes the place of its first entry, as its last step may be ticked a moment later.
 pub fn keep(w: &Work, how: &str) {

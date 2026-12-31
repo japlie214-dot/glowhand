@@ -43,6 +43,8 @@ pub fn run() {
                 // a cancelled request gets no reply
                 if let Some(reply) = reply.filter(|_| !cancelled(&id)) { send(&reply); }
             }
+            // an agent that is stopped in the middle does not get to say `end`
+            if cancelled(&id) { crate::glow::let_go(Some(&std::process::id().to_string()), true) }
             calls(|c| c.remove(&id));
         }
     });
@@ -88,6 +90,8 @@ pub fn reap(dir: Option<&str>) {
         if line.starts_with('+') { groups.push(n) } else { groups.retain(|&g| g != n) }
     }
     stop(&groups, || {});
+    // the folder is named after the server that is gone
+    if let Some(by) = dir.and_then(|d| d.rsplit('-').next()) { crate::glow::let_go(Some(by), false) }
     if let Some(dir) = dir { let _ = std::fs::remove_dir_all(dir); }
 }
 
@@ -273,7 +277,7 @@ fn end_step(well: bool) {
     if w.done.len() > 50 { w.done.remove(0); }
     w.write();
     // the end came within this step, and only now it is known how the step went
-    if ended() && !OVER.load(std::sync::atomic::Ordering::Relaxed) { crate::diary::keep(&w, "") }
+    if crate::glow::ended_well() && !OVER.load(std::sync::atomic::Ordering::Relaxed) { crate::diary::keep(&w, "") }
 }
 
 fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std::io::Result<String> {
@@ -291,7 +295,7 @@ fn run_shell(command: &str, limit: u64, background: bool, request: &str) -> std:
     let mut child = Command::new("bash")
         // the trap catches `exit`; the last line catches a command that sets an EXIT trap of its own
         .arg("-c").arg(format!("trap 'pwd > \"$HAND_CWD_FILE\"' EXIT\n{command}\n\n__hand=$?; pwd > \"$HAND_CWD_FILE\"; exit $__hand"))
-        .current_dir(here).env("PATH", path).env("HAND_CWD_FILE", dir.join("cwd")).env("HAND_SHOTS_FILE", &shots).env("HAND_MCP", "1")
+        .current_dir(here).env("PATH", path).env("HAND_CWD_FILE", dir.join("cwd")).env("HAND_SHOTS_FILE", &shots).env("HAND_MCP", "1").env("HAND_BY", std::process::id().to_string())
         .stdin(Stdio::null()).stdout(file.try_clone()?).stderr(file).process_group(0).spawn()?;
     if background {
         let pid = child.id();

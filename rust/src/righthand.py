@@ -1041,7 +1041,11 @@ class App:
             self.era += 1; going, self.going = self.going, []
             for shown in going: self.give_back(shown)
             self.agent.busy or self.state("rests")
-        if self.agent.busy: self.agent.stop()
+        if self.agent.busy: self.agent.stop(); self.free("stopped")
+
+    def free(self, how):
+        """The screen is the person's as soon as its turn is over: one that was stopped, or forgot, does not say `end`."""
+        threading.Thread(target=lambda: subprocess.run([hand, "__let_go", how], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10), daemon=True).start()
 
     def heard(self, kind, v):
         p = self.pane
@@ -1070,7 +1074,7 @@ class App:
         elif kind == "shorter": p.note("The conversation was made shorter. What matters is kept.")
         elif kind == "changed": p.note("From now on: " + dict(MODES)[self.s["mode"]] + "." if v == "mode" else "Now " + self.line().split("·")[1].strip() + "."); return self.state("works" if self.agent.busy else "rests", self.step)
         elif kind in ("over", "failed"):
-            self.step = ""; self.forget_questions(); p.written(); p.back()
+            self.step = ""; self.forget_questions(); p.written(); p.back(); self.free("stopped" if self.agent.stopped else "over")
             if kind == "failed": p.says(v or "Something went wrong, and no reason was given.", wrong=True)
             elif self.agent.stopped and not self.theirs: p.note("Stopped.")
             self.keep(); seen = p.get_visible() and p.above()

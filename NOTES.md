@@ -79,6 +79,12 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
+Done in 0.33.2:
+- [x] An agent that is stopped gives the screen back at once. `begin` holds the glow for 180 s, and a stopped agent never says `end`. The state folder now names whose hands acted last (`by`: the number of the
+      MCP server, given to commands as `HAND_BY`), and `glow::let_go` ends that hold when the call is cancelled, when the server is gone (`__reap`), and when a turn of Right Hand is over or stopped (`__let_go`).
+      The real Claude Code cancels a running call when it is interrupted (tried on 31 Dec 2026).
+- [ ] Another agent than Right Hand that is stopped while no command of its runs: nothing reaches glowhand then, and the glow stays for up to 180 s. Esc twice ends it.
+
 Done in 0.33.1:
 - [x] What the pane says when something could not be compared after "Your turn" is meant for the person: "it is told to look there", where the agent hears "look at it yourself". When nothing kept is left, the pane says that too.
 

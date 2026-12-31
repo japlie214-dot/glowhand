@@ -111,6 +111,22 @@ fn ripple_frame(size: u16, t: f64) -> Vec<u8> {
     out
 }
 
+/// The agent is gone, or was stopped, and cannot say `end` any more: the screen is the person's again. Only when it was the last to act there: `by` is
+/// the number of its MCP server, None is Right Hand. Another agent that works on keeps the glow.
+pub fn let_go(by: Option<&str>, stop: bool) {
+    if crate::screen::private() || dir().join("ended").exists() || stopped() || !held() && !running("until") { return }
+    let last = fs::read_to_string(dir().join("by")).unwrap_or_default();
+    if !match by { Some(b) => !b.is_empty() && last == b, None => dir().join("righthand").exists() } { return }
+    crate::diary::keep(&crate::sign::Work::read(), if stop { crate::diary::HALTED } else { crate::diary::LEFT });
+    crate::diary::ended();
+    // what stands in it tells this end from one that the agent has said itself
+    let _ = fs::write(dir().join("ended"), if stop { HALTED } else { "left" });
+    drop_hold(); unframe();
+    let _ = stamp("until", LINGER);
+}
+const HALTED: &str = "stopped";
+/// Whether the agent itself has said that it is done.
+pub fn ended_well() -> bool { fs::read_to_string(dir().join("ended")).is_ok_and(|t| t.is_empty()) }
 pub fn drop_hold() { let _ = fs::remove_file(dir().join("hold")); }
 pub fn held() -> bool { dir().join("hold").exists() }
 fn read(name: &str) -> f64 { fs::read_to_string(dir().join(name)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0.0) }
@@ -311,6 +327,7 @@ pub fn acquire() -> R<()> {
     crate::held::watch_stop();
     // whose hands these are: the pane of Right Hand goes out of the way of its own
     if std::env::var_os("GLOWHAND_RIGHT").is_some() { let _ = fs::write(dir().join("righthand"), ""); } else { let _ = fs::remove_file(dir().join("righthand")); }
+    let _ = fs::write(dir().join("by"), std::env::var("HAND_BY").unwrap_or_default());
     let _ = fs::remove_file(dir().join("ended"));
     stamp("until", 60.0)?;
     if held() { stamp("hold", HOLD)?; }
@@ -440,7 +457,7 @@ pub fn run() -> R<()> {
     let mut said_bye = false;
     let _ = fs::remove_file(dir().join("resting"));
     while now() < deadline() || bye.is_some() {
-        let ended = dir().join("ended").exists() && !stopped();
+        let ended = ended_well() && !stopped();
         if !ended { if let Some(mut b) = bye.take() { b.gone(&kit) } said_bye = false; }
         else if !said_bye && crate::turn::clock().is_none() { said_bye = true; bye = crate::farewell::Farewell::new(); }
         if let Some(b) = &mut bye {
@@ -516,11 +533,11 @@ pub fn run() -> R<()> {
         let left = deadline() - now();
         // while it is their turn the blue edge, which means hands off, is away
         if crate::said::sent() { crate::turn::over() }
-        let theirs = if stopped() { crate::turn::over(); None } else { crate::turn::clock().filter(|_| !crate::ask::open() && !cooling()) };
+        let theirs = if stopped() || dir().join("ended").exists() && !ended_well() { crate::turn::over(); None } else { crate::turn::clock().filter(|_| !crate::ask::open() && !cooling()) };
         let cooling = !warming && theirs.is_none() && left <= LINGER;
         // a label near the top saying what the agent is doing
         let hint = if LISTENS.load(std::sync::atomic::Ordering::Relaxed) { TELL } else { "" };
-        let says = if stopped() { "Stopped. The computer is yours".to_string() }
+        let says = if stopped() || cooling && fs::read_to_string(dir().join("ended")).is_ok_and(|t| t == HALTED) { "Stopped. The computer is yours".to_string() }
             else if let Some(left) = theirs {
                 if left > crate::turn::COUNTED { "Your turn. The agent waits until you are done; click here to let it go on".to_string() }
                 else { format!("Your turn. The agent goes on in {} s, unless you move", left.as_secs_f64().ceil() as u32) }

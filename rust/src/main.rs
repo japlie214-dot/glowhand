@@ -3468,6 +3468,8 @@ fn main() {
         Some("pace") => follow::command(&v[1..]),
         Some("diary") => diary::command(&v[1..]),
         Some("righthand") => righthand::command(&v[1..]),
+        // Right Hand's turn is over, whether or not its agent has said `end`
+        Some("__let_go") => { glow::let_go(None, v.get(1).is_some_and(|h| h == "stopped")); return }
         Some("__stay") => stay::command(&v[1..]),
         Some("report") => run::report(&v[1..]),
         Some("runs") => run::list(),
