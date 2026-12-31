@@ -1,6 +1,7 @@
 mod a11y;
 mod aim;
 mod ask;
+mod field;
 mod typed;
 mod brief;
 mod clip;
@@ -108,7 +109,9 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
                                        waits 2 minutes, or 5 when they have not touched mouse or keyboard for 2 minutes
   ask     --text \"QUESTION\" --choice \"LABEL (Recommended)=WHAT IT MEANS\" --choice \"LABEL=...\" [--many]   two to four answers to choose from,
                                        and a last row for a short one of their own: ANSWER A \"LABEL\", or ANSWER in their own words: \"...\".
-                                       --many: boxes to tick, for several answers
+                                       --many: boxes to tick, for several answers. Several questions in one go, up to 6: each --text begins the next
+                                       one, with its own --choice behind it. They come one after the other, \"2 of 4\", and print a line each
+  ask     --text \"QUESTION\" --write   a question they answer by writing, in a field with room for it: ANSWER in their own words: \"...\"
   draw    --id ID --mark \"Control=NOTE\" [--mark ...] [--shape circle|box|arrow] [--wait] [--timeout S]   circles, boxes and arrows on the
                                        live screen, numbered when there are several, to show the person where to press; also --mark x,y,w,h=NOTE
                                        or x,y=NOTE. Each goes when it is pressed, all with Esc or after S seconds (120). --wait: until all are
@@ -186,7 +189,7 @@ A window may be given as --title TEXT instead of --id: part of its title, or its
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("begin", &["job"]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic", "ocr", "spot"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
-    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer", "without"]), ("film", &["out", "wide"]), ("draw", &["id", "title", "mark", "shape", "timeout", "wait", "clear"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines", "new", "timeout"]), ("send", &["pane", "text", "keys", "timeout"]),
+    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer", "without"]), ("film", &["out", "wide"]), ("draw", &["id", "title", "mark", "shape", "timeout", "wait", "clear"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "write", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines", "new", "timeout"]), ("send", &["pane", "text", "keys", "timeout"]),
     ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys", "words"]), ("type", &["id", "title", "text", "file", "direct", "match"]),
     ("select", &["id", "title", "words", "from", "till", "before", "after", "match", "role", "index", "nth"]), ("edit", &["id", "title", "words", "from", "till", "before", "after", "match", "role", "index", "nth", "text"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
@@ -196,7 +199,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("b
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
 
 /// Options that stand alone, without a value.
-const FLAGS: &[&str] = &["many", "new", "wait", "clear", "double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check", "wide", "numbered"];
+const FLAGS: &[&str] = &["many", "write", "new", "wait", "clear", "double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check", "wide", "numbered"];
 
 /// The line that was probably meant when words stand without an option: all of them as one text, under the option such words
 /// are for. Only a line that is accepted is given, so it is tried here first.
@@ -224,8 +227,9 @@ fn shell_word(w: &str) -> String {
 fn time_limit(a: &Args) -> u32 {
     let text = a.get("text").map(|t| t.len() as u32 / 20).unwrap_or(0) + a.get("record").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0).min(3600);
     let timeout = a.get("timeout").and_then(|t| t.parse::<u32>().ok());
+    let questions = 1 + a.get("more").map_or(0, |m| m.split('\u{1e}').filter(|w| *w == "--text").count().min(ask::SEVERAL) as u32);
     let person = ask::LONGEST_WAIT.max(draw::LONGEST) as u32 + 100;
-    90 + text + if a.cmd == "ask" || a.get("ask").is_some() { person } else {
+    90 + text + if a.cmd == "ask" || a.get("ask").is_some() { person * questions } else {
         // without --timeout a drawing stays for a time of its own
         let extra = timeout.unwrap_or(if a.cmd == "draw" { draw::STAYS as u32 } else { 0 });
         extra.min(if a.cmd == "page" { 86_500 } else if a.get("notification").is_some() || a.cmd == "sound" { 3600 } else if a.cmd == "draw" { person } else { 300 })
@@ -243,6 +247,13 @@ impl Args {
                 .found(format!("commands: {}", COMMANDS.iter().map(|c| c.0).collect::<Vec<_>>().join(" ")))));
         };
         let mut opt: HashMap<String, String> = HashMap::new();
+        // each --text of `ask` begins a question of its own, with the choices behind it
+        if cmd == "ask" {
+            if let Some(next) = v.iter().enumerate().filter(|(i, w)| *w == "--text" && v[i - 1] != "--choice").map(|p| p.0).nth(1) {
+                let rest = v.split_off(next);
+                opt.insert("more".into(), rest.join("\u{1e}"));
+            }
+        }
         let mut i = 1;
         while i < v.len() {
             // a form's fields need no --field before each
@@ -2811,6 +2822,8 @@ fn dispatch(a: &Args) -> R<()> {
         if other || !glow::held() { diary::begin() }
         turn::begin(); if !glow::held() { film::begin() } glow::acquire()?; glow::stamp("hold", glow::HOLD)?;
         println!("IN_CONTROL (call end when finished)");
+        // agents have a form of their own in the chat, which the person beside the screen does not see
+        if !screen::private() { println!("NOTE a question to the person goes on their screen while you are in control: `hand ask --text \"...\" --choice \"A (Recommended)=why\" --choice \"B=why\"`, or `--write` for what they have to write themselves, and not into the chat or a question tool of yours. Several at once: give --text again, each with its own") }
         // the card for the person: `exec` writes the steps on it
         match named { Some(j) => work.job = j, None if !screen::private() => println!("NOTE the person beside you reads along: `hand begin \"What the job is, in a few words\"` puts it on their screen"), None => {} }
         if !screen::private() && (!work.job.is_empty() || std::env::var_os("HAND_MCP").is_some()) { work.write() } else { sign::Work::forget() }
@@ -2830,9 +2843,27 @@ fn dispatch(a: &Args) -> R<()> {
             let _turn = glow::input_lock()?;
             let s = X::open()?;
             let seconds = if a.get("timeout").is_some() { a.num("timeout")?.clamp(5, ask::LONGEST_WAIT as i32) as u64 } else { ask::patience(&s) };
-            if let Some(given) = a.get("choice") {
-                let all = ask::choices(given)?;
-                println!("{}", ask::choose(&s, a.need("text")?, &all, a.get("many").is_some(), seconds)?);
+            if a.get("write").is_some() && a.get("choice").is_some() { return Err(Fail::new("OPTIONS_CONFLICT", "--write is a question without choices; nothing was asked").next("leave out one of them: under choices there is a field for words of their own anyway")) }
+            if let Some(more) = a.get("more") {
+                let mut them = vec![];
+                let (mut part, mut more) = (Args { cmd: "ask".into(), opt: a.opt.clone() }, Some(more.to_string()));
+                loop {
+                    let all = match part.get("choice") {
+                        Some(given) if part.get("write").is_none() => ask::choices(given)?,
+                        None if part.get("write").is_some() => vec![],
+                        _ => return Err(Fail::new("MISSING_OPTION", "of several questions each needs either its --choice, two to four times, or --write; nothing was asked").next("put them right behind the --text of that question; a yes or no is asked by itself")),
+                    };
+                    them.push(ask::Asked { text: part.need("text")?.into(), all, many: part.get("many").is_some() });
+                    let Some(m) = more.take() else { break };
+                    part = Args::parse(std::iter::once("ask").chain(m.split('\u{1e}')).map(String::from).collect())?;
+                    more = part.get("more").map(String::from);
+                }
+                if them.len() > ask::SEVERAL { return Err(Fail::new("TOO_MANY_QUESTIONS", format!("{} at once; it takes up to {}, and nothing was asked", them.len(), ask::SEVERAL)).next("ask those that decide what you do next, and the others later or in the chat")) }
+                return ask::several(&s, &them, || if a.get("timeout").is_some() { seconds } else { ask::patience(&s) });
+            }
+            if a.get("choice").is_some() || a.get("write").is_some() {
+                let all = a.get("choice").map_or(Ok(vec![]), ask::choices)?;
+                println!("{}", ask::choose(&s, "", a.need("text")?, &all, a.get("many").is_some(), seconds)?);
                 return Ok(());
             }
             if a.get("many").is_some() { return Err(Fail::new("MISSING_OPTION", "--many goes with --choice; nothing was asked").next("give two to four of --choice \"Label=what it means\"")) }
@@ -3554,6 +3585,7 @@ mod tests {
         assert!(limit("draw --mark 1,2=x --wait") > super::draw::STAYS + 60, "without --timeout as well");
         assert!(limit("draw --mark 1,2=x --wait --timeout 9999") > super::draw::LONGEST + 60);
         for line in ["ask --text a", "click --id 1 --match a --ask b", "key --id 1 --keys a --ask b"] { assert!(limit(line) > super::ask::LONGEST_WAIT + 60, "{line}") }
+        assert!(limit("ask --text a --write --text b --write --text c --write") > 3 * super::ask::LONGEST_WAIT + 60);
         assert_eq!((limit("windows"), limit("wait --id 1 --timeout 20"), limit("wait --id 1 --timeout 9999")), (90, 110, 390));
     }
     #[test]

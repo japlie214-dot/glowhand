@@ -52,14 +52,16 @@ These and the rules are enough for most jobs. Everything below them is there to 
   question: a needless one leaves the job standing still for minutes. When the user is at the screen, ask there:
   `hand click --id ID --match Send --ask "Send this mail to Ann?"` puts the question beside the button and presses it only after
   their yes (`key --ask` too; `hand ask --text "..."` asks without pressing anything). One question, one action, in plain words with
-  what matters in it: who gets it, how many, what it costs. `DECLINED` and `NO_ANSWER` mean no: ask in the chat, and do not look for
-  another way.
-- **A question in the middle of the work goes to the screen**, so that they need not go back to the chat:
+  what matters in it: who gets it, how many, what it costs. `DECLINED` and `NO_ANSWER` mean no: ask in the chat, and
+  look for no other way.
+- **A question while you are in control goes to the screen, not into the chat or a question tool of your own** (such as `AskUserQuestion`):
   `hand ask --text "Friday is full. Where shall I book?" --choice "The harbour (Recommended)=Quiet, and nearer" --choice "The hill=A view, but outside"`.
-  Two to four choices, your own pick first, each with what it means for them; the last row is always a field for a short answer of
-  their own. `--many` when several may be right. It prints `ANSWER A "The harbour"`, or `ANSWER in their own words: "..."`. One question at a
-  time, and only what you cannot decide yourself. It waits 2 minutes, or 5 when they are away from the computer; that does not count
-  against the time limit of `exec`, but in your own shell give the command 6 minutes. `NO_ANSWER` or `DECLINED`: ask in the chat. What needs a longer text belongs there too.
+  Two to four choices, all that are real, your pick first, each with what it means; under them is always a field for their own words.
+  `--many` when several may be right. **What they have to write** (names, a list): `--text "Your father: name, age, job?" --write`.
+  Never make up choices, and never ask for a password. Up to six questions in one go: give `--text` again, each with its own
+  `--choice` or `--write` behind it. It prints `ANSWER A "The harbour"`, or `ANSWER in their own words: "..."`, each as it comes. Ask only
+  what you cannot decide yourself. It waits 2 minutes, 5 when they are away, longer while they write; that does not count
+  against the time limit of `exec`, but in your own shell give the command 6 minutes.
 - **Show it, do not describe it.** When the person has to press or fill in something themselves (a password, a choice that is theirs, or because they
   want to learn it), draw on their screen instead of writing "the button at the top right":
   `hand draw --id ID --mark "Password=Yours to type" --mark "Sign in=Then press this" --wait`. A name from `tree --compact`, or `x,y,width,height`, or

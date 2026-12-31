@@ -81,8 +81,17 @@ Decided against:
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
 Done in 0.34.0:
+- [x] Questions on the screen: `ask` takes up to six in one go, each `--text` with its choices, shown one after the other. An agent had read the guide and asked in its own form in the chat all the same, the last time 27
+      minutes after its only `begin`. So the rule stands in the guide, in what `begin` prints, and in the description of the tool `exec`, which it has before it at every step.
+- [x] The field for their own words could only be written in at its end: no arrows, no click into the text, one line, 200 characters. `field.rs` is a field as in any app (cursor, marking, words, lines, undo, copy),
+      with Pango to say where each letter stands. It takes 2,000 characters.
+- [x] `ask --write`: a question without choices. `ask` wanted two at least, so an agent that needed ten facts made up "I'll answer in chat" and asked for all of them in one line.
+- [x] A key pressed right after ctrl+v in the field was lost: reading the clipboard threw away what else arrived. It has a connection of its own there.
+- [x] The card of a question can be dragged, pulled wider and taller, and folded to a bar; place and width are kept (`question/place` in the data folder) for the next one that does not belong beside a button.
 - [x] The glow stayed blue while the person moved, after a drawing they had been asked to follow. `draw --wait` without `--timeout` was killed by its own limit after 90 s, though the drawing stays 120 s, and the killed
       command left the note `asking` behind, with which their moves count as an answer. Such notes (`glow::note`) now count only while their writer is alive, and the limit is made in one place (`time_limit`).
+- [ ] No input method (ibus, fcitx) in this field: Japanese can be pasted, not composed.
+- [ ] Not shown yet that the three places are enough after a long time: in a short trial (Sonnet 5.6, 31 Dec 2026) the guide of 0.33.2 was enough as well.
 
 Done in 0.33.2:
 - [x] An agent that is stopped gives the screen back at once. `begin` holds the glow for 180 s, and a stopped agent never says `end`. The state folder now names whose hands acted last (`by`: the number of the

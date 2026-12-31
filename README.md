@@ -48,8 +48,9 @@ change a number or write to it on the card while it works.
 - **Esc twice stops everything**: the command, the script it belongs to and what that has started. Keys that were held are let go,
   and nothing is pressed again until the agent has asked for control anew, which a script cannot do by itself right away.
 - **It can ask you on the screen**, so that you need not go back to the chat: a small form with up to four answers to choose from,
-  one or several, and a last row for a short answer of your own (`hand ask --text "Where?" --choice "The harbour=Quiet"
-  --choice "The hill"`, with `--many` for boxes to tick). Before it presses something, a smaller one beside the button says what
+  one or several, and a field for your own words that works as in any app (`hand ask --text "Where?" --choice "The harbour=Quiet"
+  --choice "The hill"`, with `--many` for boxes to tick, or `--write` for the field alone). Up to six come one after the other.
+  Drag it where you like, pull it larger at its edges, or fold it to a bar while you look at something: the next one comes where you put this one. Before it presses something, a smaller one beside the button says what
   that is, in its own words and in the agent's, with Yes and No (`hand click ... --ask "Send this to Ann?"`); if the button
   looks different after your answer, it is not pressed.
   Only your own mouse and keyboard can answer, not a program. It waits 2 minutes, or 5 when you have not touched them for a while.

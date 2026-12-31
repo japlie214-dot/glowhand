@@ -1,13 +1,41 @@
 //! What the person types into a window of our own: their layout, AltGr and dead keys included. libxkbcommon does the reading.
 use std::ffi::{c_char, c_int, c_void, CString};
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+use crate::field::Way;
 use crate::x::X;
 
 type P = *mut c_void;
 #[repr(C)]
 struct Names { rules: *const c_char, model: *const c_char, layout: *const c_char, variant: *const c_char, options: *const c_char }
 
-pub enum Key { Text(String), Enter, Back, Paste, Nothing }
+pub enum Key { Text(String), Enter, Back, Paste, Nothing, /// The way, and whether it marks what it passes.
+    Go(Way, bool), Erase(Way), All, Copy, Cut, Undo, Redo }
+
+/// The keys that write nothing but move, mark and take back, on the pad as well.
+fn moves(sym: u32, held: u32) -> Option<Key> {
+    let (shift, control) = (held & 1 != 0, held & 4 != 0);
+    if held & (8 | 64) != 0 { return None }
+    Some(match sym {
+        0xff0d | 0xff8d if shift => Key::Text("\n".into()),
+        0xff51 | 0xff96 => Key::Go(if control { Way::WordLeft } else { Way::Left }, shift),
+        0xff53 | 0xff98 => Key::Go(if control { Way::WordRight } else { Way::Right }, shift),
+        0xff52 | 0xff97 => Key::Go(Way::Up, shift),
+        0xff54 | 0xff99 => Key::Go(Way::Down, shift),
+        0xff50 | 0xff95 => Key::Go(if control { Way::Top } else { Way::Home }, shift),
+        0xff57 | 0xff9c => Key::Go(if control { Way::Bottom } else { Way::End }, shift),
+        0xff08 => Key::Erase(if control { Way::WordLeft } else { Way::Left }),
+        0xffff | 0xff9f if shift => Key::Cut,
+        0xffff | 0xff9f => Key::Erase(if control { Way::WordRight } else { Way::Right }),
+        0xff63 | 0xff9e if shift => Key::Paste,
+        0xff63 | 0xff9e if control => Key::Copy,
+        0x61 | 0x41 if control => Key::All,
+        0x63 | 0x43 if control => Key::Copy,
+        0x78 | 0x58 if control => Key::Cut,
+        0x79 | 0x59 if control => Key::Redo,
+        0x7a | 0x5a if control => if shift { Key::Redo } else { Key::Undo },
+        _ => return None,
+    })
+}
 
 pub struct Reader { lib: libloading::Library, state: P, compose: P }
 
@@ -48,6 +76,7 @@ impl Reader {
             f!(b"xkb_state_update_mask", unsafe extern "C" fn(P, u32, u32, u32, u32, u32, u32) -> c_int)(self.state, mods.0, mods.1, mods.2, 0, 0, group);
             let sym = f!(b"xkb_state_key_get_one_sym", unsafe extern "C" fn(P, u32) -> u32)(self.state, code);
             let held = mods.0 | mods.1;
+            if let Some(k) = moves(sym, held) { return k }
             match sym {
                 0xff0d | 0xff8d => return Key::Enter,
                 0xff08 => return Key::Back,

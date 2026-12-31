@@ -6,7 +6,7 @@ they(){ /usr/bin/python3 "$here/theirs.py" "$@"; }
 until_(){ local i; for i in $(seq 40); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 /usr/bin/python3 "$here/desk.py" form 2>/dev/null & p=$!; F=$($D find --title form --timeout 30)
 $D begin "Put Rosa on the list" >/dev/null; until_ '[ ! -e $run/turn ]'
-for how in "draw --id $F --mark Save=Press_this --wait" "ask --text Shall_I_save_it?"; do
+for how in "draw --id $F --mark Save=Press_this --wait" "ask --text Shall_I_save_it?" "ask --text Who? --write"; do
   sleep 2.5; $D $how > out 2>&1 & c=$!
   until_ '[ -e $run/asking ]'; sleep 0.5; they nudge 40; sleep 0.4
   ok "${how%% -*}: while it waits, a move of theirs is their answer"      '[ ! -e $run/turn ] && kill -0 $c || { cat out; false; }'
