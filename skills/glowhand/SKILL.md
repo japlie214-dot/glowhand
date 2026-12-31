@@ -115,7 +115,9 @@ To keep what a program prints: `hand launch -- sh -c 'program > file'`.
 ## Pace
 The user watches, and has to see what you are at. So by itself each action brings its control into view, frames it, lets the
 pointer travel there, and types text letter by letter. You need not do
-any of this yourself: prefer `click`, `fill` and `type`, which can be followed, to `set`, `press` and `--direct`.
+any of this yourself. It presses a thing at a slightly different spot each time, as a hand does; when it matters which part, say so:
+`--spot 90%,50%` (how far along, how far down) or `--spot middle`, for a slider, a split button, the end of a bar.
+Prefer `click`, `fill` and `type`, which can be followed, to `set`, `press` and `--direct`.
 - **Write with real keystrokes: `type` or `fill`, however long the text is.** Do not paste it, and do not put it on the clipboard with
   another program and press ctrl+v. `paste` is for a table that goes into a spreadsheet, and for when they ask you to paste.
   A long text takes about a minute for 6000 letters: give the call a longer `timeout`, or write it in parts.
@@ -203,7 +205,7 @@ that link; else it types the address. Words in quotes are searched for. You need
 | A PDF that is open in a window | Not off the screen: `pdftotext -layout FILE -` gives its words exactly |
 | Whether sites can take the browser for a robot | `hand page --check`: read in the browser, no site is asked. A check for robots itself is the user's to answer |
 | Type into a page in the background | `hand page --into Search --type "words" --keys enter` (`--tab N`; typing goes first, then keys): no pointer or keyboard, but the glow comes on, as the tab may be theirs. `--into editor` finds a rich editor, `--nth N` picks one of several of a name. Editors that draw their own text (Google Docs: `--into "Document content"`) say "not verified": look with `shot`. Refuses password and card fields |
-| Click a point / drag / scroll | `hand click --id ID --x 1 --y 2`, `drag ... --x2 3 --y2 4`, `scroll --id ID --amount -3` (`--sideways`) |
+| Click a point / drag / scroll | `hand click --id ID --x 1 --y 2`; `hand drag --id ID --match Card --onto Done` (both ends by name, `--seen N`/`"#N"`, or a point; `--by DX,DY`, `--onto-id ID` for another window); `hand scroll --id ID --match List --amount -3` (`--sideways`) |
 | A cell of a spreadsheet the app only draws | `look` lists the empty ones as one `grid … #N`: `hand click --id ID --seen N --cell COLUMN,ROW`. A whole table: click its first cell, then `printf 'A\tB\n1\t2' \| hand paste --id ID --file -` |
 | Find something in a long list or page | `hand scroll --id ID --to "Part 117"` |
 | Click a point of the last picture | `hand click --id ID --pic 508,35` |

@@ -30,6 +30,9 @@ change a number or write to it on the card while it works.
 - **Tell it something on the spot.** While you have the mouse, the card in the corner has a button: write "make it Thursday", and the agent stops and
   hears it before its next step. Only your own mouse and keyboard count there, not what another program types.
 - **Correct it with your own hands.** Change a day or a number in the form it is filling in: it notices, leaves yours alone, and goes on with it.
+- **It aims as a hand does.** A press lands somewhere on a thing, a little elsewhere each time, and never on what lies beside it. Where the spot
+  matters it takes just that part: three quarters along a slider, the right end of a bar. It drags one thing onto another by their names, also
+  into another window, and scrolls the list you mean.
 - **Ask it the day after.** "What did you do on my computer yesterday?" `hand diary` keeps every job on this computer only: when, the steps, the files
   and what became of them, and nothing that was typed. `hand diary off` ends it, `hand diary forget` empties it.
 - **You see what it does**: a tag beside the pointer says it in words, and a card in the corner shows the job, the steps done, the one now and the

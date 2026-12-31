@@ -95,13 +95,17 @@ fn fresh(port: u16, before: &[String], wait: u64) -> Option<String> {
 fn by_link(s: &X, w: u32, port: u16, address: &str, link: &page::Link) -> R<bool> {
     let r = link.area;
     follow::point_out(&r);
-    // in the middle of its line, as every link: that is where the page was asked whether something lies over it
-    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
-    on_target(s, w, x, y)?;
-    follow::glide(s, w, x, y)?;
-    sleep(120);
-    // the place was worked out from the window's edges: the page itself says whether the pointer is on the link
-    if !link.under_pointer() { return Ok(false) }
+    // somewhere on its line, else in the middle: that is where the page was asked whether something lies over it
+    let (mut x, mut y) = follow::spot_in(&r, (0, 0), |_, _| true);
+    for last in [false, true] {
+        on_target(s, w, x, y)?;
+        follow::glide(s, w, x, y)?;
+        sleep(120);
+        // the place was worked out from the window's edges: the page itself says whether the pointer is on the link
+        if link.under_pointer() { break }
+        if last { return Ok(false) }
+        (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    }
     let before = ids(port);
     let (x, y) = (x.to_string(), y.to_string());
     silently(|| dispatch(&command("click", w, &[("x", &x), ("y", &y), ("framed", ""), ("mod", "ctrl+shift")])))?;

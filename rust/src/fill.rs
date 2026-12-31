@@ -223,12 +223,13 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
             let (role, exact) = (n.role.clone(), n.name.clone());
             let by = [("match", exact.as_str()), ("role", role.as_str())];
             // in sight: its point is known, and need not be looked up again. What covers it is still noticed
-            let (x, y) = (n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2);
+            let middle = (n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2);
+            let (x, y) = crate::spot_on(&ax, n, |x, y| s.content(w).is_ok_and(|c| c.has(x, y)));
             let seen = s.content(w).is_ok_and(|c| c.has(x, y)) && ax.has_state(n.obj, a11y::SENSITIVE);
             // what lies over it, or moves it, on the way there is noticed as well; one that is covered goes the long way, which waits a little and says by what
             crate::aim::forget();
             let free = match (seen, nodes.first().map(|n| n.obj), a11y::A11y::load()) {
-                (true, Some(root), Ok(again)) => crate::quietly(|| crate::aim::at(again, root, (*n).clone(), (x, y), true, &crate::aim::drawn(&ax, &nodes))).ok(),
+                (true, Some(root), Ok(again)) => crate::quietly(|| crate::aim::at(again, root, (*n).clone(), (x, y), middle, true, &crate::aim::drawn(&ax, &nodes))).ok(),
                 _ => Some((x, y)),
             };
             let (seen, (x, y)) = (seen && free.is_some(), free.unwrap_or((x, y)));
@@ -399,7 +400,7 @@ fn mark_of(label: &Rect, things: &[look::Thing]) -> Option<Rect> {
 fn tick(s: &X, w: u32, name: &str, want: bool, b: &Rect, v: &crate::View) -> R<bool> {
     let word = |on: bool| if on { "on" } else { "off" };
     if spots::ticked(&v.pic, b) != want {
-        let at = (v.at.x + b.x + b.w / 2, v.at.y + b.y + b.h / 2);
+        let at = follow::spot_in(&Rect { x: v.at.x + b.x, y: v.at.y + b.y, w: b.w, h: b.h }, (0, 0), |_, _| true);
         go(&command("click", w, &[("x", &at.0.to_string()), ("y", &at.1.to_string())]))?;
         sleep(350);
         let c = Rect { x: v.at.x, y: v.at.y, w: v.pic.width() as i32, h: v.pic.height() as i32 };
@@ -425,7 +426,8 @@ fn choose(s: &X, w: u32, name: &str, value: &str, field: &Rect, v: &crate::View)
     let (up, down) = ((own.y - 500).max(0), (own.y + own.h + 700).min(sh));
     let near = Rect { x: own.x.max(0), y: up, w: (field.w + 40).min(sw - own.x.max(0)), h: down - up };
     let (_, closed, _) = read(near)?;
-    go(&command("click", w, &[("x", &(own.x + own.w / 2).to_string()), ("y", &(own.y + own.h / 2).to_string())]))?;
+    let (x, y) = follow::spot_in(&own, (0, 0), |_, _| true);
+    go(&command("click", w, &[("x", &x.to_string()), ("y", &y.to_string())]))?;
     sleep(500);
     let (at, open, hits) = read(near)?;
     let changed = |r: &Rect| (r.y..r.y + r.h).step_by(2).any(|y| (r.x..r.x + r.w).step_by(2).any(|x| { let (p, q) = (closed.get_pixel(x as u32, y as u32).0, open.get_pixel(x as u32, y as u32).0); p.iter().zip(q).any(|(p, q)| p.abs_diff(q) > 40) }));
@@ -434,7 +436,8 @@ fn choose(s: &X, w: u32, name: &str, value: &str, field: &Rect, v: &crate::View)
         let _ = go(&command("key", w, &[("keys", "escape")]));
         return Err(Fail::new("CONTROL_NOT_FOUND", format!("the list of {name:?} was opened, and {value:?} was read {} times in it", fresh.len())).next("open it with a click and look with `shot`; a long list may have to be scrolled"));
     };
-    go(&command("click", w, &[("x", &(at.x + one.x + one.w / 2).to_string()), ("y", &(at.y + one.y + one.h / 2).to_string())]))?;
+    let (x, y) = follow::spot_in(&Rect { x: at.x + one.x, y: at.y + one.y, w: one.w, h: one.h }, (0, 0), |_, _| true);
+    go(&command("click", w, &[("x", &x.to_string()), ("y", &y.to_string())]))?;
     sleep(400);
     let sure = !read(own)?.2.is_empty();
     if !sure { println!("combo {name:?}: {value:?} was clicked in its list, but could not be read back: check with `shot`") } else { println!("combo {name:?} reads {value:?}") }
@@ -483,7 +486,7 @@ fn by_picture(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
         // in the field, or on a button of its own right beside it, where a drawing as high as wide would be a search or a calendar
         && if a.x + a.w <= end + 2 { a.x > end - 2 * field.h && a.w * 4 >= a.h } else { let d = spots::drawing(&v.pic, a); a.x < end + field.h && d.w * 10 >= d.h * 12 });
     if arrow { return choose(s, w, name, value, &field, &v) }
-    let at = (v.at.x + field.x + field.w / 2, v.at.y + field.y + field.h / 2);
+    let at = follow::spot_in(&Rect { x: v.at.x + field.x, y: v.at.y + field.y, w: field.w, h: field.h }, (0, 0), |_, _| true);
     let before = s.picture(Rect { x: v.at.x + field.x - 4, y: v.at.y + field.y - 4, w: field.w + 8, h: field.h + 8 }, None)?.1;
     go(&command("click", w, &[("x", &at.0.to_string()), ("y", &at.1.to_string())]))?;
     // all that is in it: ctrl+a goes to the start of the line in some toolkits, these do the same in all, for one line and for many

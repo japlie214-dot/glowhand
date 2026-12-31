@@ -104,8 +104,28 @@ fn way(from: (i32, i32), to: (i32, i32), room: Option<Rect>, dice: &mut Dice) ->
     points
 }
 
-/// Where on a control to press: near its middle, seldom exactly there. `free` says whether a spot is really its own.
-pub fn spot_in(r: &Rect, free: impl Fn(i32, i32) -> bool) -> (i32, i32) { if calm() { spot_by(r, free, &mut Dice::new()) } else { near_middle(r, free) } }
+/// Which part of a thing is meant. Without a word about it, somewhere on it, as a hand does it: a little elsewhere each time.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Part { Somewhere, Middle, At(f64, f64) }
+static PART: std::sync::Mutex<Part> = std::sync::Mutex::new(Part::Somewhere);
+pub fn part() -> Part { *PART.lock().unwrap_or_else(|e| e.into_inner()) }
+pub fn mean(p: Part) { *PART.lock().unwrap_or_else(|e| e.into_inner()) = p }
+/// `middle`, or how far along and how far down: `90%,50%`.
+pub fn part_named(t: &str) -> R<Part> {
+    if t.trim().eq_ignore_ascii_case("middle") { return Ok(Part::At(0.5, 0.5)) }
+    let of = |v: &str| v.trim().trim_end_matches('%').parse::<f64>().ok().filter(|v| (0.0..=100.0).contains(v)).map(|v| v / 100.0);
+    t.split_once(',').and_then(|(x, y)| Some(Part::At(of(x)?, of(y)?))).ok_or_else(|| Fail::new("BAD_VALUE", format!("{t:?} is no part of a thing")).next("say `middle`, or how far along and how far down it, such as 90%,50%"))
+}
+/// Which way from the middle is as good: -1 to the left or up, 1 to the right or down, 0 both.
+pub type Lean = (i32, i32);
+/// Where on a thing to press. `free` says whether a spot is really its own.
+pub fn spot_in(r: &Rect, lean: Lean, free: impl Fn(i32, i32) -> bool) -> (i32, i32) {
+    match part() {
+        Part::Somewhere if calm() => spot_by(r, lean, free, &mut Dice::new()),
+        Part::Somewhere | Part::Middle => near_middle(r, free),
+        Part::At(x, y) => (r.x + ((r.w - 1).max(0) as f64 * x).round() as i32, r.y + ((r.h - 1).max(0) as f64 * y).round() as i32),
+    }
+}
 /// The middle, or the nearest place that is free with some room round it. Where another control fills all but the rim, as in the menu
 /// buttons of GTK 4, that is how this one is meant to be pressed: then the middle all the same.
 fn near_middle(r: &Rect, free: impl Fn(i32, i32) -> bool) -> (i32, i32) {
@@ -117,10 +137,11 @@ fn near_middle(r: &Rect, free: impl Fn(i32, i32) -> bool) -> (i32, i32) {
     let roomy = |x: i32, y: i32| [(0, 0), (-room, 0), (room, 0), (0, -room), (0, room)].iter().all(|d| r.has(x + d.0, y + d.1) && free(x + d.0, y + d.1));
     all.into_iter().find(|p| roomy(p.0, p.1)).unwrap_or(middle)
 }
-fn spot_by(r: &Rect, free: impl Fn(i32, i32) -> bool, dice: &mut Dice) -> (i32, i32) {
-    let mut off = |long: i32| (f64::from(long) * dice.bell() * 0.1) as i32;
-    // on a very wide button one aims at the words in the middle, not at its ends
-    (0..6).map(|_| (r.x + r.w / 2 + off(r.w.min(6 * r.h)), r.y + r.h / 2 + off(r.h))).find(|p| free(p.0, p.1)).unwrap_or_else(|| near_middle(r, free))
+fn spot_by(r: &Rect, lean: Lean, free: impl Fn(i32, i32) -> bool, dice: &mut Dice) -> (i32, i32) {
+    // never more than a third of it from the middle, so that the rim is left alone, where a press may count for what is beside it
+    let mut off = |long: i32, lean: i32| { let d = (f64::from(long) * dice.bell() * 0.165) as i32; if lean == 0 { d } else { d.abs() * lean } };
+    // on something very long one aims at the words in the middle, not at its ends
+    (0..6).map(|_| (r.x + r.w / 2 + off(r.w.min(4 * r.h), lean.0), r.y + r.h / 2 + off(r.h.min(4 * r.w), lean.1))).find(|p| free(p.0, p.1)).unwrap_or_else(|| near_middle(r, free))
 }
 
 /// How long a button is down in a click, and the pause between the clicks of a double one: that has to stay well under the
@@ -297,18 +318,18 @@ mod tests {
     #[test]
     fn a_press_lands_well_inside_and_only_where_it_may() {
         let (r, mut dice) = (Rect { x: 100, y: 50, w: 200, h: 40 }, Dice(9));
-        let all: Vec<_> = (0..500).map(|_| spot_by(&r, |_, _| true, &mut dice)).collect();
-        assert!(all.iter().all(|p| (160..=240).contains(&p.0) && (62..=78).contains(&p.1)));
+        let all: Vec<_> = (0..500).map(|_| spot_by(&r, (0, 0), |_, _| true, &mut dice)).collect();
+        assert!(all.iter().all(|p| (147..=253).contains(&p.0) && (56..=84).contains(&p.1)));
         assert!(all.iter().filter(|p| **p != (200, 70)).count() > 450);
         let wide = Rect { x: 0, y: 0, w: 2000, h: 30 };
-        assert!((0..500).all(|_| (964..=1036).contains(&spot_by(&wide, |_, _| true, &mut dice).0)));
-        assert!((0..500).all(|_| spot_by(&r, |x, _| x < 200, &mut dice).0 <= 200));
-        assert_eq!(spot_by(&r, |_, _| false, &mut dice), (200, 70));
+        assert!((0..500).all(|_| (960..=1040).contains(&spot_by(&wide, (0, 0), |_, _| true, &mut dice).0)));
+        assert!((0..500).all(|_| spot_by(&r, (0, 0), |x, _| x < 200, &mut dice).0 <= 200));
+        assert_eq!(spot_by(&r, (0, 0), |_, _| false, &mut dice), (200, 70));
         // another control over the middle, with room left beside it; and one that leaves only a rim
         let beside = |x: i32, y: i32| !(Rect { x: 130, y: 55, w: 140, h: 30 }).has(x, y);
-        for p in [spot_by(&r, beside, &mut dice), near_middle(&r, beside)] { assert!(r.has(p.0, p.1) && beside(p.0, p.1), "{p:?}") }
+        for p in [spot_by(&r, (0, 0), beside, &mut dice), near_middle(&r, beside)] { assert!(r.has(p.0, p.1) && beside(p.0, p.1), "{p:?}") }
         assert_eq!(near_middle(&r, |x, y| !(Rect { x: 103, y: 53, w: 194, h: 34 }).has(x, y)), (200, 70));
-        assert_eq!(spot_by(&Rect { x: 5, y: 5, w: 3, h: 3 }, |_, _| true, &mut dice), (6, 6));
+        assert_eq!(spot_by(&Rect { x: 5, y: 5, w: 3, h: 3 }, (0, 0), |_, _| true, &mut dice), (6, 6));
     }
     #[test]
     fn a_longer_way_takes_longer_but_not_long() {

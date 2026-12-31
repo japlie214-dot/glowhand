@@ -19,7 +19,8 @@ look.rs spot.rs spots.rs ocr.rs: look blind jump
 page.rs visit.rs: page address firefox keys
 sheets.rs: tables
 menu.rs: menus
-follow.rs: follow framed
+follow.rs aim.rs places.rs: follow framed aim aim_web
+twokits.py: aim
 unseen.rs: unseen
 demo.rs: demo
 term.rs: panes more long

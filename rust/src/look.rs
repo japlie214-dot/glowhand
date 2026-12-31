@@ -134,6 +134,12 @@ pub fn cell(grid: &Thing, col: i32, row: i32) -> Option<(i32, i32)> {
     ((1..=cols).contains(&col) && (1..=rows).contains(&row)).then(|| (grid.area.x + (2 * col - 1) * grid.area.w / (2 * cols), grid.area.y + (2 * row - 1) * grid.area.h / (2 * rows)))
 }
 
+/// How large one cell of a grid is.
+pub fn cell_size(grid: &Thing) -> (i32, i32) {
+    let (c, r) = grid.name.split_once('x').and_then(|(c, r)| Some((c.parse::<i32>().ok()?, r.parse::<i32>().ok()?))).unwrap_or((1, 1));
+    (grid.area.w / c.max(1), grid.area.h / r.max(1))
+}
+
 /// Things with no words read on them get a second look: each is cut out, turned to dark on light by its own colours and
 /// enlarged, and all are read at once from one long sheet. This finds a light button's words in a dark window.
 pub fn name_the_rest(pic: &image::RgbImage, things: &mut [Thing], unit: f32) {

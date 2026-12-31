@@ -15,8 +15,8 @@ pub enum Now { Same, Moved, Covered(String) }
 pub fn drawn(ax: &A11y, nodes: &[Node]) -> Vec<Node> { nodes.iter().filter(|n| matches!(crate::kind_of(&n.role), Some("btn" | "link" | "toggle" | "check")) && n.rect.2 > 1 && n.rect.3 > 1 && ax.has_state(n.obj, SHOWING)).cloned().collect() }
 
 /// This control is to be pressed there. `root` is the window it is in. Where something in the window lies over that spot the answer is another
-/// one on it that is free, or, when there is none, what lies there.
-pub fn at(ax: A11y, root: *mut std::os::raw::c_void, n: Node, to: (i32, i32), free: bool, drawn: &[Node]) -> Result<(i32, i32), String> {
+/// one on it that is free, or, when there is none, what lies there. `then` is tried after `to`, also where no other place of it will do.
+pub fn at(ax: A11y, root: *mut std::os::raw::c_void, n: Node, to: (i32, i32), then: (i32, i32), free: bool, drawn: &[Node]) -> Result<(i32, i32), String> {
     let place = ax.place(&n);
     let has = |r: (i32, i32, i32, i32), p: (i32, i32)| p.0 >= r.0 && p.1 >= r.1 && p.0 < r.0 + r.2 && p.1 < r.1 + r.3;
     // an app at double size may count in its own dots: the way of counting in which the point lies on the control is the right one
@@ -27,7 +27,7 @@ pub fn at(ax: A11y, root: *mut std::os::raw::c_void, n: Node, to: (i32, i32), fr
     // is on top, when neither is a part of the other
     let later: Vec<&Node> = if ax.in_page(n.obj) { vec![] } else { drawn.iter().skip_while(|o| o.obj != n.obj).skip(1).filter(|o| o.rect != n.rect || o.name != n.name).collect() };
     let mut over = None;
-    for p in std::iter::once(to).chain(others.into_iter().filter(|_| free)) {
+    for p in [to, then].into_iter().chain(others.into_iter().filter(|_| free)) {
         let ask = (p.0 / by, p.1 / by);
         let Some(hit) = ax.at_point(root, ask) else { return Ok(to) };
         let same = ax.akin(hit, n.obj) || ax.beside(hit, n.obj);

@@ -80,6 +80,14 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
+Done in 0.32.0:
+- [x] A press lands somewhere on a thing (`follow::spot_in`): spread like a hand's, up to a third of its size from the middle, on nothing else that lies in it. It holds for every way of naming one: controls, `--seen`,
+      `--ocr`, `--like`, cells, links, the fields of `fill`. Before, only buttons and menu items varied, by a dot or two. Leaned to one side where the rest of a thing does something else: a field that holds text is
+      pressed towards its end, a number field away from its arrows. A slider is pressed in its middle, as where it is pressed is its value. `--spot` asks for an exact part, and then no other will do.
+      What is dragged is held in its middle, so that it lies where it is dropped.
+      It brought an older fault to light: GTK 4 can count a margin twice (gnome-calculator: every key told 12 dots too far right and down), which the middle had hidden. `places.rs` looks the other way as well
+      now, and where the picture does not settle a place, presses keep 14 dots from the rim.
+
 Done in 0.31.0:
 - [x] What the person sends while the agent works waits in Claude Code until it comes to that, also after an interruption: so Stop did not stop, it went on with the next message.
       `cancel_async_message` (Claude Code's own, by the `uuid` a message was sent under; tried with 2.1.358) takes it back first, and it stands in the text box again (`Agent.stop`, `give_back`).

@@ -1,7 +1,12 @@
 //! Where controls are really drawn. GTK 4 tells the size of a control exactly, but adds up its place without the padding of the
 //! boxes around it, so that a click by name can land on the control above. The picture settles it: a frame of just that size,
-//! no further off than those boxes have room for, and the same step for all that stand in one box.
+//! no further off than those boxes have room for, and the same step for all that stand in one box. A margin it may count twice, and then they are drawn
+//! before the place it tells.
 use crate::a11y::Node;
+
+/// The controls whose frame the picture has, just where they were put by the last look.
+static SURE: std::sync::Mutex<Vec<(i32, i32, i32, i32)>> = std::sync::Mutex::new(vec![]);
+pub fn sure(r: (i32, i32, i32, i32)) -> bool { SURE.lock().unwrap_or_else(|e| e.into_inner()).contains(&r) }
 
 /// Marks the rows of dots where the brightness jumps, summed up so that any stretch can be asked for at once.
 struct Edges { w: usize, h: usize, across: Vec<u32>, down: Vec<u32> }
@@ -67,9 +72,20 @@ pub fn correct(pic: &image::RgbImage, at: (i32, i32), nodes: &mut [Node], contro
             let now = score((dx, far - dx));
             if now > best + 0.3 || now > best && best > 0.0 && far <= step.0 + step.1 + 2 { best = now; step = (dx, far - dx) }
         } }
+        // the other way, by a margin that was counted twice: no more than half of what the box stands away from the one round it. One frame alone may be
+        // something else, so most of several have to fit
+        let g = parent[p].map_or(r, |g| nodes[g].rect);
+        let twice = (((r.0 - g.0) / 2).clamp(0, 60), ((r.1 - g.1) / 2).clamp(0, 60));
+        if best < framed.len() as f64 * 0.35 && framed.len() > 1 {
+            for dx in -twice.0..=0 { for dy in -twice.1..=0 {
+                let now = score((dx, dy));
+                if now > best + 0.3 && now >= framed.len() as f64 * 0.35 { best = now; step = (dx, dy) }
+            } }
+        }
         if best > 0.0 { off[p] = ((base.0 + step.0, base.1 + step.1), (0, 0)) }
     }
     for i in 0..nodes.len() { if let Some(p) = parent[i] { nodes[i].rect.0 += off[p].0.0; nodes[i].rect.1 += off[p].0.1; } }
+    *SURE.lock().unwrap_or_else(|e| e.into_inner()) = nodes.iter().filter(|n| control(&n.role) && edges.framed(n.rect.0 - at.0, n.rect.1 - at.1, n.rect.2, n.rect.3) >= 0.7).map(|n| n.rect).collect();
 }
 
 #[cfg(test)]
@@ -91,6 +107,18 @@ mod tests {
         let near = |r: (i32, i32, i32, i32), x: i32, y: i32| (r.0 - x).abs() <= 1 && (r.1 - y).abs() <= 1;
         assert!(near(n[2].rect, 1085, 621) && near(n[3].rect, 1085, 661) && near(n[4].rect, 1085, 661), "{:?} {:?}", n[2].rect, n[4].rect);
         assert_eq!(n[6].rect, (1010, 750, 120, 40));
+    }
+    #[test]
+    fn a_margin_that_was_counted_twice_is_taken_back() {
+        let mut p = image::RgbImage::from_pixel(360, 300, image::Rgb([250; 3]));
+        // six buttons, drawn 12 dots before where they are said to be; and one alone, which might be any frame
+        let at = |i: i32| (12 + i % 3 * 68, 112 + i / 3 * 48, 64, 44);
+        for i in 0..6 { frame(&mut p, at(i)) }
+        let mut n = vec![node(0, "frame", (0, 0, 360, 300)), node(1, "panel", (0, 100, 360, 200)), node(2, "panel", (24, 124, 336, 176))];
+        for i in 0..6 { let r = at(i); n.push(node(3, "button", (r.0 + 12, r.1 + 12, r.2, r.3))) }
+        correct(&p, (0, 0), &mut n, |r| r == "button");
+        for i in 0..6 { let (r, t) = (n[3 + i].rect, at(i as i32)); assert!((r.0 - t.0).abs() <= 1 && (r.1 - t.1).abs() <= 1, "{r:?} {t:?}"); assert!(sure(r)) }
+        assert!(!sure((24, 124, 64, 44)));
     }
     #[test]
     fn what_shows_no_frame_stays_and_takes_no_other_one() {

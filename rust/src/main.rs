@@ -160,8 +160,11 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
           refused when that spot shows something else by now
           --hold S keeps the button down that long, or with --until WORDS until they are in the window
           --button left, middle, right, or 1-9: 8 back, 9 forward
-  drag    --id ID (--x N --y N --x2 N --y2 N | --at X,Y --by DX,DY | --pic X,Y --by DX,DY) [--button N]
-  scroll  --id ID --amount N [--x N --y N]     positive = up
+          a named or seen thing is pressed at a slightly different spot each time, as by hand; --spot 90%,50% is just that part of
+          it (how far along, how far down), --spot middle its middle: for a slider, a split button, one end of a bar
+  drag    --id ID FROM TO [--button N]     FROM: --match NAME, --seen N, --ocr WORDS, --pic X,Y, --at X,Y or --x N --y N, with --spot;
+          TO: --onto NAME (or \"#N\" of `look`; --onto-id ID when it is in another window, --onto-spot 50%,90%), --by DX,DY or --x2 N --y2 N
+  scroll  --id ID --amount N [--match NAME | --x N --y N]     positive = up; over the thing that is named
   scroll  --id ID --to \"WORDS\" [--x N --y N]  until they show; jumps through sorted lists, says where they are
   tile    --id ID --to left|right|top|bottom|full
   move    --id ID [--x N --y N] [--width N --height N]
@@ -171,14 +174,14 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
 After click, press, key and type a line says what it did: OPENED, CLOSED, CHANGED x,y,w,h, NO_CHANGE, or BUSY (it does not answer yet: wait, do not repeat).
 A window may be given as --title TEXT instead of --id: part of its title, or its app where no title fits.";
 
-const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("begin", &["job"]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
+const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("begin", &["job"]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic", "ocr", "spot"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer", "without"]), ("film", &["out", "wide"]), ("draw", &["id", "title", "mark", "shape", "timeout", "wait", "clear"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines", "new", "timeout"]), ("send", &["pane", "text", "keys", "timeout"]),
     ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "file", "direct", "match"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
-    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
-    ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
+    ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask", "spot"]), ("drag", &["id", "title", "match", "role", "index", "nth", "timeout", "ocr", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by", "spot", "onto", "onto-id", "onto-spot"]),
+    ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod", "match", "role", "index", "nth", "timeout", "at", "seen", "pic", "ocr", "spot"]), ("tile", &["id", "title", "to"]),
     ("move", &["id", "title", "x", "y", "width", "height"]), ("focus", &["id", "title"]),
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
 
@@ -962,6 +965,27 @@ fn in_closed_menu(w: u32, name: &str, menus: &[String]) -> Fail {
     }
 }
 
+/// Where on this control to press. `free` keeps off other controls that lie in or over it.
+fn spot_on(ax: &A11y, n: &a11y::Node, free: impl Fn(i32, i32) -> bool) -> (i32, i32) {
+    let area = Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 };
+    if follow::part() == follow::Part::Somewhere && matches!(n.role.as_str(), "slider" | "scroll bar") { return (area.x + area.w / 2, area.y + area.h / 2) } // where it is pressed is its value
+    let lean = match kind_of(&n.role) {
+        // behind what stands in it, not between its letters
+        Some("input") if ax.length(n).is_some_and(|l| l > 0) => (1, i32::from(ax.has_state(n.obj, a11y::MULTI_LINE))),
+        // its arrows are at the right end, and an app may not report them
+        Some("spin" | "combo") => (-1, 0),
+        // the box and its words stand at the left
+        Some("check" | "radio") => (-1, 0),
+        _ => (0, 0),
+    };
+    // an app that adds up its places may be off by the margin of a box, and here the picture did not settle it: well away from the rim then
+    let inner = if ax.added_up.get() && !places::sure(n.rect) && follow::part() == follow::Part::Somewhere {
+        let (x, y) = (14.min(area.w / 2 - 1).max(0), 14.min(area.h / 2 - 1).max(0));
+        Rect { x: area.x + x, y: area.y + y, w: area.w - 2 * x, h: area.h - 2 * y }
+    } else { area };
+    follow::spot_in(&inner, lean, free)
+}
+
 /// Where a named control is right now; waits for it to stop moving.
 fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     refuse_claude(s, w)?;
@@ -1003,13 +1027,13 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         if ax.place(&n) == before && s.content(w).is_ok_and(|v| (v.x, v.y) == (view.x, view.y)) { 
             let area = Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 };
             follow::point_out(&area);
-            // where it matters what part is pressed (a slider, a text, a row, the words beside a check box), the middle it is
-            let to = if !matches!(kind_of(&n.role), Some("btn" | "toggle" | "item" | "menu")) { (area.x + area.w / 2, area.y + area.h / 2) }
-            // nor on another control that lies in or over this one
-            else { follow::spot_in(&area, |x, y| inside_at(x, y) && !controls.iter().any(|o| *o != area && o.has(x, y) && is_within((o.x, o.y, o.w, o.h), n.rect))) };
+            let to = spot_on(&ax, &n, |x, y| inside_at(x, y) && !controls.iter().any(|o| *o != area && o.has(x, y) && is_within((o.x, o.y, o.w, o.h), n.rect)));
             let Some(root) = root else { return Ok(to) };
-            let free = matches!(kind_of(&n.role), Some("btn" | "toggle" | "item" | "menu" | "input"));
-            match quietly(|| aim::at(ax, root, n, to, free, &drawn)) {
+            // a part that was asked for is that part and no other
+            let asked = matches!(follow::part(), follow::Part::At(..));
+            let free = !asked && matches!(kind_of(&n.role), Some("btn" | "toggle" | "item" | "menu" | "input"));
+            let middle = if asked { to } else { (area.x + area.w / 2, area.y + area.h / 2) };
+            match quietly(|| aim::at(ax, root, n, to, middle, free, &drawn)) {
                 Ok(to) => return Ok(to),
                 Err(by) => {
                     let since = *over.get_or_insert_with(std::time::Instant::now);
@@ -1024,7 +1048,15 @@ fn locate(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
 }
 
 /// Where a click, hover or drag is to start, from whichever way it was given.
-fn spot(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
+fn spot(s: &X, w: u32, a: &Args) -> R<(i32, i32)> { spot_part(s, w, a, follow::Part::Somewhere) }
+/// `usual`: the part that is meant when nothing is said about it.
+fn spot_part(s: &X, w: u32, a: &Args, usual: follow::Part) -> R<(i32, i32)> {
+    follow::mean(a.get("spot").map_or(Ok(usual), follow::part_named)?);
+    let r = spot_soon(s, w, a);
+    follow::mean(follow::Part::Somewhere);
+    r
+}
+fn spot_soon(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     let limit = if a.get("timeout").is_some() { a.num("timeout")?.clamp(1, 300) as u64 } else { 0 };
     let start = std::time::Instant::now();
     loop {
@@ -1055,16 +1087,24 @@ fn spot_now(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
         other => other,
     }
 }
+/// Whether it is said what is meant, in any of the ways there are but plain coordinates.
+fn aimed(a: &Args) -> bool { named(a) || ["at", "pic", "seen", "ocr", "like"].iter().any(|k| a.get(k).is_some()) }
 fn named(a: &Args) -> bool { ["match", "index", "role"].iter().any(|k| a.get(k).is_some()) }
 fn pair(v: &str) -> R<(i32, i32)> {
     v.split_once(',').and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)))
         .ok_or_else(|| Fail::new("NOT_A_POINT", format!("{v:?} is not a pair of whole numbers like 120,40")))
 }
 
-/// Something found on a picture taken at `at`: framed on the screen, and its middle to click.
-fn found_at(at: &Rect, r: &Rect) -> (i32, i32) {
-    follow::point_out(&Rect { x: at.x + r.x, y: at.y + r.y, w: r.w, h: r.h });
-    (at.x + r.x + r.w / 2, at.y + r.y + r.h / 2)
+/// Something found on a picture taken at `at`: framed on the screen, and a spot on it to press.
+fn found_at(at: &Rect, r: &Rect) -> (i32, i32) { found_among(at, r, &[], "") }
+/// The same where other things were found as well: a spot that lies on none of those inside it.
+fn found_among(at: &Rect, r: &Rect, others: &[look::Thing], kind: &str) -> (i32, i32) {
+    let on = Rect { x: at.x + r.x, y: at.y + r.y, w: r.w, h: r.h };
+    follow::point_out(&on);
+    if kind == "slider" && follow::part() == follow::Part::Somewhere { return (on.x + on.w / 2, on.y + on.h / 2) }
+    let lean = match kind { "input" => (1, 0), "spin" | "combo" | "check" | "radio" => (-1, 0), _ => (0, 0) };
+    let within = |o: &Rect| o.w * o.h < r.w * r.h && o.x >= r.x && o.y >= r.y && o.x + o.w <= r.x + r.w && o.y + o.h <= r.y + r.h;
+    follow::spot_in(&on, lean, |x, y| !others.iter().any(|t| t.kind != "words" && t.kind != "label" && within(&t.area) && t.area.has(x - at.x, y - at.y)))
 }
 
 /// Where these words are written in the window: they must be there once.
@@ -1117,7 +1157,7 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
             match hits[..] {
                 // a button of that name may have a tab of the same name beside it that is only found by reading
                 [t] if !read && !matches!(t.kind.as_str(), "icon" | "box") && ocr::installed() => continue,
-                [t] => return Ok(found_at(&v.at, &t.area)),
+                [t] => return Ok(found_among(&v.at, &t.area, &v.things, &t.kind)),
                 [] if !read && ocr::installed() => continue,
                 [] if unlisted => return Err(Fail::new("NOT_LISTED", format!("nothing has been listed for this window, and nothing seen in it is called {asked:?}")).next(format!("run `look --id {w}`, and use a number from it"))),
                 [] => return Err(Fail::new("CONTROL_NOT_FOUND", format!("nothing seen in the window is called {asked:?}")).next(format!("`look --id {w}` lists what is; give an icon a name with `look --id {w} --name N={asked}`"))),
@@ -1150,10 +1190,10 @@ fn seen(s: &X, w: u32, a: &Args) -> R<(i32, i32)> {
     if let Some(which) = a.get("cell") {
         let (col, row) = pair(which)?;
         let (x, y) = look::cell(&thing, col, row).ok_or_else(|| Fail::new("NO_SUCH_CELL", if thing.kind == "grid" { format!("the grid is {}: there is no column {col}, row {row}", thing.name) } else { format!("#{n} is no grid") }).next("columns and rows count from 1"))?;
-        follow::point_at(s, c.x + x, c.y + y);
-        return Ok((c.x + x, c.y + y));
+        let (w, h) = look::cell_size(&thing);
+        return Ok(found_at(&c, &Rect { x: x - w / 2, y: y - h / 2, w, h }));
     }
-    Ok(found_at(&c, &thing.area))
+    Ok(found_among(&c, &thing.area, &look::all(&list).unwrap_or_default(), &thing.kind))
 }
 
 /// What an app is called, to remember its icons by: the class of its window, which stays the same from run to run, or
@@ -1180,6 +1220,22 @@ fn like(s: &X, w: u32, looks: &str, a: &Args) -> R<(i32, i32)> {
     if let [one] = &all[..] { return Ok(found_at(&at, one)) }
     let near = pair(a.need("near").map_err(|_| Fail::new("AMBIGUOUS_CONTROL", format!("{} icons look like that, where there was one", all.len())).next("add --beside WORDS, what is written in its row"))?)?;
     all.iter().min_by_key(|r| { let m = middle(r); (m.0 - c.x - near.0).pow(2) + (m.1 - c.y - near.1).pow(2) }).map(|r| found_at(&at, r)).ok_or_else(|| Fail::new("CONTROL_NOT_FOUND", "nothing in the window looks like that icon now"))
+}
+
+/// Where a drag ends when that is named: a control or something seen, in this window or in another one that is in sight.
+fn drop_on(s: &X, w: u32, a: &Args) -> R<Option<(i32, i32)>> {
+    let Some(name) = a.get("onto") else { return Ok(None) };
+    let to = if a.get("onto-id").is_some() { a.num("onto-id")? as u32 } else { w };
+    s.geometry(to)?;
+    let part = a.get("onto-spot").map(|p| ("spot", p));
+    let by = |k| fill::command("hover", to, &std::iter::once((k, name)).chain(part).collect::<Vec<_>>());
+    // "#7" is a number of `look`
+    let r = if name.starts_with('#') { spot(s, to, &by("seen")) } else {
+        match spot(s, to, &by("match")) { Err(e) if matches!(e.code, "CONTROL_NOT_FOUND" | "NO_ACCESSIBILITY") => spot(s, to, &by("seen")), r => r }
+    };
+    let (x, y) = r?;
+    on_target(s, to, x, y)?;
+    Ok(Some((x, y)))
 }
 
 /// Where the last pictures were taken, so that a point read off one needs no arithmetic: one note for each window, and
@@ -2836,9 +2892,13 @@ fn dispatch(a: &Args) -> R<()> {
             let w = if cmd == "workspace" || (cmd == "shot" || cmd == "text") && a.get("id").is_none() && a.get("title").is_none() { 0 } else { target(&s, a)? };
             match cmd {
                 "click" => { button(a)?; if !named(a) && a.get("at").is_none() && a.get("ocr").is_none() && a.get("seen").is_none() && a.get("pic").is_none() && a.get("like").is_none() { a.num("x")?; a.num("y")?; } },
-                "drag" if a.get("pic").is_some() || a.get("seen").is_some() => { pair(a.need("by")?)?; button(a)?; }
-                "drag" if a.get("at").is_some() => { pair(a.need("at")?)?; pair(a.need("by")?)?; button(a)?; }
-                "drag" => for k in ["x", "y", "x2", "y2"] { a.num(k)?; button(a)?; },
+                "drag" => {
+                    button(a)?;
+                    if let Some(at) = a.get("at") { pair(at)?; }
+                    if !aimed(a) { a.num("x")?; a.num("y")?; }
+                    if let Some(by) = a.get("by") { pair(by)?; } else if a.get("onto").is_none() && a.get("x2").is_none() && aimed(a) { return Err(Fail::new("MISSING_OPTION", "drag needs to know where to").next("--by DX,DY, --onto NAME, or --x2 N --y2 N").next("nothing was sent")) }
+                    else if a.get("onto").is_none() { a.num("x2")?; a.num("y2")?; }
+                }
                 "scroll" => if a.get("to").is_none() { a.num("amount")?; }
                 "move" => for (one, two) in [("x", "y"), ("width", "height")] { if a.get(one).is_some() || a.get(two).is_some() || one == "x" && a.get("width").is_none() { a.num(one)?; a.num(two)?; } },
                 "type" => { a.need("text")?; }
@@ -3186,8 +3246,8 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
         "scroll" => {
             s.focus(w)?;
             let g = s.geometry(w)?;
-            let px = if a.get("x").is_some() { a.num("x")? } else { g.x + g.w / 2 };
-            let py = if a.get("y").is_some() { a.num("y")? } else { g.y + g.h / 2 };
+            // over the part that is named, else where the window has its middle
+            let (px, py) = if aimed(a) { spot(s, w, a)? } else { (if a.get("x").is_some() { a.num("x")? } else { g.x + g.w / 2 }, if a.get("y").is_some() { a.num("y")? } else { g.y + g.h / 2 }) };
             on_target(s, w, px, py)?; follow::glide(s, w, px, py)?;
             if let Some(words) = a.get("to") { return scroll_to(s, w, px, py, words) }
             let n = a.num("amount")?;
@@ -3204,10 +3264,14 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             println!("SCROLLED {}{}", steps * n.signum(), if steps < n.abs() { " (capped at 100 per command)" } else { "" });
         }
         "drag" => {
-            let (x1, y1, x2, y2) = if let Some(from) = a.get("pic") { let ((x, y), (dx, dy), k) = (on_picture(s, w, from)?, pair(a.need("by")?)?, picture_scale(w)); (x, y, x + (dx as f64 / k) as i32, y + (dy as f64 / k) as i32) }
-                else if a.get("at").is_some() || a.get("seen").is_some() { let ((x, y), (dx, dy)) = (spot(s, w, a)?, pair(a.need("by")?)?); (x, y, x + dx, y + dy) }
-                else { (a.num("x")?, a.num("y")?, a.num("x2")?, a.num("y2")?) };
-            s.focus(w)?; on_target(s, w, x1, y1)?; // the drop point may be elsewhere
+            s.focus(w)?;
+            let onto = drop_on(s, w, a)?;
+            // it is held in its middle, so that it lies where it is dropped; by the place itself when that was named
+            let (x1, y1) = if aimed(a) { spot_part(s, w, a, follow::Part::Middle)? } else { (a.num("x")?, a.num("y")?) };
+            aim::forget();
+            let (x2, y2) = if let Some(p) = onto { p }
+                else if let Some(by) = a.get("by") { let ((dx, dy), k) = (pair(by)?, if a.get("pic").is_some() { picture_scale(w) } else { 1.0 }); (x1 + (dx as f64 / k) as i32, y1 + (dy as f64 / k) as i32) }
+                else { (a.num("x2")?, a.num("y2")?) }; on_target(s, w, x1, y1)?; // the drop point may be elsewhere
             let b = button(a)?;
             follow::glide(s, w, x1, y1)?; sleep(40); follow::rest(140); s.still_over(w, x1, y1)?; glow::unframe(); s.button(b, true)?;
             // conux measured that GTK follows a drag of 20 moves, 30 ms apart
