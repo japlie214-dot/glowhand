@@ -76,6 +76,9 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
+Done in 0.33.0:
+- [x] `MENU_OPEN` says which command to send again.
+
 Done in 0.32.1:
 - [x] `type` and `edit` with a menu open are refused (`MENU_OPEN`, `X::open_menu`): the letters chose something in the menu. A box to search in that stands in the menu itself is still written in, by its
       place (`open_menu.sh`, GTK 3 and 4; an app that tells no controls is refused as well).

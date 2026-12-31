@@ -2206,7 +2206,7 @@ fn stands_in(s: &X, menu: u32, n: &a11y::Node) -> bool {
 }
 fn menu_open(w: u32, menu: u32) -> Fail {
     Fail::new("MENU_OPEN", "a menu is open and has the keyboard, so letters would choose something in it and not go into a field; nothing was typed")
-        .next(format!("to write in a field: `key --id {w} --keys escape` closes the menu, then the same again"))
+        .next(format!("to write in a field: `key --id {w} --keys escape` closes the menu; then send this command again"))
         .next(format!("to choose in the menu: `tree --id {menu} --compact`, then `click --id {w} --match NAME`"))
 }
 
@@ -2219,7 +2219,7 @@ fn no_button(s: &X, w: u32, text: &str, field: bool) -> R<()> {
     if !matches!(n.role.as_str(), "button" | "push button" | "toggle button" | "check box" | "radio button" | "switch" | "link") { return Ok(()) }
     let f = Fail::new("NOT_A_FIELD", format!("the cursor is on the {} {:?}, and typing would press it; nothing was typed", n.role.trim_start_matches("push "), brief::name(n.name.trim(), 60)));
     Err(match quietly(|| aim::in_the_way(&ax, &nodes)) {
-        Some(d) => f.found(d).next("deal with that dialog first, then the same again"),
+        Some(d) => f.found(d).next("deal with that dialog first, then send this command again"),
         None => f.next(format!("click the field first, or see where the cursor is with `tree --id {w} --compact`")),
     })
 }

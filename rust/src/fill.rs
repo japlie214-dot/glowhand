@@ -30,7 +30,7 @@ pub fn run(s: &X, w: u32, fields: &str, press: Option<&str>) -> R<()> {
             Err(e) => {
             // a window that came in is the reason more often than the field is
             let way = if e.found.iter().any(|f| f.starts_with(crate::aim::DIALOG)) { None } else { access(s, w).ok().and_then(|(ax, nodes)| crate::quietly(|| crate::aim::in_the_way(&ax, &nodes))) };
-            let e = match way { Some(d) => e.found(d).next("deal with that dialog first, then the same again"), None => e };
+            let e = match way { Some(d) => e.found(d).next("deal with that dialog first, then send this command again"), None => e };
             let e = e.found(if done.is_empty() { "filled before it: nothing".into() } else { format!("filled before it: {} (not read back yet)", done.join(", ")) });
             return Err(e.next(format!("then look at what the fields hold, and go on from {name:?}")));
             }
@@ -289,7 +289,7 @@ fn one(s: &X, w: u32, name: &str, value: &str) -> R<bool> {
         if !by_sight(&nodes) {
             let there: Vec<String> = nodes.iter().filter(|n| matches!(kind_of(&n.role), Some("input" | "check" | "combo" | "spin" | "slider" | "radio" | "toggle")) && !n.name.is_empty()).map(|n| format!("{:?}", brief::name(&n.name, 50))).collect();
             let f = Fail::new("CONTROL_NOT_FOUND", format!("no field is named {name:?}"));
-            if let Some(d) = crate::aim::in_the_way(&ax, &nodes) { return Err(f.found(d).next("deal with that dialog first, then the same again")) }
+            if let Some(d) = crate::aim::in_the_way(&ax, &nodes) { return Err(f.found(d).next("deal with that dialog first, then send this command again")) }
             return Err(f.found(format!("fields here: {}", brief::list(&there, 20, ", "))));
         }
     }
