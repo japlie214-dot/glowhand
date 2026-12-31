@@ -208,8 +208,7 @@ pub fn script(r: &Recording, hand: &str) -> String {
             "type" => {
                 let var = variable(s, &args);
                 if s.fresh { hand(format!("key --id \"${v}\" --keys ctrl+a")); } // replace what may be there this time
-                // `type` never presses Enter, so a text of several lines is pasted
-                hand(format!("{} --id \"${v}\" --text \"${var}\"", if s.lines { "paste" } else { "type" }));
+                hand(format!("type --id \"${v}\" --text \"${var}\""));
                 args.push((var, format!("{} in {}", if s.name.is_empty() { "what to type".to_string() } else { short(&s.name) }, short(if w.title.is_empty() || !steady(&w.title) { &w.app } else { &w.title }))));
             }
             "secret" => { person = true; body += &format!("person {}\n", quoted(&format!("Type the private text into “{}” yourself, then press OK here.", if w.title.is_empty() { &w.app } else { &w.title }))); }
@@ -273,7 +272,7 @@ mod tests {
             click(1, "menu", "File"), Step { menu: vec!["File".into()], ..click(1, "menu item", "Save As...") },
             Step { kind: "type".into(), win: 2, role: "text".into(), name: "Name:".into(), ..Default::default() },
             Step { closed: vec![2], ..click(2, "push button", "Save") }]);
-        for part in ["usage: save-it.sh TEXT NAME", "find --app 'mousepad' 2>/dev/null) || w1=$(open_app 'mousepad')", "paste --id \"$w1\" --text \"$text\"", "--dialog --title 'Save As' --not \"$w1\" --timeout 15",
+        for part in ["usage: save-it.sh TEXT NAME", "find --app 'mousepad' 2>/dev/null) || w1=$(open_app 'mousepad')", "type --id \"$w1\" --text \"$text\"", "--dialog --title 'Save As' --not \"$w1\" --timeout 15",
             "type --id \"$w2\" --text \"$name\"", "wait --id \"$w2\" --closed"] { assert!(t.contains(part), "{part}\n{t}"); }
         assert_eq!(t.matches("--match 'File'").count(), 1, "{t}"); // the menu is already open
     }

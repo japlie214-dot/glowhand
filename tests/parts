@@ -16,7 +16,7 @@ tasks.rs task_window.py: task runs righthand
 timer.rs: timer
 notices.rs: notices
 look.rs spot.rs spots.rs ocr.rs: look blind jump
-page.rs visit.rs: page address firefox
+page.rs visit.rs: page address firefox keys
 sheets.rs: tables
 menu.rs: menus
 follow.rs: follow framed

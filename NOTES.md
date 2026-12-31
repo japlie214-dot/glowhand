@@ -40,7 +40,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.28.0 | Working side by side: the agent gives way when the person takes the mouse or the keyboard, goes on where it was, keeps what they changed, and hears what they write on its card; the card shows the whole job, and at its end keeps a film or a picture of it, only when asked; a diary answers "what did you do yesterday?"; `hand draw` puts circles, boxes and arrows on the live screen to show where to press; `hand demo`; fewer wrong presses when a page shifts, hangs or a window jumps in; the window of a password manager is black in pictures |
 | 0.29.0 | Right Hand: the person's own assistant in the notification area, with a small pane to talk in. What the person writes in the very field that the agent is about to fill in stays (0.28.0 waited, and then wrote over it). Menus that belong to no window (a right click, an icon) are read by their own items; `--button right` works, as glowhand's own advice said it would |
 | 0.30.0 | Right Hand keeps up with long answers and starts with its own few tools. With each message goes a picture of the screen (can be switched off); it takes pasted pictures and replies to chosen words, shows how full the conversation is, and steps aside while its hands work. After the person's turn the agent hears what they did. What they do while the glow goes out holds nobody up |
-| 0.31.0 | No word written to Right Hand is lost: Stop gives back what had not been read (until now it went on with that), and what is not sent yet outlives a restart. Earlier messages can be opened, files dropped on the pane, and a turn in which nothing is heard says so. A command sent to a terminal comes back with what it wrote |
+| 0.31.0 | Agents write with real keystrokes, never by pasting, however long the text is. No word written to Right Hand is lost: Stop gives back what had not been read (until now it went on with that), and what is not sent yet outlives a restart. Earlier messages can be opened, files dropped on the pane, and a turn in which nothing is heard says so. A command sent to a terminal comes back with what it wrote |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -94,6 +94,9 @@ Done in 0.31.0:
       prompt is read from `/proc` (its process group is in front of the terminal), not guessed by time. How far a pane was read is kept as numbers, never its text. When tmux has dropped lines and
       they repeat, some are shown twice rather than new ones not at all. A line that just fills the width runs into the next one, as tmux takes it for wrapped.
 - [x] `tests/virtual.sh --changed`: only the parts that try what differs, by the table in `tests/parts`. A part that fails is tried again by itself. The whole suite is for a release.
+- [x] Words are typed, never pasted (`tests/keys.sh` counts both): `type` took 900 characters and no indented lines, `fill` 200, and only `paste` took a file, so agents pasted. Now `type` takes any length and `--file`,
+      and `paste` types what is no table and has at most 10,000 characters (`--keys ctrl+v` pastes all the same). In a page in the background each letter is a key as well. Still pasted, and said so: several
+      lines into something that is not known to take them, such as a terminal, where a line break would send.
 - [x] A message written while Right Hand works is begun with right after the answer before it. The pane said "Ready" then, and had no Stop, until the first word came.
 
 Done in 0.30.0:

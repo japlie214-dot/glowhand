@@ -28,7 +28,7 @@ ok "tree | head does not crash"           '[[ $($D tree --id "$W" 2>&1 | head -1
 
 clear_text; head -c 300000 /dev/zero | tr '\0' x > big.txt; $D paste --id "$W" --file big.txt >/dev/null; sleep 1
 ok "300 kB paste arrives whole"           '[ $(last | wc -c) = 300008 ]'
-clear_text; xclip -selection clipboard -i </dev/null; $D paste --id "$W" --text PRIVATE >/dev/null; sleep 0.3
+clear_text; xclip -selection clipboard -i </dev/null; $D paste --id "$W" --text PRIVATE --keys ctrl+v >/dev/null; sleep 0.3
 ok "pasted text does not stay on clipboard" '[ "$(timeout 2 xclip -selection clipboard -o 2>/dev/null)" != PRIVATE ]'
 
 $D minimize --id "$W" >/dev/null; clear_text; $D type --id "$W" --text back >/dev/null; sleep 0.3

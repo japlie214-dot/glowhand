@@ -11,8 +11,10 @@ use std::sync::OnceLock;
 
 /// The eye needs about this long to find what has just come into view.
 const FIND_MS: u64 = 600;
-/// Text longer than this is pasted by `fill`: watching it being typed tells nothing more.
-pub const TYPED: usize = 200;
+/// So many letters are typed however they were asked for; only what is longer than that is pasted when `paste` says so.
+pub const TYPED: usize = 10_000;
+/// The letters of a text that is typed line by line, as its pace goes by all of it.
+pub static WHOLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn file() -> PathBuf { PathBuf::from(crate::screen::real_home()).join(".config/glowhand/pace") }
 
@@ -239,7 +241,10 @@ pub fn bring(s: &X, w: u32, ax: &a11y::A11y, n: &a11y::Node) -> R<Option<Rect>> 
 }
 
 /// Milliseconds between letters: a pace to read along with, but a long text does not take forever.
-pub fn letter_ms(letters: usize) -> u64 { if calm() { (4000 / letters.max(1) as u64).clamp(8, 35) } else { 8 } }
+pub fn letter_ms(letters: usize) -> u64 {
+    let letters = letters.max(WHOLE.load(std::sync::atomic::Ordering::Relaxed)).max(1) as u64;
+    if letters > 2000 { 4 } else if calm() { (4000 / letters).clamp(8, 35) } else { 8 }
+}
 
 #[cfg(test)]
 mod tests {

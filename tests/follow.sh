@@ -11,7 +11,7 @@ for kit in gtk3 gtk4; do
   $D fill --id "$W" "Field 1=top" "Field 20=low" > out 2>&1
   ok "$kit: what was scrolled away again is still read back" 'grep -q "FILLED 2" out || { cat out; false; }'
   $D fill --id "$W" "Field 22=$(printf 'long %.0s' $(seq 80))" > out 2>&1; r=$?
-  ok "$kit: a long text comes at once"                      '[ $r = 0 ] && [ "$(grep -c " text 22 " $kit.log)" -lt 30 ] || { cat out; false; }'
+  ok "$kit: a long text is typed as well, and quicker"      '[ $r = 0 ] && [ "$(grep -c " text 22 " $kit.log)" -gt 300 ] || { cat out; grep -c " text 22 " $kit.log; false; }'
   # without `begin`: the window is not even scrolled before the glow has warned
   $D end >/dev/null; for _ in $(seq 80); do [ -z "$(mine 'hand-.* __glow')" ] && break; sleep 0.1; done; dark=$(mine 'hand-.* __glow')
   $D click --id "$W" --match "Field 1" >/dev/null 2>&1; $D end >/dev/null; for _ in $(seq 80); do [ -z "$(mine 'hand-.* __glow')" ] && break; sleep 0.1; done

@@ -35,7 +35,7 @@ letter=$'Dear Rosa,\n\nthank you for the lavender.\nThe bees like it.\n\nSam'
 clear_ "$M" "My notes"; agent type --id "$M" --text "$letter"; sleep 1.2; mid=$(wc -m < mine.txt); done_
 ok "a letter with line breaks is written before their eyes"                '[ $code = 0 ] && [ "$(cat mine.txt)" = "$letter" ] && [ $mid -gt 3 ] && [ $mid -lt ${#letter} ] && says TYPED verified || { echo "$out"; echo "in between: $mid"; cat mine.txt; false; }'
 clear_ "$M" "My notes"; agent type --id "$M" --text $'if a:\n    b()'; done_
-ok "a text that is moved in is pasted, so that nothing moves it twice"     '[ $code = 0 ] && [ "$(cat mine.txt)" = $'"'if a:\\n    b()'"' ] || { echo "$out"; cat mine.txt; false; }'
+ok "a text that is moved in is typed too, and nothing moves it twice"     '[ $code = 0 ] && says TYPED && [ "$(cat mine.txt)" = $'"'if a:\\n    b()'"' ] || { echo "$out"; cat mine.txt; false; }'
 clear_ "$M" "My notes"; agent type --id "$M" --text "$one"; sleep 1.6; they to $spot_ click $(printf 'key BackSpace %.0s' {1..40}) type "no"; done_
 ok "they wrote over it: the rest is not typed"                             '[ $code = 1 ] && says INTERRUPTED_MIDSEND && [ "$(cat mine.txt)" != "" ] && ! grep -q spring mine.txt || { echo "$out"; cat mine.txt; false; }'
 [ ! -e "$XDG_RUNTIME_DIR/glowhand/place" ] || { ok "what is kept of the place holds nothing of the text" '! grep -q "Rosa\|milk" "$XDG_RUNTIME_DIR/glowhand/place"'; }

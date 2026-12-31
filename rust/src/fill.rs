@@ -323,7 +323,7 @@ fn typed_once(s: &X, w: u32, to: &[(&str, &str)], value: &str, by: &[(&str, &str
     let after = ("after", clicked.as_str());
     go(&command("key", w, &[("keys", "ctrl+a"), after]))?;
     if value.is_empty() { go(&command("key", w, &[("keys", "delete"), after])) }
-    else { go(&command(if value.contains('\n') || value.chars().count() > follow::TYPED { "paste" } else { "type" }, w, &[("text", value), ("into", "field"), after])) }
+    else { go(&command("type", w, &[("text", value), ("into", "field"), after])) }
 }
 
 /// The box that belongs to a label: the nearest one to its right in the same row, or else right below it.

@@ -871,6 +871,52 @@ fn key_fields(name: &str, shift: bool) -> Option<(String, String, u32, Option<St
     }
 }
 
+/// A text in keystrokes: each letter that is on a key by itself, and what lies between them in one piece.
+fn strokes(text: &str) -> Vec<&str> {
+    let (mut parts, mut from) = (vec![], 0);
+    for (i, c) in text.char_indices() {
+        if c.is_ascii() { if from < i { parts.push(&text[from..i]) } from = i + 1; parts.push(&text[i..from]) }
+    }
+    if from < text.len() { parts.push(&text[from..]) }
+    parts
+}
+
+/// The two events of the key that writes this letter on a keyboard of the usual kind, going down and coming up.
+fn stroke(part: &str) -> Option<(String, String)> {
+    let mut all = part.chars();
+    let (c, None) = (all.next()?, all.next()) else { return None };
+    let shifted = c.is_ascii_uppercase() || r##"~!@#$%^&*()_+{}|:"<>?"##.contains(c) || c == '\n';
+    let (code, n) = match c {
+        'a'..='z' | 'A'..='Z' => (format!("Key{}", c.to_ascii_uppercase()), u32::from(c.to_ascii_uppercase())),
+        '0'..='9' => (format!("Digit{c}"), u32::from(c)),
+        ' ' => ("Space".into(), 32), '\n' => ("Enter".into(), 13), '\t' => return None,
+        _ => {
+            if let Some(d) = ")!@#$%^&*(".find(c) { (format!("Digit{d}"), 48 + d as u32) } else {
+                let (code, n) = match c { '`' | '~' => ("Backquote", 192), '-' | '_' => ("Minus", 189), '=' | '+' => ("Equal", 187), '[' | '{' => ("BracketLeft", 219), ']' | '}' => ("BracketRight", 221),
+                    '\\' | '|' => ("Backslash", 220), ';' | ':' => ("Semicolon", 186), '\'' | '"' => ("Quote", 222), ',' | '<' => ("Comma", 188), '.' | '>' => ("Period", 190), '/' | '?' => ("Slash", 191), _ => return None };
+                (code.to_string(), n)
+            }
+        }
+    };
+    let (key, text) = if c == '\n' { ("Enter".to_string(), "\r".to_string()) } else { (c.to_string(), c.to_string()) };
+    let event = |kind: &str, text: &str| format!(r#"{{"type":"{kind}","key":{},"code":"{code}","windowsVirtualKeyCode":{n},"nativeVirtualKeyCode":{n},"modifiers":{}{text}}}"#, quote(&key), if shifted { 8 } else { 0 });
+    Some((event("keyDown", &format!(r#","text":{}"#, quote(&text))), event("keyUp", "")))
+}
+
+/// What has the cursor in the page, also inside of parts that keep their own.
+const CURSOR: &str = "(() => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; return e })()";
+
+/// The cursor is still in the field that was typed into, held by the browser's own handle: nothing is left in the page. The answer comes after all that was sent before.
+fn still_there(t: &mut Tab, field: &Option<String>, done: usize, total: usize) -> R<()> {
+    let Some(id) = field else { return Ok(()) };
+    let r = t.call("Runtime.callFunctionOn", &format!(r#"{{"objectId":{},"returnByValue":true,"functionDeclaration":{}}}"#, quote(id), quote(&format!("function() {{ return {CURSOR} === this }}"))))?.map_err(failed)?;
+    if matches!(r.get("result").and_then(|r| r.get("value")), Some(J::Bool(false))) {
+        return Err(Fail::new("FIELD_CHANGED_MIDSEND", format!("the cursor left the field after about {done} of {total} characters; typing stopped")).found("the page moved it, or something opened over it")
+            .next("look with `page` or `shot`, then type only what is missing"));
+    }
+    Ok(())
+}
+
 /// The key events of one chord such as `ctrl+a`, and whether it types text. Modifiers go down first and up last.
 fn chord_events(chord: &str) -> R<(Vec<String>, bool)> {
     let unknown = |k: &str| Fail::new("UNKNOWN_KEY", format!("{k:?} cannot be pressed in a page"))
@@ -971,11 +1017,23 @@ pub fn act(port: u16, tab: Option<usize>, into: Option<&str>, nth: usize, text: 
         if text.contains('\n') && !f.lines { return Err(Fail::new("ONE_LINE_FIELD", format!("the focused {} holds one line, and the text has more, so nothing was typed", f.what)).next("type one line, and press enter with --keys if that is wanted")) }
         if firefox { t.firefox_keys(&text_actions(text))?.map_err(|e| failed(e).next("the field may have changed"))? }
         else {
-            // letter by letter where it can be followed; a long text, or one with letters made of several signs, at once
-            let letters: Vec<String> = if crate::follow::calm() && text.is_ascii() && text.len() <= crate::follow::TYPED { text.chars().map(String::from).collect() } else { vec![text.to_string()] };
-            for l in &letters {
-                t.call("Input.insertText", &format!(r#"{{"text":{}}}"#, quote(l)))?.map_err(|e| failed(e).next("the field may have changed"))?;
-                if letters.len() > 1 { std::thread::sleep(Duration::from_millis(crate::follow::letter_ms(letters.len()))) }
+            let (total, mut done) = (text.chars().count(), 0);
+            let field = t.call("Runtime.evaluate", &format!(r#"{{"expression":{}}}"#, quote(CURSOR)))?.ok().and_then(|r| Some(r.get("result")?.get("objectId")?.str()?.to_string()));
+            for part in strokes(text) {
+                // a space or a line break presses a button that has come up meanwhile
+                let presses = matches!(part, " " | "\n" | "\t");
+                if presses { still_there(&mut t, &field, done, total)? }
+                match stroke(part) {
+                    Some((down, up)) => {
+                        t.call("Input.dispatchKeyEvent", &down)?.map_err(|e| failed(e).next("the field may have changed"))?;
+                        if presses { still_there(&mut t, &field, done, total)? }
+                        t.call("Input.dispatchKeyEvent", &up)?.map_err(|e| failed(e).next("the field may have changed"))?;
+                    }
+                    // letters that are on no key come as an input method gives them
+                    None => { t.call("Input.insertText", &format!(r#"{{"text":{}}}"#, quote(part)))?.map_err(|e| failed(e).next("the field may have changed"))?; }
+                }
+                done += part.chars().count();
+                if crate::follow::calm() { std::thread::sleep(Duration::from_millis(crate::follow::letter_ms(total))) }
             }
         }
         let n = text.chars().count();
@@ -1050,6 +1108,16 @@ mod tests {
         assert_eq!(spliced("héllo", (1, 2), "e").as_deref(), Some("hello"));
         assert_eq!(spliced("a😀b", (3, 3), "c").as_deref(), Some("a😀cb"));
         assert_eq!(spliced("ab", (1, 5), "c"), None);
+    }
+    #[test]
+    fn a_text_goes_key_by_key_and_only_what_is_on_none_in_one_piece() {
+        assert_eq!(strokes("a b\u{e9}\u{1f600}c\n"), ["a", " ", "b", "\u{e9}\u{1f600}", "c", "\n"]);
+        assert_eq!(strokes("e\u{301}!"), ["e", "\u{301}", "!"]);
+        let (down, up) = stroke("%").unwrap();
+        assert!(down.contains(r#""code":"Digit5""#) && down.contains(r#""modifiers":8"#) && down.contains(r#""text":"%""#) && !up.contains("text"), "{down}");
+        assert!((b' '..=b'~').all(|b| stroke(std::str::from_utf8(&[b]).unwrap()).is_some()));
+        assert!(stroke("\n").unwrap().0.contains(r#""text":"\r","#) || stroke("\n").unwrap().0.contains(r#""text":"\r""#));
+        assert!(stroke("\u{e9}").is_none());
     }
     #[test]
     fn chords_become_devtools_key_events() {

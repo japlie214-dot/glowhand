@@ -28,7 +28,7 @@ Shell variables last one call; the working directory carries over.
 | List the controls of a window | `hand tree --id ID --compact` (`--match word`); after an action `--changes`: only what is different |
 | Click one | `hand click --id ID --match Save` (`--nth 2` = the second of that name; `--index 7` = `#7` of the list; `--role button`) |
 | Fill a form in one call | `hand fill --id ID "Name=Ann" "Subscribe=on" --press "Save"`. `FILLED` counts only what was read back; look at what it calls `NOT_VERIFIED` |
-| Type, paste, press keys | `hand type --id ID --text "..."` (a letter with line breaks too; `--match Name` for what a field shall hold), `hand paste --id ID --file f`, `hand key --id ID --keys "ctrl+s enter"` |
+| Write, press keys | `hand type --id ID --text "..."`, or `--file F` (`-` for a pipe): any length, line breaks too; `--match Name` for what a field shall hold. `hand key --id ID --keys "ctrl+s enter"` |
 | Wait for the app | `hand wait --id ID --text Done` (`--gone Loading`, no option = the window stops changing and shows no sign of work, such as a bar halfway or "Loading…"; `SETTLED so far` = such a sign is still there) |
 | See it | `hand shot --id ID` / `hand shot` for the screen (`--pointer` shows where the pointer is) |
 | An app that `tree` cannot read | `hand look --id ID` lists what is on the picture, with numbers; `hand click --id ID --seen 12`, or by name in one go: `--seen "Reset for free"` |
@@ -114,8 +114,11 @@ To keep what a program prints: `hand launch -- sh -c 'program > file'`.
 
 ## Pace
 The user watches, and has to see what you are at. So by itself each action brings its control into view, frames it, lets the
-pointer travel there, and types text letter by letter (up to 200 characters; longer text is pasted). You need not do
+pointer travel there, and types text letter by letter. You need not do
 any of this yourself: prefer `click`, `fill` and `type`, which can be followed, to `set`, `press` and `--direct`.
+- **Write with real keystrokes: `type` or `fill`, however long the text is.** Do not paste it, and do not put it on the clipboard with
+  another program and press ctrl+v. `paste` is for a table that goes into a spreadsheet, and for when they ask you to paste.
+  A long text takes about a minute for 6000 letters: give the call a longer `timeout`, or write it in parts.
 - `POINTER_MOVED` means that something moved the mouse on the way: look, then try once more. `PERSON_BUSY`: they have been at work for
   ten minutes; tell them how far you are, and go on when they say so.
 - `click --hold 5` keeps the button down for 5 s; with `--until Done` until that word is in the window.
@@ -126,7 +129,7 @@ any of this yourself: prefer `click`, `fill` and `type`, which can be followed, 
 ## Good to know while you work
 - `click --match` moves the real pointer to the control, scrolling it into view first. `tree --compact` ends each
   line with `#n` for `--index`.
-- Act as a person would: `click`, `type`, `key`, `paste`, `scroll`, `drag`. Use the shortcuts that skip the screen
+- Act as a person would: `click`, `type`, `key`, `scroll`, `drag`. Use the shortcuts that skip the screen
   (`set`, `press`, `--direct`) only when the ordinary way fails or cannot reach, and say that you did.
 - `tree` coordinates go straight into `click`. A point you read off a `shot` goes in as it is on the picture:
   `click --id ID --pic 508,35`. `PICTURE_OUTDATED`: that spot shows something else by now, so take a new `shot`.

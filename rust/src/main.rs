@@ -130,9 +130,10 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   page ... --changes --timeout S [--every S]   wait until something is new, and look every 300 s: run it in the background
   page    [--tab N] --check            whether sites can see that a program drives this browser; no site is asked
   page    [--tab N] [--into FIELD [--nth N]] [--type T] [--keys K]   type into it in the background: the real keyboard and pointer stay free
-  type    --id ID --text T             never presses Enter; a line break is typed as one
+  type    --id ID (--text T | --file F)   key by key, however long; F may be - for a pipe. Never presses Enter; a line break is typed as one
   type    --id ID --match NAME --text T    what the field of that name shall hold, read back: the same as `fill`
-  paste   --id ID (--text T | --file F) [--keys ctrl+v]
+  paste   --id ID (--text T | --file F)   a table into a spreadsheet, or more than 10000 characters; anything else is typed.
+                                       --keys ctrl+v: pasted all the same, when the person asks for that
   key     --id ID --keys \"ctrl+s enter\"
   shortcuts [--id ID] [--match W]      keyboard shortcuts of the desktop, or of one app, in `key --keys` form
   hover   --id ID (--x N --y N | --match NAME)   point without clicking (tooltips, hover menus)
@@ -174,7 +175,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("b
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer", "without"]), ("film", &["out", "wide"]), ("draw", &["id", "title", "mark", "shape", "timeout", "wait", "clear"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines", "new", "timeout"]), ("send", &["pane", "text", "keys", "timeout"]),
-    ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct", "match"]),
+    ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "file", "direct", "match"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod"]), ("tile", &["id", "title", "to"]),
@@ -236,6 +237,11 @@ impl Args {
             if k == "mark" || k == "field" || k == "choice" || k == "name" && cmd == "look" { opt.entry(k.into()).and_modify(|v: &mut String| { v.push('\u{1f}'); v.push_str(val) }).or_insert_with(|| val.clone()); }
             else { opt.insert(k.into(), val.clone()); }
             i += 2;
+        }
+        if cmd == "type" && opt.contains_key("file") {
+            if opt.contains_key("text") { return Err(usage(Fail::new("TWO_TEXTS", "type takes --text or --file, not both").next("nothing was sent"))) }
+            let t = words(&Args { cmd: cmd.clone(), opt: opt.clone() })?;
+            opt.remove("file"); opt.insert("text".into(), whole_file(&t).into());
         }
         // text for a field that is named is the same as filling it in: found, written and read back
         if let ("type", Some(name), Some(text)) = (cmd.as_str(), opt.get("match").cloned(), opt.get("text").cloned()) {
@@ -371,7 +377,7 @@ fn keysym(name: &str) -> R<u32> {
             else {
                 return Err(Fail::new("UNKNOWN_KEY", format!("{name:?} is not a key name"))
                     .found("known: ctrl shift alt super enter esc tab backspace delete space arrows home end pageup pagedown insert print f1-f24 menu capslock kp_0..kp_9 kp_enter volumeup volumedown mute playpause and single characters")
-                    .next("join with + for chords, separate presses with spaces; use `type` or `paste` for words"));
+                    .next("join with + for chords, separate presses with spaces; use `type` for words"));
             }
         }
     })
@@ -422,6 +428,20 @@ fn give_back(s: &X, old: &[clip::Item]) -> R<()> {
     for _ in 0..200 { let now = s.owner(clip); if now != 0 && now != was { return Ok(()) } sleep(15); }
     println!("NOTE the previous clipboard is not back yet, 3 s after the paste; check before relying on it");
     Ok(())
+}
+
+/// A file ends its last line; what is written from it does not begin another one.
+fn whole_file(t: &str) -> &str { t.strip_suffix('\n').unwrap_or(t) }
+
+/// What is to be written: said in the command, in a file, or through a pipe.
+fn words(a: &Args) -> R<String> {
+    let mut t = String::new();
+    match a.get("file") {
+        Some("-") => { std::io::stdin().read_to_string(&mut t).map_err(|e| Fail::new("CANNOT_READ_FILE", "what came through the pipe is not text").found(e.to_string()))?; Ok(t) }
+        Some(f) => { std::fs::File::open(f).and_then(|mut h| h.read_to_string(&mut t))
+            .map_err(|e| Fail::new("CANNOT_READ_FILE", format!("cannot read {f:?} as text")).found(e.to_string()).next("pass an existing UTF-8 file"))?; Ok(t) }
+        None => a.get("text").map(String::from).ok_or_else(|| Fail::new("MISSING_OPTION", format!("{} needs --text or --file", a.cmd))),
+    }
 }
 
 fn paste(s: &X, w: u32, text: &str, keys: Option<&str>) -> R<()> {
@@ -1808,7 +1828,7 @@ fn set(s: &X, w: u32, a: &Args) -> R<()> {
     if !done || !same {
         return Err(Fail::new("VALUE_NOT_SET", format!("the {} did not take the value", n.role))
             .found(format!("it now reads {:?}", brief::text(&got, 80, None)))
-            .next("click the field, press ctrl+a, then `type` or `paste` instead"));
+            .next("click the field, press ctrl+a, then `type` instead"));
     }
     println!("SET {} {:?} (read back and matches)", n.role, n.name);
     Ok(())
@@ -1900,8 +1920,6 @@ fn arrived(before: &str, sent: &[char]) -> Option<usize> {
 }
 fn point_out_field(n: &a11y::Node) { follow::point_out(&Rect { x: n.rect.0, y: n.rect.1, w: n.rect.2, h: n.rect.3 }) }
 
-/// A letter of so many characters is still written before the eyes of whoever looks on; a longer one is pasted.
-const LETTER: usize = 900;
 /// So long, in milliseconds, letters may be on their way to a field on a busy computer before what comes after them is sent.
 const LATE: u128 = 5000;
 
@@ -2022,6 +2040,39 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
     next.set(std::time::Instant::now());
     check(total)?;
     Ok((count, moved_to.into_inner().map(|(_, n)| n)))
+}
+
+/// Whether a line begins with spaces, as in a program or a list: an editor may put some there by itself.
+fn moved_in(text: &str) -> bool { text.lines().skip(1).any(|l| l.starts_with([' ', '\t'])) }
+
+/// Line by line, and at the begin of each one only what the editor has not put there by itself.
+fn type_lines(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<usize> {
+    follow::WHOLE.store(text.chars().count(), std::sync::atomic::Ordering::Relaxed);
+    let before = || quietly(|| ax.before_caret(n, 300));
+    let space = |t: &str| t.chars().take_while(|c| matches!(c, ' ' | '\t')).collect::<String>();
+    // what stands before the cursor in its line, when that is nothing but spaces
+    let begun = |t: &Option<String>| t.as_ref().and_then(|t| t.rsplit('\n').next()).filter(|l| space(l) == **l).map(String::from).unwrap_or_default();
+    for (i, line) in text.split('\n').enumerate() {
+        let mut rest = line;
+        if i > 0 {
+            let was = before();
+            type_into(s, w, ax, n, "\n")?;
+            let start = std::time::Instant::now();
+            while was.is_some() && before() == was && start.elapsed().as_millis() < 1500 { sleep(10) }
+            let want = space(line);
+            // too much, or something else: taken away again
+            for _ in 0..100 {
+                let has = begun(&before());
+                if has.is_empty() || want.starts_with(&has) { rest = &line[has.len()..]; break }
+                let now = before();
+                s.chord(&[0xff08])?;
+                let start = std::time::Instant::now();
+                while before() == now && start.elapsed().as_millis() < 500 { sleep(10) }
+            }
+        }
+        if !rest.is_empty() { type_into(s, w, ax, n, rest)?; }
+    }
+    Ok(text.chars().count())
 }
 
 /// What the fields hold that one text went through, from the first to the last of them.
@@ -2998,29 +3049,32 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             s.focus(w)?;
             let (field, text) = (focused_field(s, w)?, a.need("text")?);
             if field.as_ref().is_some_and(|(ax, n, _)| quietly(|| ax.is_browsers_own(n))) { film::set_apart() }
-            // line breaks are typed only into a field for long texts, and never with Enter alone, which sends a message in many a chat. A line that begins
-            // with spaces would be moved in twice by an editor that does so itself
-            let plain = text.chars().count() <= LETTER && !text.lines().any(|l| l.starts_with([' ', '\t']));
-            if text.contains('\n') && !field.as_ref().is_some_and(|(ax, n, _)| plain && quietly(|| ax.has_state(n.obj, a11y::MULTI_LINE))) {
-                let mut b = fill::command("paste", w, &[("text", text)]);
+            // line breaks are typed only into a field for long texts, and never with Enter alone, which sends a message in many a chat. In a page, a tab goes to the next field
+            let lines = field.as_ref().is_some_and(|(ax, n, _)| quietly(|| ax.has_state(n.obj, a11y::MULTI_LINE) && !(text.contains('\t') && ax.in_page(n.obj))));
+            if text.contains('\n') && !lines {
+                println!("NOTE pasted, as a line break might send it: nothing says that this field takes several lines");
+                let mut b = fill::command("paste", w, &[("text", text), ("whole", "yes")]);
                 if let Some(v) = a.get("into") { b.opt.insert("into".into(), v.to_string()); }
                 return act(s, w, &b)
             }
             if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? } else { no_button(s, w, text, a.get("into").is_some())? }
             // straight into the field where that is safe: faster, and no keyboard layout or held key can garble it
             let direct = a.get("direct").is_some() && !text.contains('\t') && put_directly(s, w, &field, text);
-            let (n, last) = if direct { (text.chars().count(), None) } else if let Some((ax, n, _)) = &field { type_into(s, w, ax, n, text)? } else { (type_patiently(s, w, text)?, None) };
+            let (n, last) = if direct { (text.chars().count(), None) } else if let Some((ax, n, _)) = &field { if lines && moved_in(text) { (type_lines(s, w, ax, n, text)?, None) } else { type_into(s, w, ax, n, text)? } } else { (type_patiently(s, w, text)?, None) };
             let check = match (&field, &last) { (Some((_, first, _)), Some(last)) => read_parts(s, w, first, last, text), _ => read_back(s, w, field, text)? };
             glow::unframe();
             println!("TYPED {n} chars{}, {check} (no Enter sent)", if direct { " directly" } else { "" })
         }
         "paste" => {
-            let text = match a.get("file") {
-                Some("-") => { let mut t = String::new(); std::io::stdin().read_to_string(&mut t).map_err(|e| Fail::new("CANNOT_READ_FILE", "what came through the pipe is not text").found(e.to_string()))?; t }
-                Some(f) => { let mut t = String::new(); std::fs::File::open(f).and_then(|mut h| h.read_to_string(&mut t))
-                    .map_err(|e| Fail::new("CANNOT_READ_FILE", format!("cannot read {f:?} as text")).found(e.to_string()).next("pass an existing UTF-8 file"))?; t }
-                None => a.get("text").ok_or_else(|| Fail::new("MISSING_OPTION", "paste needs --text or --file"))?.to_string(),
-            };
+            let text = words(a)?;
+            // words are written, as a person writes them; a table goes into its cells only when it is pasted
+            let table = text.lines().any(|l| l.trim_start().contains('\t'));
+            if a.get("direct").is_none() && a.get("keys").is_none() && a.get("whole").is_none() && !table && text.chars().count() <= follow::TYPED {
+                println!("NOTE words are typed, not pasted: use `type`, which takes --file as well");
+                let mut b = fill::command("type", w, &[("text", if a.get("file").is_some() { whole_file(&text) } else { &text })]);
+                if let Some(v) = a.get("into") { b.opt.insert("into".into(), v.to_string()); }
+                return act(s, w, &b)
+            }
             s.focus(w)?;
             let field = focused_field(s, w)?;
             if field.as_ref().is_some_and(|(ax, n, _)| quietly(|| ax.is_browsers_own(n))) { film::set_apart() }

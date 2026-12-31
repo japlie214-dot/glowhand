@@ -127,14 +127,13 @@ fn by_typing(s: &X, w: u32, port: u16, address: &str) -> R<()> {
     let mut bar = None;
     while bar.is_none() && start.elapsed() < Duration::from_millis(1500) { bar = quietly(|| focused_field(s, w))?; if bar.is_none() { sleep(100) } }
     if let Some((ax, n, _)) = &bar { follow::show(s, w, ax, n)? }
-    let long = address.chars().count() > follow::TYPED;
-    if long { silently(|| dispatch(&command("paste", w, &[("text", address)])))? } else { s.type_text(w, address, &|_| Ok(()))?; }
+    s.type_text(w, address, &|_| Ok(()))?;
     sleep(60);
     // a browser completes what is typed to a page visited before, with the rest selected: that rest is not what was asked for
     key("delete")?;
     if let Some(wrong) = differs(&bar, address) {
         key("ctrl+a")?;
-        silently(|| dispatch(&command("paste", w, &[("text", address)])))?;
+        s.type_text(w, address, &|_| Ok(()))?;
         key("delete")?;
         if differs(&bar, address).is_some() {
             return Err(Fail::new("ADDRESS_NOT_TYPED", "the address bar does not hold what was typed, so Enter was not pressed").found(format!("it held {wrong:?}")).next(format!("look with `hand shot --id {w}`")));
