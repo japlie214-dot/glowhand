@@ -39,6 +39,7 @@ glowhand (`hand`) lets an agent see and operate an Xfce/X11 desktop. It ships as
 | 0.27.1 | A question on the screen can have up to four answers to choose from, one or several, and a last row for a short one of the person's own (`hand ask --choice`, `--many`); its text is larger; it waits 2 minutes, or 5 when they are away |
 | 0.28.0 | Working side by side: the agent gives way when the person takes the mouse or the keyboard, goes on where it was, keeps what they changed, and hears what they write on its card; the card shows the whole job, and at its end keeps a film or a picture of it, only when asked; a diary answers "what did you do yesterday?"; `hand draw` puts circles, boxes and arrows on the live screen to show where to press; `hand demo`; fewer wrong presses when a page shifts, hangs or a window jumps in; the window of a password manager is black in pictures |
 | 0.29.0 | Right Hand: the person's own assistant in the notification area, with a small pane to talk in. What the person writes in the very field that the agent is about to fill in stays (0.28.0 waited, and then wrote over it). Menus that belong to no window (a right click, an icon) are read by their own items; `--button right` works, as glowhand's own advice said it would |
+| 0.30.0 | Right Hand keeps up with long answers and starts with its own few tools. With each message goes a picture of the screen (can be switched off); it takes pasted pictures and replies to chosen words, shows how full the conversation is, and steps aside while its hands work. After the person's turn the agent hears what they did. What they do while the glow goes out holds nobody up |
 
 Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts side by side, about 80 s). "and another by the draft"
 (record3) failed once in two full runs under load and passed alone: reading the screen is two passes now, so slower.
@@ -80,6 +81,17 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
+Done in 0.30.0:
+- [x] The pane was slow with long answers: each few letters laid out all of it anew, at 98 % of a processor, and 7,000 letters that came in 7 s were shown after 35 s. `piece` gathers them now (20 %,
+      in time). The rest of the weight was Claude Code with all plugins of the person: 4.1 s of processor time and 320 MB at each start; with its own few tools 0.4 s and 79 MB (`Agent.command`).
+- [x] GPUI, asked for by the person, would not have helped with either: GTK was not the cause. It would bring some hundred crates, a renderer that needs Vulkan, and a window that no `tree` can read.
+- [x] What was said to an agent that has been sent away still arrived, so a new conversation got the end of the old one (`Agent.heard` looks whose line it is).
+- [x] After the person's turn the agent heard only that there was one, and guessed what had become of its window. `turn::settle` names the windows from before and now. The windows are noted
+      when the mouse first moves: at the first press a browser has changed its title already.
+- [x] `PLACE_LOST` stopped one command, and the next one of the same script typed all the same (an address went into a page that the person had just opened). `place.lost` holds for the script.
+- [x] `shot` announces itself with the glow and waits for the person to pause, up to 15 s; so did each message to Right Hand, with its picture of the screen (19 s on a real screen, nothing in
+      the tests, where nobody else is at the mouse). `shot --without` only looks, and asks for neither. Boxes for passwords are looked for beside it, 2.5 s at most.
+
 Done in 0.29.0:
 - [x] Right Hand (`righthand.py`, started by `righthand.rs`): a GTK 3 window drawn from Python, as the window of a saved task is, and an icon as a StatusNotifierItem.
       Behind it runs `claude -p` with JSON in both directions; what it wants to do comes as `can_use_tool` and is answered from the pane. Yes, and how
@@ -92,15 +104,6 @@ Done in 0.29.0:
 - [x] The pane of Right Hand opens where the person left it, as large as they made it. It lies over everything, so it was in the way of glowhand's own clicks: `on_target` lets it go
       behind (`let_behind`, and a mark for it, as GTK 3 does not hear of that), and it comes up again when it has something to say or its icon is pressed. The card at the end
       and the one of the job stand beside it. GTK's own check of markup refuses links, so an answer with a link was shown raw. An update restarts it when nobody is looking.
-- [x] The pane was slow with long answers: each few letters laid out all of it anew, at 98 % of a processor, and 7,000 letters that came in 7 s were shown after 35 s. `piece` gathers them now (20 %,
-      in time). The rest of the weight was Claude Code with all plugins of the person: 4.1 s of processor time and 320 MB at each start; with its own few tools 0.4 s and 79 MB (`Agent.command`).
-- [x] GPUI, asked for by the person, would not have helped with either: GTK was not the cause. It would bring some hundred crates, a renderer that needs Vulkan, and a window that no `tree` can read.
-- [x] What was said to an agent that has been sent away still arrived, so a new conversation got the end of the old one (`Agent.heard` looks whose line it is).
-- [x] After the person's turn the agent heard only that there was one, and guessed what had become of its window. `turn::settle` names the windows from before and now. The windows are noted
-      when the mouse first moves: at the first press a browser has changed its title already.
-- [x] `PLACE_LOST` stopped one command, and the next one of the same script typed all the same (an address went into a page that the person had just opened). `place.lost` holds for the script.
-- [x] `shot` announces itself with the glow and waits for the person to pause, up to 15 s; so did each message to Right Hand, with its picture of the screen (19 s on a real screen, nothing in
-      the tests, where nobody else is at the mouse). `shot --without` only looks, and asks for neither. Boxes for passwords are looked for beside it, 2.5 s at most.
 - [ ] Right Hand asks for each step on the screen in "Ask me before it changes something" (four times for three lines in Mousepad), also when a step only looks.
 - [ ] Not tried: Right Hand with several monitors, and in a desktop whose panel does not show StatusNotifierItems (Xfce's does).
 
