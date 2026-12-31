@@ -320,8 +320,12 @@ fn typed_once(s: &X, w: u32, to: &[(&str, &str)], value: &str, by: &[(&str, &str
     // the click may have gone to something else, whose text is not to be written over
     if s.active() != w { return Err(Fail::new("NOT_FOCUSED", "the click did not bring the window to the front")) }
     if let Some((_, name)) = by.first() { mine(name, value)? }
+    // it holds nearly that already: only the words that differ are written over
+    if let Some((ax, n, held)) = crate::focused_field(s, w)?.filter(|f| f.0.own_text(&f.1).as_ref() == Some(&f.2)) { if let Some(all) = crate::edit::worth(&held, value) {
+        match crate::edit::make(s, w, ax, n.clone(), n, &held, &all) { Err(e) if matches!(e.code, "NOT_SELECTED" | "ONE_LINE_FIELD" | "NOT_VERIFIED") => {} r => return r }
+    } }
     let clicked = clicked.as_millis().to_string();
-    let after = ("after", clicked.as_str());
+    let after = ("waited", clicked.as_str());
     go(&command("key", w, &[("keys", "ctrl+a"), after]))?;
     if value.is_empty() { go(&command("key", w, &[("keys", "delete"), after])) }
     else { go(&command("type", w, &[("text", value), ("into", "field"), after])) }

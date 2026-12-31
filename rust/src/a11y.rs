@@ -46,6 +46,10 @@ pub struct A11y {
     hit: unsafe extern "C" fn(O, c_int, c_int, c_int, E) -> O,
     caret: unsafe extern "C" fn(O, E) -> c_int,
     set_caret: unsafe extern "C" fn(O, c_int, E) -> c_int,
+    letter: unsafe extern "C" fn(O, c_int, c_int, E) -> *mut CRect,
+    chosen: unsafe extern "C" fn(O, c_int, E) -> *mut CRange,
+    choose: unsafe extern "C" fn(O, c_int, c_int, c_int, E) -> c_int, choose_more: unsafe extern "C" fn(O, c_int, c_int, E) -> c_int,
+    show_part: unsafe extern "C" fn(O, c_int, c_int, c_int, E) -> c_int,
     selections: unsafe extern "C" fn(O, E) -> c_int,
     picks: unsafe extern "C" fn(O) -> O,
     picked: unsafe extern "C" fn(O, c_int, E) -> O,
@@ -78,6 +82,8 @@ pub const SHOWING: c_int = 25;
 const HORIZONTAL: c_int = 14;
 const VERTICAL: c_int = 29;
 const VISIBLE: c_int = 30;
+#[repr(C)]
+struct CRange { from: c_int, to: c_int }
 #[repr(C)]
 struct GArray { data: *mut O, len: u32 }
 #[repr(C)]
@@ -142,6 +148,8 @@ impl A11y {
                 listen: f!(b"atspi_event_listener_register"), iterate: f!(b"g_main_context_iteration"),
                 forget: f!(b"atspi_accessible_clear_cache"), unref: f!(b"g_object_unref"), hit: f!(b"atspi_component_get_accessible_at_point"),
                 caret: f!(b"atspi_text_get_caret_offset"), set_caret: f!(b"atspi_text_set_caret_offset"),
+                letter: f!(b"atspi_text_get_character_extents"), chosen: f!(b"atspi_text_get_selection"),
+                choose: f!(b"atspi_text_set_selection"), choose_more: f!(b"atspi_text_add_selection"), show_part: f!(b"atspi_text_scroll_substring_to"),
                 picks: f!(b"atspi_accessible_get_selection_iface"), picked: f!(b"atspi_selection_get_selected_child"),
                 selections: f!(b"atspi_text_get_n_selections"), insert: f!(b"atspi_editable_text_insert_text"),
                 key_binding: f!(b"atspi_action_get_key_binding"), attributes: f!(b"atspi_accessible_get_attributes_as_array"),
@@ -590,6 +598,50 @@ impl A11y {
             if !(self.edit_iface)(n.obj).is_null() { Some(true) } else if !(self.value_iface)(n.obj).is_null() { Some(false) } else { None }
         }
     }
+    /// The text of just this, in which places are counted: without what it keeps in parts of its own, each of which stands in it as one sign.
+    pub fn own_text(&self, n: &Node) -> Option<String> {
+        unsafe {
+            let i = (self.text_iface)(n.obj);
+            if i.is_null() { return None }
+            let len = (self.chars)(i, std::ptr::null_mut()).clamp(0, 2_000_000);
+            Some(if len == 0 { String::new() } else { take((self.text)(i, 0, len, std::ptr::null_mut())) })
+        }
+    }
+    /// Where one character is. kind 0 = screen coordinates, 1 = window coordinates
+    pub fn letter_at(&self, n: &Node, at: i32, kind: c_int) -> Option<(i32, i32, i32, i32)> {
+        unsafe {
+            let t = (self.text_iface)(n.obj);
+            if t.is_null() { return None }
+            let r = (self.letter)(t, at, kind, std::ptr::null_mut());
+            if r.is_null() { return None }
+            let v = ((*r).x, (*r).y, (*r).w, (*r).h);
+            libc::free(r as *mut c_void);
+            Some(v)
+        }
+    }
+    /// What is marked in a text; the cursor twice when nothing is. None when it does not tell.
+    pub fn selection(&self, n: &Node) -> Option<(i32, i32)> {
+        unsafe {
+            let t = (self.text_iface)(n.obj);
+            if t.is_null() { return None }
+            if (self.selections)(t, std::ptr::null_mut()) > 0 {
+                let r = (self.chosen)(t, 0, std::ptr::null_mut());
+                if !r.is_null() { let v = ((*r).from.min((*r).to), (*r).from.max((*r).to)); libc::free(r as *mut c_void); if v.0 != v.1 { return Some(v) } }
+            }
+            self.has_state(n.obj, EDITABLE).then(|| self.caret(n)).flatten().map(|c| (c, c))
+        }
+    }
+    /// Marks it from outside, without mouse or keys.
+    pub fn mark(&self, n: &Node, from: i32, to: i32) -> bool {
+        unsafe {
+            let t = (self.text_iface)(n.obj);
+            !t.is_null() && ((self.selections)(t, std::ptr::null_mut()) > 0 && (self.choose)(t, 0, from, to, std::ptr::null_mut()) != 0 || (self.choose_more)(t, from, to, std::ptr::null_mut()) != 0)
+        }
+    }
+    /// Asks the app to scroll so that this part of a text shows.
+    pub fn show_text(&self, n: &Node, from: i32, to: i32) { unsafe { let t = (self.text_iface)(n.obj); if !t.is_null() { (self.show_part)(t, from, to, 6, std::ptr::null_mut()); } } }
+    /// Whether a press on it goes somewhere: it is a link or a button, or a part of one.
+    pub fn in_link(&self, o: O) -> bool { self.up(o).iter().take(5).any(|p| matches!(unsafe { take((self.role)(*p, std::ptr::null_mut())) }.as_str(), "link" | "button" | "push button" | "menu item")) }
     /// Where the text cursor stands in a field, and setting it there again.
     pub fn caret(&self, n: &Node) -> Option<i32> { unsafe { let t = (self.text_iface)(n.obj); (!t.is_null()).then(|| (self.caret)(t, std::ptr::null_mut())).filter(|c| *c >= 0) } }
     /// The cursor to this spot with nothing selected: many fields select all they hold when they get the cursor, and the next letter would take its place.

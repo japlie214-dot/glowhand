@@ -87,6 +87,10 @@ Done in 0.32.0:
       What is dragged is held in its middle, so that it lies where it is dropped.
       It brought an older fault to light: GTK 4 can count a margin twice (gnome-calculator: every key told 12 dots too far right and down), which the middle had hidden. `places.rs` looks the other way as well
       now, and where the picture does not settle a place, presses keep 14 dots from the rim.
+- [x] Words by themselves (`edit.rs`): `select` clicks before the first letter (`atspi_text_get_character_extents`) and goes on with Shift, or drags over what is only to be read, and nothing is typed until the app says
+      that just this is marked. An app that tells no text (Tk): the words are read off the picture, marked with the mouse, and compared with what the desktop holds as marked (the PRIMARY selection, not the clipboard).
+      `edit`, `fill` and `type` over a whole that is marked write only the words that differ (longest common row of words), when at least half stays.
+      Limits: by the picture there is no `--before`, `--after`, `--from`; words that go on in the next paragraph of a web editor cannot be marked in one go; in Google Docs it was not tried.
 
 Done in 0.31.0:
 - [x] What the person sends while the agent works waits in Claude Code until it comes to that, also after an interruption: so Stop did not stop, it went on with the next message.

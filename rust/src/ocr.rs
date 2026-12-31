@@ -42,6 +42,15 @@ pub fn matching<'a>(words: &'a [Word], wanted: &str) -> Option<&'a [Word]> {
     (1..=words.len()).find_map(|n| words.windows(n).find(|w| joined(w).to_lowercase().contains(&wanted)))
 }
 
+/// Where some letters of these words are, when they are not all of them: worked out from how wide the letters are.
+pub fn part_of(words: &[Word], wanted: &str) -> Rect {
+    let (all, r) = (joined(words).to_lowercase(), around(words));
+    let Some(i) = all.find(&wanted.to_lowercase()) else { return r };
+    let (n, from) = (all.chars().count().max(1) as f64, all[..i].chars().count() as f64);
+    let one = f64::from(r.w) / n;
+    Rect { x: r.x + (from * one).round() as i32, w: (wanted.chars().count() as f64 * one).round() as i32, ..r }
+}
+
 /// The picture in grey, light on the whole: a dark theme's light letters on a dark ground are turned round, as
 /// Tesseract reads dark letters on light best. Measured on the test app and a paragraph in Adwaita and Adwaita-dark.
 fn light_grey(pic: &image::RgbImage) -> (Vec<u8>, bool) {

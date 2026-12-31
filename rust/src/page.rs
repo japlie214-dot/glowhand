@@ -906,6 +906,31 @@ fn stroke(part: &str) -> Option<(String, String)> {
 /// What has the cursor in the page, also inside of parts that keep their own.
 const CURSOR: &str = "(() => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; return e })()";
 
+/// Marks words in the focused field or editor and says how often they stand there. In an editor they may go over the edge of a bold word, not over that of a paragraph.
+const MARK: &str = r#"((e, words, nth) => {
+  const all = [], pick = () => all.length === 1 ? 0 : nth > 0 && nth <= all.length ? nth - 1 : -1;
+  const seek = t => { for (let i = t.indexOf(words); i >= 0; i = t.indexOf(words, i + words.length)) all.push(i) };
+  if (!e) return JSON.stringify({ found: 0 });
+  if (e.tagName === 'TEXTAREA' || e.tagName === 'INPUT') {
+    seek(e.value); const p = pick();
+    if (p >= 0) { try { e.setSelectionRange(all[p], all[p] + words.length) } catch (_) { return JSON.stringify({ found: all.length, not: true }) } }
+    return JSON.stringify({ found: all.length, marked: p >= 0, not: false });
+  }
+  if (!e.isContentEditable) return JSON.stringify({ found: 0, not: true });
+  let h = e; while (h.parentElement && h.parentElement.isContentEditable) h = h.parentElement;
+  const doc = h.ownerDocument, walk = doc.createTreeWalker(h, NodeFilter.SHOW_TEXT), parts = [];
+  // the nearest thing round a piece of text that is a block of its own: words do not go on from one into the next
+  const block = n => { let b = n.parentElement; while (b && b !== h && doc.defaultView.getComputedStyle(b).display.startsWith('inline')) b = b.parentElement; return b };
+  let text = '', last = null;
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) { const b = block(n); if (last && b !== last) text += '\u0000'; last = b; parts.push([text.length, n]); text += n.data.replace(/\u00a0/g, ' ') }
+  seek(text); const p = pick();
+  if (p < 0) return JSON.stringify({ found: all.length });
+  const spot = (at, end) => { const q = parts.filter(x => end ? x[0] < at : x[0] <= at).pop(); return [q[1], at - q[0]] };
+  const r = doc.createRange(); r.setStart(...spot(all[p], false)); r.setEnd(...spot(all[p] + words.length, true));
+  const s = doc.getSelection(); s.removeAllRanges(); s.addRange(r);
+  return JSON.stringify({ found: all.length, marked: true });
+})"#;
+
 /// The cursor is still in the field that was typed into, held by the browser's own handle: nothing is left in the page. The answer comes after all that was sent before.
 fn still_there(t: &mut Tab, field: &Option<String>, done: usize, total: usize) -> R<()> {
     let Some(id) = field else { return Ok(()) };
@@ -973,10 +998,12 @@ fn chord_actions(chord: &str) -> R<Vec<(bool, String)>> {
 
 /// Focus a field, type into it, press keys: in that order, each only if asked. Nothing goes through the real
 /// keyboard or pointer.
-pub fn act(port: u16, tab: Option<usize>, into: Option<&str>, nth: usize, text: Option<&str>, keys: Option<&str>) -> R<()> {
+pub fn act(port: u16, tab: Option<usize>, into: Option<&str>, nth: usize, text: Option<&str>, keys: Option<&str>, words: Option<&str>) -> R<()> {
+    // of several alike the first is not guessed at
+    let nth_word = 0;
     let presses: Vec<(String, Vec<String>, bool)> = keys.unwrap_or_default().split_whitespace().map(|c| chord_events(c).map(|(e, t)| (c.to_string(), e, t))).collect::<R<_>>()?;
     if let Some(t) = text {
-        if t.is_empty() { return Err(Fail::new("NOTHING_TO_TYPE", "--type is empty").next("nothing was sent")) }
+        if t.is_empty() && words.is_none() { return Err(Fail::new("NOTHING_TO_TYPE", "--type is empty").next("nothing was sent")) }
         if t.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
             return Err(Fail::new("CONTROL_CHARACTER", "the text holds a control character, which a field takes as no text").next("press keys with --keys").next("nothing was sent"));
         }
@@ -1013,7 +1040,26 @@ pub fn act(port: u16, tab: Option<usize>, into: Option<&str>, nth: usize, text: 
     if text.is_some() || (presses.iter().any(|p| p.2) && f.kind == "field") {
         if f.read_only { return Err(Fail::new("READ_ONLY", format!("the focused {} cannot be changed, so nothing was typed", f.what))) }
     }
+    let mut f = f;
+    if let Some(words) = words {
+        if f.secret { return Err(Fail::new("PASSWORD_FIELD", format!("the focused {} is for a password, card number or one-time code, so nothing was marked in it", f.what))) }
+        let r = t.script(&format!("{MARK}({CURSOR}, {}, {nth_word})", quote(words)))?;
+        let many = match r.get("found") { Some(J::Num(n)) => *n as usize, _ => 0 };
+        if r.get("marked") != Some(&J::Bool(true)) {
+            let what = crate::brief::text(words, 60, None);
+            return Err(if many > 1 { Fail::new("AMBIGUOUS_WORDS", format!("{what:?} stands in {many} places in the {}", f.what)).next("give more of the words round it") }
+                else if many == 1 || r.get("not") == Some(&J::Bool(true)) { Fail::new("NOT_SELECTED", format!("the {} does not let words be marked", f.what)).next("use the window: `edit --id ID --words OLD --text NEW`") }
+                else { Fail::new("WORDS_NOT_FOUND", format!("the {} does not hold {what:?}", f.what)).next("letter for letter, as `page` shows it") }.next("nothing was sent"))
+        }
+        f = Focus::read(&mut t)?;
+        println!("SELECTED {:?}", crate::brief::text(words, 60, None));
+    }
     if let Some(text) = text {
+        // nothing in the place of what is marked: taken out
+        if text.is_empty() {
+            if firefox { t.firefox_keys(&chord_actions("delete")?)?.map_err(failed)? }
+            else { for e in chord_events("delete")?.0 { t.call("Input.dispatchKeyEvent", &e)?.map_err(failed)?; } }
+        }
         if text.contains('\n') && !f.lines { return Err(Fail::new("ONE_LINE_FIELD", format!("the focused {} holds one line, and the text has more, so nothing was typed", f.what)).next("type one line, and press enter with --keys if that is wanted")) }
         if firefox { t.firefox_keys(&text_actions(text))?.map_err(|e| failed(e).next("the field may have changed"))? }
         else {

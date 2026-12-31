@@ -33,6 +33,8 @@ change a number or write to it on the card while it works.
 - **It aims as a hand does.** A press lands somewhere on a thing, a little elsewhere each time, and never on what lies beside it. Where the spot
   matters it takes just that part: three quarters along a slider, the right end of a bar. It drags one thing onto another by their names, also
   into another window, and scrolls the list you mean.
+- **It changes a word, not the whole text.** In a letter, a form or an editor it marks just the words that are to be other ones, looks at what is
+  marked, and writes only those. The same way it copies a sentence out of a page or makes two words bold.
 - **Ask it the day after.** "What did you do on my computer yesterday?" `hand diary` keeps every job on this computer only: when, the steps, the files
   and what became of them, and nothing that was typed. `hand diary off` ends it, `hand diary forget` empties it.
 - **You see what it does**: a tag beside the pointer says it in words, and a card in the corner shows the job, the steps done, the one now and the

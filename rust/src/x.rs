@@ -698,8 +698,15 @@ impl X {
         x(self.c.flush(), "clearing the clipboard")?;
         Ok(())
     }
-    pub fn clipboard_get(&self) -> R<Option<String>> {
-        let (clip, utf8, dest) = (self.atom("CLIPBOARD")?, self.atom("UTF8_STRING")?, self.atom("GLOWHAND_PASTE")?);
+    pub fn clipboard_get(&self) -> R<Option<String>> { self.held_text("CLIPBOARD") }
+    /// What was marked last, in whatever app: the desktop hands that on without a copy, and the clipboard is not touched.
+    pub fn primary_get(&self) -> R<Option<String>> { self.held_text("PRIMARY") }
+    pub fn primary_clear(&self) -> R<()> {
+        x(self.c.set_selection_owner(0u32, u32::from(AtomEnum::PRIMARY), x11rb::CURRENT_TIME), "forgetting what was marked")?;
+        x(self.c.flush(), "forgetting what was marked")
+    }
+    fn held_text(&self, which: &str) -> R<Option<String>> {
+        let (clip, utf8, dest) = (self.atom(which)?, self.atom("UTF8_STRING")?, self.atom("GLOWHAND_PASTE")?);
         let w = self.helper_window()?;
         x(self.c.convert_selection(w, clip, utf8, dest, x11rb::CURRENT_TIME), "reading the clipboard")?;
         x(self.c.flush(), "reading the clipboard")?;

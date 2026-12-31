@@ -27,6 +27,7 @@ mod demo;
 mod diary;
 mod draft;
 mod draw;
+mod edit;
 mod record;
 mod righthand;
 mod noticed;
@@ -129,9 +130,16 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
   page ... --match WORDS               only lines with these words, also of the changes
   page ... --changes --timeout S [--every S]   wait until something is new, and look every 300 s: run it in the background
   page    [--tab N] --check            whether sites can see that a program drives this browser; no site is asked
-  page    [--tab N] [--into FIELD [--nth N]] [--type T] [--keys K]   type into it in the background: the real keyboard and pointer stay free
+  page    [--tab N] [--into FIELD [--nth N]] [--words W] [--type T] [--keys K]   type into it in the background: the real keyboard and
+                                       pointer stay free. --words marks just those words in it, and --type then writes over them
   type    --id ID (--text T | --file F)   key by key, however long; F may be - for a pipe. Never presses Enter; a line break is typed as one
   type    --id ID --match NAME --text T    what the field of that name shall hold, read back: the same as `fill`
+  edit    --id ID --words \"OLD\" --text \"NEW\" [--match FIELD] [--nth N]   other words in the place of these, in any text that can be
+                                       written in; the rest is not touched. --text \"\" takes them out; --before W or --after W, in the
+                                       place of --words, puts the new ones in there
+  select  --id ID (--words W | --from W --till W) [--match FIELD] [--nth N]   marks just these words, also in a text that is only to be
+                                       read, and looks at what is marked. Then `key` (ctrl+b, ctrl+c, delete), `type` or `drag` acts on them;
+                                       --before W or --after W puts the text cursor there
   paste   --id ID (--text T | --file F)   a table into a spreadsheet, or more than 10000 characters; anything else is typed.
                                        --keys ctrl+v: pasted all the same, when the person asks for that
   key     --id ID --keys \"ctrl+s enter\"
@@ -178,7 +186,8 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("b
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
     ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer", "without"]), ("film", &["out", "wide"]), ("draw", &["id", "title", "mark", "shape", "timeout", "wait", "clear"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines", "new", "timeout"]), ("send", &["pane", "text", "keys", "timeout"]),
-    ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "file", "direct", "match"]),
+    ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys", "words"]), ("type", &["id", "title", "text", "file", "direct", "match"]),
+    ("select", &["id", "title", "words", "from", "till", "before", "after", "match", "role", "index", "nth"]), ("edit", &["id", "title", "words", "from", "till", "before", "after", "match", "role", "index", "nth", "text"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask", "spot"]), ("drag", &["id", "title", "match", "role", "index", "nth", "timeout", "ocr", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by", "spot", "onto", "onto-id", "onto-spot"]),
     ("scroll", &["id", "title", "to", "amount", "x", "y", "sideways", "mod", "match", "role", "index", "nth", "timeout", "at", "seen", "pic", "ocr", "spot"]), ("tile", &["id", "title", "to"]),
@@ -2824,11 +2833,11 @@ fn dispatch(a: &Args) -> R<()> {
                 return Err(Fail::new("OPTIONS_CLASH", format!("an address is only read, out of sight, so --{o} does not go with it; nothing was opened")).next("to use the page, open it: `hand browser ADDRESS`"));
             }
             if a.get("check").is_some() { return page::check(port, tab) }
-            if a.get("into").is_some() || a.get("type").is_some() || a.get("keys").is_some() {
+            if a.get("into").is_some() || a.get("type").is_some() || a.get("keys").is_some() || a.get("words").is_some() {
                 // the tab may be the one the person is typing in: the glow tells them to wait
                 X::open()?; glow::acquire()?;
                 let nth = if a.get("nth").is_some() { a.num("nth")?.max(0) as usize } else { 0 };
-                let r = page::act(port, tab, a.get("into"), nth, a.get("type"), a.get("keys"));
+                let r = page::act(port, tab, a.get("into"), nth, a.get("type"), a.get("keys"), a.get("words"));
                 let _ = glow::stamp("until", glow::LINGER);
                 return r;
             }
@@ -2913,7 +2922,7 @@ fn dispatch(a: &Args) -> R<()> {
             if cmd != "shot" && cmd != "text" { said::heard(false)? }
             if w != 0 && cmd != "shot" && cmd != "text" { noticed::begin(&s, w); keep_look(&s, w) }
             if w != 0 { await_control(&s, w, a)?; }
-            if matches!(cmd, "type" | "paste" | "key" | "click" | "drag" | "scroll" | "hover") { s.unseized(w)? }
+            if matches!(cmd, "type" | "paste" | "key" | "click" | "drag" | "scroll" | "hover" | "select" | "edit") { s.unseized(w)? }
             let mut open = watched(&s, cmd);
             let mut unseen = open.as_ref().map(|_| unseen::before(&s, w, a));
             let mut r = act(&s, w, a);
@@ -3053,7 +3062,7 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
     // letters and keys go where the cursor is, and the person may have taken it elsewhere since the last step
     if matches!(a.cmd.as_str(), "type" | "paste" | "key") { s.focus(w)?; place::back(s, w)? }
     // a field of a form was clicked, and the person had the computer since: the cursor may be in another one
-    if a.get("after").is_some_and(|t| t != turn::waited().as_millis().to_string()) { return Err(Fail::new(fill::ELSEWHERE, "the person used the computer after the field was clicked; nothing was sent").next("click the field again, then the same")) }
+    if a.get("waited").is_some_and(|t| t != turn::waited().as_millis().to_string()) { return Err(Fail::new(fill::ELSEWHERE, "the person used the computer after the field was clicked; nothing was sent").next("click the field again, then the same")) }
     if !matches!(a.cmd.as_str(), "shot" | "text" | "hover" | "scroll") { place::forget() }
     match a.cmd.as_str() {
         "shot" | "text" => {
@@ -3128,6 +3137,17 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
                 return act(s, w, &b)
             }
             if let Some((ax, n, _)) = &field { glow::field(n.name.trim()); follow::show(s, w, ax, n)? } else { no_button(s, w, text, a.get("into").is_some())? }
+            // all of it is marked, to be written over with much the same: only what differs is, as a person would do it
+            if let (Some((ax, n, held)), true) = (&field, a.get("into").is_none() && a.get("direct").is_none()) {
+                if quietly(|| ax.selection(n)).is_some_and(|r| r == (0, held.chars().count() as i32)) && ax.own_text(n).as_ref() == Some(held) { if let Some(all) = edit::worth(held, text) {
+                    match edit::make(s, w, A11y::load()?, n.clone(), n.clone(), held, &all) {
+                        Ok(()) => { glow::unframe(); println!("TYPED only what differs: {}; the rest was the same, read back: verified (no Enter sent)", edit::said(held, &all)); return Ok(()) }
+                        // nothing was sent yet: all of it, as asked. What is marked now is a part of it
+                        Err(e) if e.code == "NOT_SELECTED" && ax.own_text(n).as_ref() == Some(held) => { s.chord(&[0xffe3, 0x61])?; sleep(60); }
+                        Err(e) => return Err(e),
+                    }
+                } }
+            }
             // straight into the field where that is safe: faster, and no keyboard layout or held key can garble it
             let direct = a.get("direct").is_some() && !text.contains('\t') && put_directly(s, w, &field, text);
             let (n, last) = if direct { (text.chars().count(), None) } else if let Some((ax, n, _)) = &field { if lines && moved_in(text) { (type_lines(s, w, ax, n, text)?, None) } else { type_into(s, w, ax, n, text)? } } else { (type_patiently(s, w, text)?, None) };
@@ -3135,6 +3155,8 @@ fn act(s: &X, w: u32, a: &Args) -> R<()> {
             glow::unframe();
             println!("TYPED {n} chars{}, {check} (no Enter sent)", if direct { " directly" } else { "" })
         }
+        "select" => return edit::select(s, w, a),
+        "edit" => return edit::edit(s, w, a),
         "paste" => {
             let text = words(a)?;
             // words are written, as a person writes them; a table goes into its cells only when it is pasted
@@ -3348,6 +3370,8 @@ fn caption(a: &Args) -> Option<String> {
         "ask" => return None,
         "click" | "hover" | "press" | "set" => format!("{} {}", a.cmd, target()),
         "type" => format!("typing {}", characters(count("text"))),
+        "select" => "marking a part of the text".into(),
+        "edit" => "changing a part of the text".into(),
         "paste" => if a.get("file").is_some() { "pasting a file".into() } else { format!("pasting {}", characters(count("text"))) },
         "key" => format!("press {}", a.get("keys").unwrap_or_default().split_whitespace().map(masked).collect::<Vec<_>>().join(" ")),
         "drag" | "scroll" | "focus" | "maximize" | "unmaximize" | "fullscreen" | "minimize" | "close" | "tile" | "move" => format!("{} a window or its contents", a.cmd),
