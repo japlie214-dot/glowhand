@@ -98,6 +98,8 @@ Done in 0.31.0:
 - [x] A space is held down until it stands in the field (150 ms at most). A button takes a space when it is let go; one that has opened under it meanwhile gets no release, and stays unpressed.
       A GTK button takes it when it goes down already: there the check of the window before each letter has to do.
 - [x] A message to Right Hand says "with your screen" when a picture of it went along, and shows that picture under the pointer. The switch is called "Send my screen".
+- [x] Opus 4.6 and Haiku 4.5 can be chosen in Right Hand. Both are older: Anthropic keeps them until 5 February 2027 and 15 October 2026 at least, so Haiku 4.5 can go any day. Their window is 200k in
+      Claude Code 2.1.358, and Haiku 4.5 knows no effort.
 - [x] A message written while Right Hand works is begun with right after the answer before it. The pane said "Ready" then, and had no Stop, until the first word came.
 
 Done in 0.30.0:

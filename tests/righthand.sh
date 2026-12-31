@@ -88,7 +88,10 @@ ok "started again, it stays off, and --quiet shows no pane"  'kill -0 $side && [
 item org.kde.StatusNotifierItem.Activate 1500 10; W=$($D find --title "Right Hand" --timeout 10)
 ok "its pane opens then as well, with what was said"  'visible && says "It was a long one."'
 c=$(grep -c "/compact" "$log"); menu Model "Haiku 5.5"
-ok "a long one from before is made shorter as well"  'says "(140k tokens)" && until_ "[ \$(grep -c /compact $log) -gt $c ]" && says "Now Haiku 5.5"'; kill $side; sleep 1
+ok "a long one from before is made shorter as well"  'says "(140k tokens)" && until_ "[ \$(grep -c /compact $log) -gt $c ]" && says "Now Haiku 5.5"'
+menu Model "Haiku 4.5"; says "Now Haiku 4.5" > model.out; m=$?; top=$($D tree --id "$W" --full | grep -F "·  Haiku 4.5")
+ok "an older model can be taken, and one without effort shows none"  '[ $m = 0 ] && [ -n "$top" ] && [[ $top != *", low"* ]] && grep -q "\"set_model\", \"model\": \"claude-haiku-4-5\"" "$log" || { cat model.out; echo "$top"; false; }'
+kill $side; sleep 1
 rm -f "$conf"; sh -c "$(grep ^Exec= "$HOME/.local/share/applications/glowhand-righthand.desktop" | cut -d= -f2-) --quiet" > again; sleep 1
 ok "the line that the desktop runs is a right one" 'grep -q OPENED again && sh -c "$(grep ^Exec= "$auto" | cut -d= -f2-)" | grep -q "running already"'
 kill $(grep -oE "process [0-9]+" again | cut -d" " -f2)

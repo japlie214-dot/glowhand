@@ -16,7 +16,10 @@ NAME, HOME = "org.glowhand.RightHand", os.path.expanduser("~")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "glowhand")
 START = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "autostart", "glowhand-righthand.desktop")
 SETTINGS, RULES, UNSENT = os.path.join(CONF, "righthand.json"), os.path.join(CONF, "righthand.md"), os.path.join(CONF, "righthand.unsent")
-MODELS = [("claude-sonnet-5-6", "Sonnet 5.6", "the usual choice"), ("claude-haiku-5-5", "Haiku 5.5", "the quickest"), ("claude-opus-5-6", "Opus 5.6", "for the hardest"), ("claude-fable-5-2", "Fable 5.2", "")]
+MODELS = [("claude-sonnet-5-6", "Sonnet 5.6", "the usual choice"), ("claude-haiku-5-5", "Haiku 5.5", "the quickest"), ("claude-opus-5-6", "Opus 5.6", "for the hardest"), ("claude-fable-5-2", "Fable 5.2", ""),
+          ("claude-opus-4-6", "Opus 4.6", "older"), ("claude-haiku-4-5", "Haiku 4.5", "older, has no effort to choose")]
+# these know no effort
+PLAIN = {"claude-haiku-4-5"}
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 MODES = [("manual", "Ask me before it changes something"), ("auto", "Ask me only when it is risky"), ("bypassPermissions", "Do it without asking")]
 # with more than this in the conversation, it is made shorter before another model takes it over
@@ -877,7 +880,7 @@ class App:
 
     def line(self):
         name = next((m[1] for m in MODELS if m[0] == self.s["model"]), self.s["model"])
-        return f"{'Your turn' if self.theirs else WORDS[self.icon.state]}  ·  {name}, {self.s['effort']}"
+        return f"{'Your turn' if self.theirs else WORDS[self.icon.state]}  ·  {name}" + ("" if self.s["model"] in PLAIN else f", {self.s['effort']}")
 
     def state(self, s, says=""):
         # it made way while it worked, and has something to say now
@@ -1036,7 +1039,7 @@ class App:
         if self.s["session"] and not self.busy(): item(m, "Compact the conversation", self.shorten)
         m.append(Gtk.SeparatorMenuItem())
         sub("Model", [(n + (f"  ({w})" if w else ""), self.s["model"] == k, lambda k=k: change(model=k)) for k, n, w in MODELS])
-        sub("Effort", [(e, self.s["effort"] == e, lambda e=e: change(effort=e)) for e in EFFORTS])
+        if self.s["model"] not in PLAIN: sub("Effort", [(e, self.s["effort"] == e, lambda e=e: change(effort=e)) for e in EFFORTS])
         # how freely it may act is for the person alone to say
         def mode(k):
             if by_hand(Gtk.get_current_event()): change(mode=k)
