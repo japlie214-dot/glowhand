@@ -11,6 +11,10 @@ use std::hash::{Hash, Hasher};
 const FILE: &str = "place";
 /// Which look at it is the last one: an older one that is still under way does not count.
 const WANTED: &str = "place.want";
+/// The place was lost: this window, and the script that was told so. What comes after it in the same script was written before that was known.
+const LOST: &str = "place.lost";
+/// It has looked, or gone to a place of its own choice.
+pub fn looked() { let _ = std::fs::remove_file(dir().join(LOST)); }
 /// So many letters before the cursor tell the spot.
 const NEAR: usize = 16;
 
@@ -99,8 +103,12 @@ fn place(s: &X, w: u32, id: &str) {
 /// Before the next letters or keys: back to where the agent was, when the person has used this window since.
 pub fn back(s: &X, w: u32) -> R<()> {
     let file = dir().join(FILE);
-    let lost = |why: String| Err(Fail::new("PLACE_LOST", format!("the person used this window meanwhile, and {why}; nothing was sent"))
-        .next(format!("look with `tree --id {w} --compact`, click where it is to go, then try again. What they wrote is theirs")));
+    // a shell becomes the last command of its script itself, so that one is known by its own number
+    let (me, last) = (format!("{w} {}", unsafe { libc::getppid() }), format!("{w} {}", std::process::id()));
+    let lost = |why: String| { let _ = std::fs::write(dir().join(LOST), &me); Err(Fail::new("PLACE_LOST", format!("the person used this window meanwhile, and {why}; nothing was sent"))
+        .next(format!("look with `tree --id {w} --compact`, click where it is to go, then try again. What they wrote is theirs"))) };
+    if std::fs::read_to_string(dir().join(LOST)).is_ok_and(|t| t == me || t == last) { return lost("the step before this one found the place lost".into()) }
+    looked();
     let made = |f: &str| std::fs::metadata(dir().join(f)).and_then(|m| m.modified()).ok();
     if made(WANTED).is_none_or(|t| !turn::used_since(w, t)) { return Ok(()) }
     let (Ok(line), Some(since)) = (std::fs::read_to_string(&file), made(FILE)) else {

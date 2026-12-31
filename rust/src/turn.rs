@@ -215,7 +215,7 @@ pub fn watch() -> R<()> {
             Event::PropertyNotify(e) if e.atom == front => { if !glow::stopped() { writing.back(&s, s.active()); } continue }
             _ => continue,
         };
-        if devices.of_programs(&s, source) || glow::stopped() || dir().join("ended").exists() { continue }
+        if devices.of_programs(&s, source) || glow::stopped() { continue }
         if crate::ask::open() { asked = Some(Instant::now()); continue }
         if !used {
             if asked.is_some_and(|a| a.elapsed() < AFTER_ANSWER) { continue }
@@ -223,16 +223,21 @@ pub fn watch() -> R<()> {
             way += far;
             let new = now(|t| t.is_none());
             if way < KNOCK.0 && new { continue }
+            if new && glow::cooling() { let _ = std::fs::write(dir().join(glow::COOLED), ""); continue }
             touched(false, 0);
-            if new { clear_the_way(&s) }
+            if new { before(&s); clear_the_way(&s) }
             continue
         }
+        // the job is over: they need not wait for the glow to go out, and nobody waits for them
+        if glow::cooling() && now(|t| t.is_none()) { let _ = std::fs::write(dir().join(glow::COOLED), ""); continue }
         let button = matches!(e, Event::XinputRawButtonPress(_));
         let at = if button { s.pointer_at() } else { None };
         if let (Some(r), Some(p)) = (*SIGN.lock().unwrap_or_else(|e| e.into_inner()), at) { if r.has(p.0, p.1) { over(); continue } }
         if let (Some((r, card)), Some(p)) = (*BUTTON.lock().unwrap_or_else(|e| e.into_inner()), at) { if r.has(p.0, p.1) { touched(true, 0); crate::said::open(&card); continue } }
         // first the turn, then the question in which window it was, which takes a moment
         touched(true, 0);
+        if !dir().join(BEFORE).exists() { before(&s) }
+        let _ = std::fs::write(dir().join(PRESSED), "");
         touched(true, match at { Some((px, py)) => { let w = s.window_at(px, py).unwrap_or(0); writing.press(&s, w, (px, py)); w }, None if button => s.active(), None => writing.key(&s, s.active()) });
     }
 }
@@ -289,13 +294,18 @@ pub fn agree() { AGREED.store(true, std::sync::atomic::Ordering::Relaxed) }
 pub fn agreed() -> bool { AGREED.load(std::sync::atomic::Ordering::Relaxed) }
 /// For the agent, once the command is done: that there was a pause, and what it may have changed.
 pub fn tell() {
-    let long = waited();
-    if !long.is_zero() { println!("NOTE the person used the computer meanwhile: this waited {} s for them, then went on. What they opened or moved is theirs", long.as_secs().max(1)) }
+    if !theirs() { settle() }
+    let (long, did) = (waited(), DID.lock().unwrap_or_else(|e| e.into_inner()));
+    let waited = if long.is_zero() { String::new() } else { format!(": this waited {} s for them, then went on", long.as_secs().max(1)) };
+    if did.is_empty() { if !long.is_zero() { println!("NOTE the person used the computer meanwhile{waited}. What they opened or moved is theirs") } return }
+    println!("THEIR_TURN the person used the computer themselves{waited}. With their own mouse and keyboard:");
+    for d in did.iter() { println!("  - {d}") }
+    println!("  This is their doing, not yours, and what they want now: look at it, and go on from there");
 }
 
 /// Waits until it is the agent's turn. True when that took any time.
 pub fn give_way() -> R<bool> {
-    if !theirs() { return Ok(false) }
+    if !theirs() { settle(); return Ok(false) }
     // the time limit of the command is for its own work
     let limit = unsafe { libc::alarm(0) };
     let start = Instant::now();
@@ -320,10 +330,52 @@ pub fn give_way() -> R<bool> {
         sleep(30);
     };
     let _ = std::fs::remove_file(dir().join(WAITING));
-    if r.is_ok() { crate::noticed::compare(fields) }
+    if r.is_ok() { crate::noticed::compare(fields); settle() }
     *WAITED.lock().unwrap_or_else(|e| e.into_inner()) += start.elapsed();
     if limit > 0 { unsafe { libc::alarm(limit.max(30)) }; }
     r
+}
+
+// ----- what they did in it -----
+/// The windows as they were when the person's turn began, mostly with the mouse on its way to its first press: when that was, and in each line a window and its title.
+const BEFORE: &str = "turn.before";
+/// They pressed or typed something in it: who has only moved the mouse has done nothing.
+const PRESSED: &str = "turn.pressed";
+fn listed(s: &X) -> Vec<(u32, String)> { s.windows().into_iter().filter(|&w| !s.is_backdrop(w) && s.class(w).split(' ').next() != Some("righthand")).map(|w| (w, s.title(w).replace(['\n', '\t'], " "))).collect() }
+fn before(s: &X) {
+    let ms = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()).saturating_sub(300);
+    let all: String = listed(s).iter().map(|(w, t)| format!("{w}\t{t}\n")).collect();
+    let _ = crate::tasks::write_private(&dir().join(BEFORE), &format!("{ms}\n{all}"));
+}
+static DID: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// Their turn is over, and nothing was done since: what is different now is their doing. The agent hears it with this command.
+fn settle() {
+    let Ok(t) = std::fs::read_to_string(dir().join(BEFORE)) else { return };
+    let _ = std::fs::remove_file(dir().join(BEFORE));
+    if std::fs::remove_file(dir().join(PRESSED)).is_err() { return }
+    let Some((ms, rest)) = t.split_once('\n') else { return };
+    let (Ok(ms), Ok(s)) = (ms.parse::<u64>(), X::open()) else { return };
+    let since = std::time::UNIX_EPOCH + Duration::from_millis(ms);
+    let was: Vec<(u32, &str)> = rest.lines().filter_map(|l| { let (w, t) = l.split_once('\t')?; Some((w.parse().ok()?, t)) }).collect();
+    let now = listed(&s);
+    let q = |t: &str| format!("{:?}", crate::brief::name(t, 90));
+    let mut said = vec![];
+    for (w, title) in &now {
+        let (presses, wrote) = hands(*w, since);
+        let old = was.iter().find(|o| o.0 == *w).map(|o| o.1);
+        let did = match (presses.len(), wrote) { (0, false) => String::new(), (0, true) => "they typed".into(), (n, t) => format!("they pressed the mouse {n} time{}{}", if n == 1 { "" } else { "s" }, if t { " and typed" } else { "" }) };
+        // a title may change by itself, as with a clock in it: it is theirs only where their hand was
+        match old {
+            None => said.push(format!("opened {}{}", q(title), if did.is_empty() { String::new() } else { format!(": {did} in it") })),
+            Some(o) if !did.is_empty() => said.push(if o == title { format!("in {} {did}", q(title)) } else { format!("in the window that was {} {did}; now it is {}", q(o), q(title)) }),
+            _ => (),
+        }
+    }
+    said.extend(was.iter().filter(|o| !now.iter().any(|n| n.0 == o.0)).map(|o| format!("closed: {}", q(o.1))));
+    if said.is_empty() { return }
+    let front = s.active();
+    if let Some((_, t)) = now.iter().find(|n| n.0 == front) { said.push(format!("in front now: {}", q(t))) }
+    DID.lock().unwrap_or_else(|e| e.into_inner()).extend(said);
 }
 
 /// Whether they pressed or typed anything in this window since then.
@@ -331,7 +383,7 @@ pub fn used_since(w: u32, t: SystemTime) -> bool { std::fs::metadata(dir().join(
 
 /// When control is taken anew, what was before is over.
 pub fn begin() {
-    let _ = std::fs::remove_file(dir().join(GUESTS));
+    for f in [GUESTS, BEFORE, PRESSED] { let _ = std::fs::remove_file(dir().join(f)); }
     crate::said::forget(); crate::noticed::forget(); let _ = std::fs::remove_file(dir().join(OWN)); }
 /// At the end: the window they worked in meanwhile, if it is still there.
 pub fn own(s: &X) -> Option<u32> {

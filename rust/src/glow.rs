@@ -52,6 +52,14 @@ pub fn idle(why: Option<String>) {
     let _ = match why { Some(w) => fs::write(dir().join("why"), w), None => fs::remove_file(dir().join("why")) };
     let _ = fs::write(dir().join("idle"), "");
 }
+/// Whether the last job is over and only its glow is still going out. What the person does then holds nobody up; whoever wants to begin anew warns first.
+pub fn cooling() -> bool {
+    let left = |n: &str| read(n) - now();
+    !held() && !dir().join("waiting").exists() && !crate::turn::waited_for() && (dir().join("ended").exists() || left("until") <= LINGER)
+}
+/// The person was at it in that time.
+pub const COOLED: &str = "cooled";
+
 /// How the last thing went that this step of the job did, or waited for.
 pub fn did(well: bool) { if running("until") || held() { let _ = fs::write(dir().join("did"), if well { "1" } else { "0" }); } }
 /// The same, for the card: None when the step has only looked. Asking begins it anew.
@@ -307,7 +315,8 @@ pub fn acquire() -> R<()> {
     let (waiting, resting) = (dir().join("waiting"), dir().join("resting"));
     // already glowing; but a command stopped during the warning leaves it unfinished, and it is due again
     // or it is there only for the card of the job before
-    if resting.exists() { let _ = fs::write(&waiting, ""); }
+    if resting.exists() || dir().join(COOLED).exists() { let _ = fs::write(&waiting, ""); }
+    let _ = fs::remove_file(dir().join(COOLED));
     if lock().is_none() { if waiting.exists() { lead() } return crate::turn::give_way().map(drop) }
     let _ = fs::write(&waiting, "");
     let ready = dir().join("ready");
@@ -505,7 +514,7 @@ pub fn run() -> R<()> {
         let left = deadline() - now();
         // while it is their turn the blue edge, which means hands off, is away
         if crate::said::sent() { crate::turn::over() }
-        let theirs = if stopped() { crate::turn::over(); None } else { crate::turn::clock().filter(|_| !crate::ask::open() && (!dir().join("ended").exists() || crate::turn::waited_for())) };
+        let theirs = if stopped() { crate::turn::over(); None } else { crate::turn::clock().filter(|_| !crate::ask::open() && !cooling()) };
         let cooling = !warming && theirs.is_none() && left <= LINGER;
         // a label near the top saying what the agent is doing
         let hint = if LISTENS.load(std::sync::atomic::Ordering::Relaxed) { TELL } else { "" };

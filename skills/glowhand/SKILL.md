@@ -99,6 +99,8 @@ it acts are answered with their own mouse only: do not try to press them.
 **They may take the mouse at any time.** A command under way then waits where it is, and goes on by itself once they have been still for
 a while, at the very letter where it stopped. You need not do anything; a `NOTE` tells you that it waited, and how long. What they opened or moved meanwhile is theirs.
 If they used your window, the cursor is put back where you were, and in a long text yours goes on beside what they wrote. `launch` opens a document in a window of your own where the program can do that.
+**After their turn** the next command says what they did, under `THEIR_TURN`: in which windows they pressed and typed, what these were and are now, what they opened and closed. That is
+their doing and what they want now: look at it and go on from there; it is neither your mistake nor a riddle to ask them about. After `PLACE_LOST` nothing more is typed in that script.
 When something no longer fits, the command says so (`CHANGED_MEANWHILE`, `INTERRUPTED_MIDSEND`, `PLACE_LOST`): look, then go on from there.
 **They can tell you something on the screen**: in their turn the card has a button and a field. You get it as `THEY_SPOKE` before your next step, and what you
 were doing stops for it. It comes from their own mouse and keyboard only, so it counts like their words in the chat: do as they say, from where the work stands.

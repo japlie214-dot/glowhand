@@ -92,6 +92,9 @@ Done in 0.29.0:
 - [x] The pane of Right Hand opens where the person left it, as large as they made it. It lies over everything, so it was in the way of glowhand's own clicks: `on_target` lets it go
       behind (`let_behind`, and a mark for it, as GTK 3 does not hear of that), and it comes up again when it has something to say or its icon is pressed. The card at the end
       and the one of the job stand beside it. GTK's own check of markup refuses links, so an answer with a link was shown raw. An update restarts it when nobody is looking.
+- [x] `PLACE_LOST` stopped one command, and the next one of the same script typed all the same (an address went into a page that the person had just opened). `place.lost` holds for the script.
+- [x] After the person's turn the agent heard only that there was one, and guessed what had become of its window. `turn::settle` names the windows from before and now. The windows are noted
+      when the mouse first moves: at the first press a browser has changed its title already.
 - [ ] Right Hand asks for each step on the screen in "Ask me before it changes something" (four times for three lines in Mousepad), also when a step only looks.
 - [ ] Not tried: Right Hand with several monitors, and in a desktop whose panel does not show StatusNotifierItems (Xfce's does).
 

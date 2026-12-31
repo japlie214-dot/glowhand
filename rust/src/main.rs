@@ -3322,6 +3322,7 @@ fn main() {
             if !stays { film::show_again() }
             let r = dispatch(&a);
             if a.cmd == "key" && a.get("keys").is_some_and(|k| k.split_whitespace().any(|k| matches!(k.to_lowercase().as_str(), "enter" | "return" | "escape" | "esc"))) { film::show_again() }
+            if r.is_ok() && matches!(a.cmd.as_str(), "click" | "press" | "set" | "tree" | "shot" | "look" | "text" | "page" | "begin") { place::looked() }
             turn::tell();
             if r.is_err() { noticed::cut_short() }
             noticed::tell();
