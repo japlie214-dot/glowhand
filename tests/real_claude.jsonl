@@ -1,0 +1,7 @@
+{"version": "2.1.358 (Claude Code)"}
+{"why": "written while it works, not read yet", "request": {"subtype": "cancel_async_message", "message_uuid": "00000000-0000-4000-8000-000000000002"}, "response": {"subtype": "success", "request_id": "cancel_async_message", "response": {"cancelled": true, "message_uuid": "00000000-0000-4000-8000-000000000002"}}}
+{"why": "it works on this one already", "request": {"subtype": "cancel_async_message", "message_uuid": "00000000-0000-4000-8000-000000000001"}, "response": {"subtype": "success", "request_id": "cancel_async_message", "response": {"cancelled": false}}}
+{"why": "the job itself", "request": {"subtype": "interrupt"}, "response": {"subtype": "success", "request_id": "interrupt", "response": {"still_queued": []}}}
+{"why": "after it", "request": {"subtype": "get_context_usage"}, "response": {"subtype": "success", "request_id": "get_context_usage", "response": {"totalTokens": 7165, "maxTokens": 400000, "categories": [{"name": "System prompt", "tokens": 2480}, {"name": "System tools", "tokens": 1733}, {"name": "Messages", "tokens": 2952}, {"name": "Autocompact buffer", "tokens": 33000}, {"name": "Free space", "tokens": 359835}]}}}
+{"why": "written while it answers another one", "order": ["assistant", "result", "init", "assistant", "result"]}
+{"why": "after the interruption", "turns begun": 0, "answers": 0}

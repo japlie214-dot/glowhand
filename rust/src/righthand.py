@@ -213,7 +213,7 @@ class Agent:
 
     def ask(self, what, **more):
         """One of Claude Code's own commands; what it answers comes to `told`."""
-        self.n += 1; k = f"righthand-{self.n}"; self.asked[k] = what
+        self.n += 1; k = f"righthand-{self.n}"; self.asked[k] = (what, more)
         return self.send({"type": "control_request", "request_id": k, "request": {"subtype": what, **more}})
 
     def say(self, text, pictures=(), shown=None):
@@ -268,6 +268,9 @@ class Agent:
         elif k == "user":
             c = o["message"].get("content"); self.tools -= {x.get("tool_use_id") for x in c if isinstance(x, dict)} if isinstance(c, list) else set()
             for t in on_card(o): self.tell("card", t)
+        # what was written while it worked is begun with by itself, right after the answer before it
+        elif k == "system" and o.get("subtype") == "init":
+            if not self.busy: self.busy, self.stopped = True, False; self.tell("step", "")
         elif k == "system" and o.get("subtype") == "api_retry": self.tell("step", f"Claude cannot be reached. Trying again ({o.get('attempt', 1)} of {o.get('max_retries', 10)})")
         elif k == "system" and o.get("subtype") == "task_summary" and o.get("detail"): self.tell("step", o["detail"])
         elif k == "system" and o.get("subtype") == "status" and o.get("status") == "compacting": self.tell("step", SHORTER)
@@ -328,7 +331,7 @@ class Agent:
         else: self.take()
 
     def told(self, r):
-        what, bad, a = self.asked.pop(r.get("request_id"), ""), r.get("subtype") == "error", r.get("response") or {}
+        (what, sent), bad, a = self.asked.pop(r.get("request_id"), ("", {})), r.get("subtype") == "error", r.get("response") or {}
         if what == "get_context_usage":
             n = a.get("totalTokens") or 0
             if n and not self.busy: self.tell("size", (n, a))
@@ -336,7 +339,8 @@ class Agent:
             if n <= LONG or not self.shorten(): return self.take()
             self.tell("shortening", n)
         elif what == "cancel_async_message":
-            shown = self.unread.pop(a.get("message_uuid"), None)
+            # which one it was is known from the question: of one that it had read already the answer does not say it
+            shown = self.unread.pop(sent.get("message_uuid"), None)
             if shown and a.get("cancelled"): self.tell("returned", shown)
         elif bad and what != "interrupt": self.tell("refused", r.get("error") or "")
 

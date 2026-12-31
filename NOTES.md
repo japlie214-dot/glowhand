@@ -85,6 +85,7 @@ Decided against:
 Done in 0.31.0:
 - [x] What the person sends while the agent works waits in Claude Code until it comes to that, also after an interruption: so Stop did not stop, it went on with the next message.
       `cancel_async_message` (Claude Code's own, by the `uuid` a message was sent under; tried with 2.1.358) takes it back first, and it stands in the text box again (`Agent.stop`, `give_back`).
+      What Claude Code answers is recorded (`tests/real_claude.py`, `real_claude.jsonl`), and the fake one of the tests answers from that: record it anew for a new version.
 - [x] What is written and not sent outlives a restart (`righthand.unsent`, for the person's eyes only, removed when the box is empty).
 - [x] A turn in which nothing is heard for 90 s, and no tool runs, says so; one that does not answer Stop within 6 s is ended, and the next message goes on with the same conversation.
 - [x] A screen that could not be looked through for passwords in time went along with a message all the same, with a note that only the agent saw. Now the message goes without it, and the pane says so.
@@ -93,6 +94,7 @@ Done in 0.31.0:
       prompt is read from `/proc` (its process group is in front of the terminal), not guessed by time. How far a pane was read is kept as numbers, never its text. When tmux has dropped lines and
       they repeat, some are shown twice rather than new ones not at all. A line that just fills the width runs into the next one, as tmux takes it for wrapped.
 - [x] `tests/virtual.sh --changed`: only the parts that try what differs, by the table in `tests/parts`. A part that fails is tried again by itself. The whole suite is for a release.
+- [x] A message written while Right Hand works is begun with right after the answer before it. The pane said "Ready" then, and had no Stop, until the first word came.
 
 Done in 0.30.0:
 - [x] The pane was slow with long answers: each few letters laid out all of it anew, at 98 % of a processor, and 7,000 letters that came in 7 s were shown after 35 s. `piece` gathers them now (20 %,

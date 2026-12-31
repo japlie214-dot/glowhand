@@ -59,6 +59,10 @@ ok "and nothing is kept of an empty box"         'until_ "[ ! -e $unsent ]"'
 # read by then: it stays said
 say "What is on my list?"; says "bread & butter" >/dev/null; say "slow work please"; says "Sorting the pictures" >/dev/null; click Stop
 ok "what it had read stays where it is"          'sleep 1; [ -z "$(box)" ] && rows | grep -q "What is on my list?"'
+say "think first"; say "slow work at last"; says "I have thought about it" >/dev/null; until_ 'tail -1 "$log" | grep -q get_context_usage'; sleep 0.6
+ok "the next message is begun with at once, and that can be stopped as well"  '[ -n "$(at "$W" Stop)" ] && rows | grep -q "Right Hand is working" || { rows; false; }'
+click Stop
+ok "also what was written while it worked, and read since"  'says Ready >/dev/null; [ -z "$(box)" ] && rows | grep -q "slow work at last" && grep -q "cancel_async_message" <(tail -8 "$log") || { box; tail -3 "$log" | cut -c1-200; false; }'
 
 # one that does not hear any more
 say "be deaf now"; says "Nothing heard for" > quiet.out; q=$?

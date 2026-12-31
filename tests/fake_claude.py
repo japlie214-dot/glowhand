@@ -5,6 +5,9 @@ log = open(os.path.join(os.environ["HOME"], "fake.log"), "a", buffering=1); a = 
 s = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4()); gone = threading.Event(); answers = {}; at_work = threading.Lock(); waiting = {}
 # how long the conversation is outlives this program, as the real one reads it from its record
 held = os.path.join(os.environ["HOME"], "fake.size"); size = int(open(held).read()) if "--resume" in a and os.path.exists(held) else 30000
+# what the real one answered to the same questions, recorded with real_claude.py
+real = {(o["request"]["subtype"], o["response"]["response"].get("cancelled")): o["response"]["response"] for o in map(json.loads, open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "real_claude.jsonl"))) if "request" in o}
+def answer(o, r): out(type="control_response", response={"subtype": "success", "request_id": o["request_id"], "response": r})
 def out(**o): print(json.dumps({**o, "session_id": s}), flush=True)
 def words(t):
     out(type="stream_event", event={"type": "content_block_start", "content_block": {"type": "text", "text": ""}})
@@ -51,9 +54,12 @@ def turns(k):
 for l in sys.stdin:
     log.write("HEARD " + l); o = json.loads(l)
     if o["type"] == "user": k = o.get("uuid") or str(uuid.uuid4()); waiting[k] = o["message"]["content"]; threading.Thread(target=turns, args=(k,), daemon=True).start()
-    elif o["type"] == "control_request" and o["request"]["subtype"] == "interrupt": gone.set()
-    elif o["type"] == "control_request" and o["request"]["subtype"] == "cancel_async_message":
-        k = o["request"]["message_uuid"]; out(type="control_response", response={"subtype": "success", "request_id": o["request_id"], "response": {"cancelled": waiting.pop(k, None) is not None, "message_uuid": k}})
-    elif o["type"] == "control_request": out(type="control_response", response={"subtype": "success", "request_id": o["request_id"], "response": {"totalTokens": size, "maxTokens": 400000, "categories": [{"name": "System prompt", "tokens": 2600}, {"name": "Messages", "tokens": size - 2600}, {"name": "Free space", "tokens": 1}]} if o["request"]["subtype"] == "get_context_usage" else {}})
+    elif o["type"] == "control_request":
+        what = o["request"]["subtype"]
+        if what == "interrupt": gone.set(); answer(o, real[what, None])
+        elif what == "cancel_async_message":
+            k = o["request"]["message_uuid"]; r = real[what, waiting.pop(k, None) is not None]; answer(o, {**r, "message_uuid": k} if "message_uuid" in r else r)
+        elif what == "get_context_usage": answer(o, {**real[what, None], "totalTokens": size, "maxTokens": 400000, "categories": [{"name": "System prompt", "tokens": 2600}, {"name": "Messages", "tokens": size - 2600}, {"name": "Free space", "tokens": 1}]})
+        else: answer(o, {})
     elif o["type"] == "control_response": r = o["response"]; answers[r["request_id"]][1] = r["response"]; answers[r["request_id"]][0].set()
 log.write("END\n")
