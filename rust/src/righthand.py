@@ -32,6 +32,8 @@ EDGE = 5
 BEHIND = os.environ.pop("HAND_PANE_BEHIND", "")
 GLOW = os.path.dirname(BEHIND)   # where glowhand keeps whether it is at work on the screen
 AGAIN = "(It is your turn again. While it was mine I may have changed things: look first.)"
+# begins what glowhand found different after their turn, and ends it
+FOUND, SO_FAR = "(It is your turn again. This is what glowhand found different since you left off, by itself and without asking me:", "\n)"
 SEEN = "(My screen as I sent this, without your pane"   # begins the line that goes with a picture of it
 # all it needs besides its hands; what else Claude Code has (skills, planning, worktrees, schedules, artifacts and so on) would only be read and paid for each time
 TOOLS = "Bash,Read,Edit,Write,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,TaskStop"
@@ -40,9 +42,10 @@ HOW = """You are the agent behind Right Hand, a small pane on the person's deskt
 - Lines that begin with > are words of this conversation that the person answers.
 - Where the person wants to be asked, each call that changes something asks them, and one that only looks (`hand windows`, `tree`, `text`, `look`, `shot`, `find`, `wait`, `page`, with nothing else in it) does not. So look first, by itself, and then do the whole step in one call.
 - Your pane goes away by itself while you are in control of their screen, and comes back when you let go. Leave it alone, and say nothing about it.
+- "It is your turn again" means that the person has worked on what you left, by hand. What they changed is how they want it: keep it, go on in the same way, and never put back what they took out. Of a file that is not text you get the copy from before: compare the two. When they only say "Go on", take what they did as the example for the rest; when nothing is left to do, say in a sentence what you saw and leave it.
 - After THEIR_TURN glowhand tells what the person did meanwhile. That is what they want now: go on from there, and never call it a mistake or ask who did it."""
-COLOURS = {"rests": (0.62, 0.66, 0.72), "works": (0.23, 0.62, 1.0), "waits": (1.0, 0.70, 0.20), "done": (0.25, 0.78, 0.45), "failed": (1.0, 0.42, 0.42)}
-WORDS = {"rests": "Ready", "works": "Working", "waits": "Waits for you", "done": "Done", "failed": "Something went wrong"}
+COLOURS = {"rests": (0.62, 0.66, 0.72), "works": (0.23, 0.62, 1.0), "waits": (1.0, 0.70, 0.20), "done": (0.25, 0.78, 0.45), "failed": (1.0, 0.42, 0.42), "stays": (0.25, 0.78, 0.45)}
+WORDS = {"rests": "Ready", "works": "Working", "waits": "Waits for you", "done": "Done", "failed": "Something went wrong", "stays": "Your turn"}
 FIRST = """# Right Hand
 
 You are Right Hand, the person's own assistant on this computer. You live in the notification area and talk in a small pane.
@@ -220,6 +223,7 @@ class Agent:
         self.later = []   # what the person wrote while the conversation is being made shorter
         self.unread = {}  # what they wrote while it worked, by the name it was sent under: it may not have come to that yet
         self.tools = set()   # those that are running
+        self.hands, self.wrote = False, []   # whether it has used its hands in this conversation, and the files it wrote without them
 
     def command(self):
         mine, own = [k for k in plugins() if not k.startswith("glowhand@")], {"hand": {"command": hand, "args": ["mcp"], "alwaysLoad": True}}
@@ -318,7 +322,7 @@ class Agent:
         elif k == "assistant":
             for c in o["message"].get("content", []):
                 if c.get("type") == "text": self.tell("text", c["text"])
-                if c.get("type") == "tool_use": self.tools.add(c.get("id")); self.tell("step", doing(c["name"], c.get("input") or {}))
+                if c.get("type") == "tool_use": self.used(c["name"], c.get("input") or {}); self.tools.add(c.get("id")); self.tell("step", doing(c["name"], c.get("input") or {}))
             n = weight(o["message"]); n and self.tell("size", (n, None))
         elif k == "user":
             c = o["message"].get("content"); self.tools -= {x.get("tool_use_id") for x in c if isinstance(x, dict)} if isinstance(c, list) else set()
@@ -343,6 +347,11 @@ class Agent:
             if self.next: self.switch()
             else: self.ask("get_context_usage")
         elif k == "control_response": self.told(o["response"])
+
+    def used(self, tool, i):
+        if tool == "mcp__hand__exec": self.hands = True
+        f = i.get("file_path")
+        if tool in ("Write", "Edit") and isinstance(f, str): self.wrote = [w for w in self.wrote if w != f][-9:] + [f]
 
     def go_on(self):
         """What was written meanwhile goes to it now."""
@@ -445,8 +454,8 @@ def history(session):
         if o["type"] == "assistant": size = weight(o["message"]) or size
         said += [(True, t) for t in on_card(o)]
         t = c if isinstance(c, str) else "\n".join(x["text"] for x in c or [] if x.get("type") == "text" and not x["text"].startswith("[Image"))
-        t = t.strip().removeprefix(AGAIN).strip()
-        seen = t.startswith(SEEN); t = re.sub(r"^" + re.escape(SEEN) + r"[^\n]*\n?", "", t).strip()
+        t = t.strip(); seen = t.startswith(SEEN); t = re.sub(r"^" + re.escape(SEEN) + r"[^\n]*\n?", "", t).strip().removeprefix(AGAIN).strip()
+        if t.startswith(FOUND) and SO_FAR in t: t = t.split(SO_FAR, 1)[1].strip()
         if t.startswith("[Request interrupted") and said[-1:] != [(None, "Stopped.")]: said.append((None, "Stopped."))
         if t and not t.startswith(("<command", "<local-command", "<system-reminder", "<task-notification", "<agent-message", "[Request interrupted", "/compact")): said.append((o["type"] == "user", t, seen))
     return said, size
@@ -847,7 +856,8 @@ class Pane(Gtk.Window):
     def refresh(self):
         a = self.app; busy = a.busy(); self.state.set_text(a.line()); self.light.queue_draw(); self.now.set_text(a.step if busy else "")
         self.dots.set_visible(busy and not a.wait and not a.theirs and self.bubble is None)
-        self.turn.set_visible(busy or a.theirs); self.turn.set_label("Go on" if a.theirs else "Your turn"); self.stop.set_visible(busy)
+        self.turn.set_visible(busy or a.theirs or a.left); self.turn.set_label("Go on" if a.theirs else "Your turn" if busy else "Stay with me"); self.stop.set_visible(busy or a.theirs); self.stop.set_label("Stop" if busy else "Let go")
+        self.turn.set_tooltip_text("" if a.theirs or busy else "Work on it yourself. When you say go on, I hear what you changed, and do the rest the same way"); a.edge.show(a.theirs)
         n, w = a.size, a.window(); self.full.set_visible(n > 0); self.compact.set_visible(n > 0 and not busy and bool(a.s["session"]))
         self.count.set_text(f"{n / 1000:.0f}k" + (f" of {w / 1000:.0f}k" if w else "")); self.count.get_style_context().add_class("small"); self.gauge.set_visible(bool(w)); self.gauge.queue_draw()
 
@@ -889,9 +899,34 @@ class Pane(Gtk.Window):
         if not quiet: self.present_with_time(GdkX11.x11_get_server_time(self.get_window()))
 
 
+class Edge:
+    """A thin green line round the screen while it is the person's turn and the agent stays. Nothing is watched meanwhile. Clicks go through it, and glowhand leaves
+    it out of its pictures, as it does with the glow, by its name."""
+    WIDE = 3
+    def __init__(self): self.on, self.all = False, []
+    def show(self, on):
+        if on == self.on: return
+        self.on = on
+        for w in self.all: w.destroy()
+        self.all = []
+        d = Gdk.Display.get_default()
+        for k in range(d.get_n_monitors() if on else 0):
+            g, e = d.get_monitor(k).get_geometry(), self.WIDE
+            for x, y, w, h in ((g.x, g.y, g.width, e), (g.x, g.y + g.height - e, g.width, e), (g.x, g.y + e, e, g.height - 2 * e), (g.x + g.width - e, g.y + e, e, g.height - 2 * e)): self.all.append(self.line(x, y, w, h))
+
+    def line(self, x, y, w, h):
+        l = Gtk.Window(type=Gtk.WindowType.POPUP, title="glowhand-glow", accept_focus=False); l.set_size_request(w, h); l.resize(w, h); l.move(x, y); l.set_app_paintable(True)
+        l.connect("draw", lambda _w, c: (c.set_source_rgb(*COLOURS["stays"]), c.paint(), True)[2])
+        l.connect("realize", lambda w: w.input_shape_combine_region(cairo.Region()))
+        # taken away for a picture: it comes back by itself
+        l.connect("unmap-event", lambda w, _e: (GLib.timeout_add(400, lambda: (w in self.all and w.get_window() and w.get_window().show(), False)[1]), False)[1])
+        l.show(); return l
+
+
 class App:
     def __init__(self, bus):
         self.s, self.step, self.theirs, self.made = load(), "", False, made(hand)
+        self.left, self.edge = False, Edge()   # whether a job left something that they could work on
         self.size, self.sending, self.era, self.kept, self.beats = 0, 0, 0, False, False
         self.going, self.returned = [], []   # messages that are being made ready, and those that come back
         self.eyes = concurrent.futures.ThreadPoolExecutor(1)   # one after the other, so that messages keep their order
@@ -934,6 +969,7 @@ class App:
         return f"{'Your turn' if self.theirs else WORDS[self.icon.state]}  ·  {name}" + ("" if self.s["model"] in PLAIN else f", {self.s['effort']}")
 
     def state(self, s, says=""):
+        if s == "rests" and self.theirs: s = "stays"
         # it made way while it worked, and has something to say now
         if s != "works" and s != self.icon.state: self.pane.back(); self.pane.lift()
         self.icon.put(s, says); self.pane.refresh()
@@ -949,13 +985,17 @@ class App:
         self.pane.says(t, mine=True, quote=quote, pictures=pictures); self.pane.written(); self.step = ""
         shown = (t, quote, pictures, self.pane.talk.get_children()[-1]); self.going.append(shown)
         if quote: t = "\n".join("> " + l for l in quote.split("\n")) + "\n\n" + t
-        if self.theirs: self.theirs = False; t = AGAIN + "\n" + t
+        again, self.theirs, self.left = self.theirs, False, False
         self.sending += 1; era, look, me = self.era, self.s["screen"], self.pane.get_window() or None; me = me.get_xid() if me else 0
         def work():
             data, words, view = [saved(p) for p in pictures], t, None
+            if again:
+                found = stay("tell")
+                words = (FOUND + "\n" + found + SO_FAR if found else AGAIN) + "\n" + t
+                if found.startswith("CHANGED"): GLib.idle_add(self.pane.note, "It hears what is different:\n" + short_lines(re.sub(r"(?<![\w.])/(?:[^/\s\"]+/)+", "", re.sub(r" \(id \d+\)", "", "\n".join(found.split("\n")[1:]))), 12))
             if look:
                 pic, front = screen(me)
-                if pic: data.append(("image/png", pic)); words = f"{SEEN}{front})\n{t}"; view = opened(pic)
+                if pic: data.append(("image/png", pic)); words = f"{SEEN}{front})\n{words}"; view = opened(pic)
                 elif front: GLib.idle_add(self.pane.note, front)
             GLib.idle_add(go, data, words, view)
         def go(data, words, view):
@@ -979,10 +1019,24 @@ class App:
 
     def your_turn(self):
         if self.theirs: return self.say("Go on.")
-        self.theirs = True; self.stop(); self.pane.note("Your turn: nothing is touched until you press “Go on”.")
+        self.theirs = True
+        if self.busy(): self.stop(); self.pane.note("Your turn: nothing is touched until you press “Go on”.")
+        else: self.pane.note("Your turn: change it as you like. I do not watch. Press “Go on”, or write to me: then I hear what is different."); self.state("rests")
         self.pane.refresh()
 
+    def keep(self):
+        """How the job was left, for when it is the agent's turn again: glowhand notes it on this computer, and nobody is told unless the person says go on."""
+        a, era = self.agent, self.era
+        if not (a.hands or a.wrote): return
+        def there(said):
+            if era == self.era and not self.busy(): self.left = any(int(n) for n in re.findall(r"\d+", said)); self.pane.refresh()
+        self.eyes.submit(lambda: GLib.idle_add(there, stay("keep", *a.wrote)))
+
+    def let_go(self):
+        self.theirs = self.left = False; self.agent.hands, self.agent.wrote = False, []; self.eyes.submit(stay, "forget"); self.pane.note("What the job left is yours. I have forgotten how it was."); self.state("rests")
+
     def stop(self):
+        if self.theirs and not self.busy(): return self.let_go()
         if self.sending:
             self.era += 1; going, self.going = self.going, []
             for shown in going: self.give_back(shown)
@@ -1019,7 +1073,7 @@ class App:
             self.step = ""; self.forget_questions(); p.written(); p.back()
             if kind == "failed": p.says(v or "Something went wrong, and no reason was given.", wrong=True)
             elif self.agent.stopped and not self.theirs: p.note("Stopped.")
-            seen = p.get_visible() and p.above()
+            self.keep(); seen = p.get_visible() and p.above()
             self.state("failed" if kind == "failed" else "rests" if seen or self.agent.stopped else "done")
             if not seen and not self.agent.stopped: self.news("Something went wrong" if kind == "failed" else "Done", v or p.text)
             return
@@ -1064,11 +1118,11 @@ class App:
         if self.agent.busy and not self.wait and not self.agent.tools and quiet > QUIET: self.step = f"Nothing heard for {round(quiet)} s. If that goes on, press Stop and send it again."; self.state("works", self.step)
         # an update has put another program in the place of this one: it begins anew with that, when nobody is looking and nothing is written
         b = self.pane.write.get_buffer()
-        if made(hand) != self.made and not self.agent.p and not self.pane.get_visible() and not b.get_char_count(): self.pane.remember(); os.execv(hand, [hand, "righthand", "--quiet"])
+        if made(hand) != self.made and not self.agent.p and not self.pane.get_visible() and not self.theirs and not b.get_char_count(): self.pane.remember(); os.execv(hand, [hand, "righthand", "--quiet"])
         return True
 
     def new(self):
-        self.era += 1; self.going.clear(); self.pane.before = []; self.pane.older = None; self.agent.quit(); self.agent.next = None; self.s["session"] = None; save(self.s); self.theirs = False; self.forget_questions(); self.step, self.size, self.pane.usage = "", 0, None
+        self.era += 1; self.going.clear(); self.pane.before = []; self.pane.older = None; self.agent.quit(); self.agent.next = None; self.s["session"] = None; save(self.s); self.theirs = self.left = self.agent.hands = False; self.agent.wrote = []; self.eyes.submit(stay, "forget"); self.forget_questions(); self.step, self.size, self.pane.usage = "", 0, None
         for c in self.pane.talk.get_children(): c.destroy()
         self.pane.bubble = None; self.pane.says("A new conversation. What shall I do?"); self.state("rests")
 
@@ -1126,7 +1180,7 @@ class App:
         except OSError as e: return self.pane.note(f"That could not be changed: {e.strerror}.")
         self.s["start"] = on; save(self.s)
 
-    def quit(self): self.pane.remember(); self.pane.keep_unsent(); self.agent.quit(); GLib.timeout_add(300, Gtk.main_quit)
+    def quit(self): stay("forget"); self.pane.remember(); self.pane.keep_unsent(); self.agent.quit(); GLib.timeout_add(300, Gtk.main_quit)
 
 
 def saved(p):
@@ -1135,6 +1189,14 @@ def saved(p):
     if k < 1: p = p.scale_simple(max(1, int(p.get_width() * k)), max(1, int(p.get_height() * k)), GdkPixbuf.InterpType.BILINEAR)
     png = p.save_to_bufferv("png", [], [])[1]
     return ("image/png", png) if len(png) < 2_000_000 else ("image/jpeg", p.save_to_bufferv("jpeg", ["quality"], ["88"])[1])
+
+
+def stay(*what):
+    """glowhand's memory of how a job was left, and what is different since."""
+    try: r = subprocess.run([hand, "__stay", *what], capture_output=True, text=True, timeout=25)
+    except (OSError, subprocess.TimeoutExpired): return ""
+    if r.returncode: print("staying:", what[0], (r.stdout + r.stderr).strip()[:300], file=sys.stderr); return ""
+    return r.stdout.strip()
 
 
 def screen(pane):

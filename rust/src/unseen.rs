@@ -22,7 +22,7 @@ fn named(s: &X, w: u32) -> Vec<String> {
 }
 
 /// The file with its whole path that a title names, whatever mark stands before it: `*/tmp/letter.txt - Editor`.
-fn in_title(t: &str) -> Option<String> {
+pub fn in_title(t: &str) -> Option<String> {
     let t = &t[t.find('/').filter(|&i| !t[..i].contains(char::is_alphanumeric))?..];
     let ends = std::iter::once(t.len()).chain(t.char_indices().rev().filter(|c| c.1 == ' ').map(|c| c.0));
     ends.map(|e| &t[..e]).find(|p| std::path::Path::new(p).is_file()).map(str::to_string)
@@ -112,7 +112,7 @@ fn new_titles(s: &X, b: &Before) -> bool {
 }
 
 /// Whether a window's title names this file.
-fn shows(titles: &[String], file: &str) -> bool {
+pub fn shows(titles: &[String], file: &str) -> bool {
     let name = file.rsplit('/').next().unwrap_or(file).to_lowercase();
     let stem = name.rsplit_once('.').map_or(name.as_str(), |p| p.0);
     // whole words only: "a.txt" is not in "data.txt"

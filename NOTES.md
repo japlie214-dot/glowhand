@@ -51,7 +51,8 @@ Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts sid
 
 Ideas:
 - [ ] `hand draw`: a point given as x,y does not notice a page that is rolled with the keys; and it was not tried with several monitors.
-- [ ] Stay with the person (after that, in the pane): after a first draft the agent stays, and hears at the hand-back what they did in the windows of the job.
+- [ ] Staying with the person is for Right Hand only so far. An agent elsewhere could ask for the same (`stay.rs` knows nothing of the pane): it would need a way to be woken.
+- [ ] Staying: a window that does not say which program it belongs to (Tk) shows a file that is not known, unless its title has the whole path; what is not saved and out of sight in an app that tells no words is not seen.
 - [ ] `hand demo`: its step "Open the demo shop" is marked as not done, though it was.
 - [ ] Recorder on a busy computer: the file manager did not say in time what was double-clicked, and the name was read off the picture ("words.tx!",
       marked weak). Asking once more after the click would have helped (`tests/record2.sh`, once in four runs, with the whole suite beside it).
@@ -77,6 +78,10 @@ Decided against:
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
 Done in 0.33.0:
+- [x] Stay with me (`stay.rs`, Right Hand): after each job of its own hands, with `begin` or without, the words of its windows, a picture of each and copies of their files are kept in `$XDG_RUNTIME_DIR/glowhand/stay`
+      (24 MB a file, 64 MB in all). "Go on" compares: fields and lists in words, text files line by line, of other files the agent gets the copy to compare, of an app without words the two pictures. Who did it is
+      not known, and the words do not claim it. "Your turn" in the middle of a job tells the same way. A file that was changed while its window looks as before: the agent is told to open it anew first; with
+      the real Claude, WordCraft wrote over such a change once before that was there (`stay.sh`, `stay_web.sh`, `stay_pane.sh`).
 - [x] `MENU_OPEN` says which command to send again.
 
 Done in 0.32.1:

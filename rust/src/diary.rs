@@ -26,6 +26,7 @@ pub fn ended() { let f = dir().join("since"); if let Ok(t) = std::fs::read_to_st
 /// A file was seen being written by the app the agent works in.
 pub fn wrote(path: &str) {
     use std::io::Write;
+    crate::stay::left("file", path);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir().join("written")) { let _ = writeln!(f, "{path}"); }
 }
 

@@ -27,6 +27,7 @@ fn file() -> PathBuf { dir().join(NAME) }
 pub fn begin() { let _ = std::fs::remove_file(file()); let _ = std::fs::remove_file(dir().join("worked")); }
 /// The agent uses this window: it is part of the job, and of the film.
 pub fn worked_in(w: u32) {
+    crate::stay::left("window", &w.to_string());
     if !glow::held() { return }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir().join("worked")) { let _ = writeln!(f, "{w}"); }
 }

@@ -38,6 +38,7 @@ mod said;
 mod screen;
 mod session;
 mod sign;
+mod stay;
 mod sheets;
 mod shortcuts;
 mod sound;
@@ -531,6 +532,9 @@ fn access_drawn(s: &X, w: u32) -> R<(A11y, Vec<a11y::Node>)> {
     }
     Ok((ax, nodes))
 }
+
+/// Whether what this holds may be kept or told: no password, card or code.
+fn holds_nothing_secret(ax: &A11y, n: &a11y::Node) -> bool { n.role != "password text" && !ax.secret(n) && (kind_of(&n.role) != Some("input") || fill::refuse_box(ax, n).is_ok()) }
 
 /// Every control of a window, those that are scrolled out of view as well.
 fn hidden_too(s: &X, w: u32, ax: &A11y) -> Vec<a11y::Node> {
@@ -3464,6 +3468,7 @@ fn main() {
         Some("pace") => follow::command(&v[1..]),
         Some("diary") => diary::command(&v[1..]),
         Some("righthand") => righthand::command(&v[1..]),
+        Some("__stay") => stay::command(&v[1..]),
         Some("report") => run::report(&v[1..]),
         Some("runs") => run::list(),
         Some("__notify") => { run::notify(&v[1..]); return }

@@ -95,6 +95,9 @@ change a number or write to it on the card while it works.
 - **It asks before it changes something.** Looking changes nothing, so for that it does not ask. Only your own mouse can answer: a click that comes from a program, this one included, does nothing. The menu has two
   freer ways, which only your own mouse can choose too.
 - **Your turn** makes it stop where it is, and **Go on** has it look first at what you did. **Stop** ends the job; what you sent meanwhile and it had not read yet is back in the box. With the pane closed it works on.
+- **Stay with me** is there after a job. Work on what it left, as long as you like, with a thin green line round the screen: nothing is watched and nothing is spent meanwhile. Press **Go on**, or write what
+  should happen next, and it hears what is different ("the title: 'Sunday' -> 'Friday'; the page about honey is gone; talk.pptx was saved again") and does the rest the same way. You see what it hears. For that glowhand
+  keeps how the job's windows and files stood, in the memory of this computer, never a password; **Let go** forgets it.
 - **It sees what you see.** With each message goes a picture of your screen, without the pane, and passwords painted over ("Send my screen" switches that off). Ctrl+V or Alt+V adds a picture
   from the clipboard. Choose words in the conversation with the mouse, and **Reply** answers just those.
 - **It keeps out of the way.** While its hands are on your screen the pane is gone, and it is back when they let go or when it has a question. It opens where you dragged it, and its edges make

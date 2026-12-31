@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Speaks as Claude Code does with a program (`-p --input-format stream-json`), for the tests. What it was started with and what it heard is in $FAKE_LOG."""
-import json, os, sys, threading, time, uuid
+import json, os, subprocess, sys, threading, time, uuid
 log = open(os.path.join(os.environ["HOME"], "fake.log"), "a", buffering=1); a = sys.argv[1:]; log.write("START " + " ".join(a).replace("\n", " ") + "\n")
 s = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4()); gone = threading.Event(); answers = {}; at_work = threading.Lock(); waiting = {}
 # how long the conversation is outlives this program, as the real one reads it from its record
@@ -35,6 +35,9 @@ def turn(t):
         r = ask("mcp__hand__exec", {"command": "hand windows; hand tree --id 5 | head -3", "description": "Looking at the screen"}); words("I looked." if r and r["behavior"] == "allow" else "I may not look.")
     elif "press" in t:
         r = ask("mcp__hand__exec", {"command": "hand windows; hand click --id 5 --match Save", "description": "Pressing Save"}); words("Pressed." if r and r["behavior"] == "allow" else "Then I do not press.")
+    elif "draft" in t:
+        # a job of its own on the screen, as the test has written it down
+        tool("mcp__hand__exec", {"command": "hand click", "description": "Writing the draft"}); subprocess.run(["bash", os.path.join(os.environ["HOME"], "fake.job")]); words("The draft is there.")
     elif "which" in t:
         r = ask("AskUserQuestion", {"questions": [{"question": "Which Budi?", "options": [{"label": "Budi Santoso", "description": "from work"}, {"label": "Budi Hartono", "description": "from the club"}]}]}); words("You said " + json.dumps(r["updatedInput"]["answers"]) if r else "")
     elif "table" in t: words("| Bird | Weight |\n|---|---|\n| House sparrow | about 30 g |\n\nThis is *simple*. See https://example.org/a_b?x=1&y=2.")

@@ -6,7 +6,7 @@
 # Needs: xvfb dbus-x11 xfwm4 xfce4-panel at-spi2-core
 here=$(dirname "$(readlink -f "$0")")
 if [ $# = 0 ] || [ "$1" = --changed ]; then   # every part of the suite, each on its own screen, at the same time
-  parts="real guarded stop ask form jump seized signs film theirs theirs_web turns place said noticed whose demo lateguest slowlist diary ready filmed ownsigns drawn vault shifty pushy sound more run forms record3 record blind terrain lazy choices follow framed framed4 task runs ported busy record2 record4 look firefox unseen slow notices page lists padded address long away tables hidden timer double hangs menus righthand pane panes keys aim aim_web precise precise_web talk unsent cutshort open_menu looks record5"
+  parts="real guarded stop ask form jump seized signs film theirs theirs_web turns place said noticed whose demo lateguest slowlist diary ready filmed ownsigns drawn vault shifty pushy sound more run forms record3 record blind terrain lazy choices follow framed framed4 task runs ported busy record2 record4 look firefox unseen slow notices page lists padded address long away tables hidden timer double hangs menus righthand pane panes keys aim aim_web precise precise_web talk unsent cutshort open_menu looks record5 stay stay_web stay_pane"
   if [ $# != 0 ]; then
     some= whole=; cd "$here/.." || exit 1
     for f in $(git diff --name-only "${2:-HEAD}" --; git ls-files -o --exclude-standard); do
