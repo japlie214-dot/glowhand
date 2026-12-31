@@ -89,12 +89,13 @@ change a number or write to it on the card while it works.
 - **The icon** shows by its shape and colour whether it rests, works, waits for you, is done or got stuck. A click opens or closes a small pane to talk in.
 - **It asks before it changes something.** Only your own mouse can answer: a click that comes from a program, this one included, does nothing. The menu has two
   freer ways, which only your own mouse can choose too.
-- **Your turn** makes it stop where it is, and **Go on** has it look first at what you did. **Stop** ends the job. With the pane closed it works on.
+- **Your turn** makes it stop where it is, and **Go on** has it look first at what you did. **Stop** ends the job; what you sent meanwhile and it had not read yet is back in the box. With the pane closed it works on.
 - **It sees what you see.** With each message goes a picture of your screen, without the pane, and passwords painted over ("Show my screen" switches that off). Ctrl+V or Alt+V adds a picture
   from the clipboard. Choose words in the conversation with the mouse, and **Reply** answers just those.
 - **It keeps out of the way.** While its hands are on your screen the pane is gone, and it is back when they let go or when it has a question. It opens where you dragged it, and its edges make
   it larger or smaller.
-- **How full the conversation is** stands above the box to write in; a click on it tells what fills it, and **Compact** makes it shorter.
+- **How full the conversation is** stands above the box to write in; a click on it tells what fills it, and **Compact** makes it shorter (`/compact the budget above all` says what matters most).
+- **Nothing you write is lost**: what is not sent yet is still there after a restart, files dropped on the pane are named in your message, and **Earlier messages** shows what was said long ago.
 - It is Claude Code, signed in as you are, with these hands and little else: no skills, no planning, no plugins, so that it starts quickly and stays light. The menu lets in those of your
   plugins that you want (a memory, say). It needs the command `claude`. It begins with Sonnet 5.6 at low effort. Another model takes the same conversation over; a long one (more than 100,000
   tokens) is made shorter first. After 15 quiet minutes it leaves the memory, and comes back when you write. It works in your home folder.

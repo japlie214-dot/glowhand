@@ -1,6 +1,6 @@
 """Right Hand: the person's assistant in the notification area. An icon that shows its state, and a small pane to talk in. The agent is Claude Code, which runs in the
 background and goes on when the pane is closed; its hands are glowhand's."""
-import base64, collections, concurrent.futures, functools, html, json, math, os, re, signal, subprocess, sys, threading, time
+import base64, collections, concurrent.futures, functools, html, json, math, os, re, signal, subprocess, sys, threading, time, uuid
 hand = sys.argv[1]
 try:
     import gi
@@ -15,7 +15,7 @@ except (ImportError, ValueError) as e:
 NAME, HOME = "org.glowhand.RightHand", os.path.expanduser("~")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "glowhand")
 START = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "autostart", "glowhand-righthand.desktop")
-SETTINGS, RULES = os.path.join(CONF, "righthand.json"), os.path.join(CONF, "righthand.md")
+SETTINGS, RULES, UNSENT = os.path.join(CONF, "righthand.json"), os.path.join(CONF, "righthand.md"), os.path.join(CONF, "righthand.unsent")
 MODELS = [("claude-sonnet-5-6", "Sonnet 5.6", "the usual choice"), ("claude-haiku-5-5", "Haiku 5.5", "the quickest"), ("claude-opus-5-6", "Opus 5.6", "for the hardest"), ("claude-fable-5-2", "Fable 5.2", "")]
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 MODES = [("manual", "Ask me before it changes something"), ("auto", "Ask me only when it is risky"), ("bypassPermissions", "Do it without asking")]
@@ -23,6 +23,8 @@ MODES = [("manual", "Ask me before it changes something"), ("auto", "Ask me only
 LONG = 100_000
 # so long without work the agent's program is ended; the next message goes on with the same conversation
 REST = 15 * 60
+# so long without a sign of life, while no tool of its own is running, is worth a word
+QUIET = int(os.environ.pop("HAND_QUIET", 90))
 EDGE = 5
 BEHIND = os.environ.pop("HAND_PANE_BEHIND", "")
 GLOW = os.path.dirname(BEHIND)   # where glowhand keeps whether it is at work on the screen
@@ -161,6 +163,8 @@ class Agent:
         self.asked, self.next = {}, None   # what Claude Code was asked for and has not answered yet; the model that takes over between two turns
         self.stopped = self.shortening = self.shorter = False
         self.later = []   # what the person wrote while the conversation is being made shorter
+        self.unread = {}  # what they wrote while it worked, by the name it was sent under: it may not have come to that yet
+        self.tools = set()   # those that are running
 
     def command(self):
         mine, own = [k for k in plugins() if not k.startswith("glowhand@")], {"hand": {"command": hand, "args": ["mcp"], "alwaysLoad": True}}
@@ -212,20 +216,34 @@ class Agent:
         self.n += 1; k = f"righthand-{self.n}"; self.asked[k] = what
         return self.send({"type": "control_request", "request_id": k, "request": {"subtype": what, **more}})
 
-    def say(self, text, pictures=()):
-        """`pictures`: (kind, bytes) each."""
-        if self.shortening: self.later.append((text, pictures)); return True
+    def say(self, text, pictures=(), shown=None):
+        """`pictures`: (kind, bytes) each. `shown`: what the pane has of it, given back when it was stopped before it read this."""
+        if self.shortening: self.later.append((text, pictures, shown)); return True
         if not self.start(): return False
-        self.busy, self.stopped, self.last = True, False, time.time()
+        name = str(uuid.uuid4())
+        if not self.busy: self.unread.clear(); self.tools.clear()
+        elif shown: self.unread[name] = shown
+        was, self.busy, self.stopped, self.last = self.busy, True, False, time.time()
         content = [{"type": "image", "source": {"type": "base64", "media_type": k, "data": base64.b64encode(d).decode()}} for k, d in pictures] + [{"type": "text", "text": text}] if pictures else text
-        return self.send({"type": "user", "message": {"role": "user", "content": content}})
+        if self.send({"type": "user", "uuid": name, "message": {"role": "user", "content": content}}): return True
+        self.busy = was; self.unread.pop(name, None); return False
 
-    def stop(self): self.stopped = True; self.ask("interrupt")
+    def stop(self):
+        """What it has not read yet it would begin with as soon as it has stopped: that is taken back first."""
+        self.stopped = True
+        for name in self.unread: self.ask("cancel_async_message", message_uuid=name)
+        for *_, shown in self.later: shown and self.tell("returned", shown)
+        self.later.clear(); self.ask("interrupt")
+        def insist(p, end):
+            if p is not self.p or not (self.busy and self.stopped) or p.poll() is not None: return False
+            end(p); return False
+        # one that does not hear any more is ended; the next message goes on with the same conversation
+        GLib.timeout_add_seconds(6, insist, self.p, subprocess.Popen.terminate); GLib.timeout_add_seconds(9, insist, self.p, subprocess.Popen.kill)
 
-    def shorten(self):
-        """Claude Code's own /compact, between two turns."""
+    def shorten(self, about=""):
+        """Claude Code's own /compact, between two turns. `about`: what matters most in it."""
         if self.busy or not self.s["session"]: return False
-        if not self.say("/compact"): return False
+        if not self.say(f"/compact {about}".strip()): return False
         self.shortening, self.shorter = True, False; return True
 
     def answer(self, request, yes, value=None, why=""):
@@ -245,17 +263,19 @@ class Agent:
         elif k == "assistant":
             for c in o["message"].get("content", []):
                 if c.get("type") == "text": self.tell("text", c["text"])
-                if c.get("type") == "tool_use": self.tell("step", doing(c["name"], c.get("input") or {}))
+                if c.get("type") == "tool_use": self.tools.add(c.get("id")); self.tell("step", doing(c["name"], c.get("input") or {}))
             n = weight(o["message"]); n and self.tell("size", (n, None))
         elif k == "user":
+            c = o["message"].get("content"); self.tools -= {x.get("tool_use_id") for x in c if isinstance(x, dict)} if isinstance(c, list) else set()
             for t in on_card(o): self.tell("card", t)
+        elif k == "system" and o.get("subtype") == "api_retry": self.tell("step", f"Claude cannot be reached. Trying again ({o.get('attempt', 1)} of {o.get('max_retries', 10)})")
         elif k == "system" and o.get("subtype") == "task_summary" and o.get("detail"): self.tell("step", o["detail"])
         elif k == "system" and o.get("subtype") == "status" and o.get("status") == "compacting": self.tell("step", SHORTER)
         elif k == "system" and o.get("subtype") == "compact_boundary": self.shorter = True; self.tell("shorter", None)
         elif k == "control_request" and o["request"].get("subtype") == "can_use_tool": self.tell("permission", (o["request_id"], o["request"]))
         elif k == "control_cancel_request": self.tell("withdrawn", o.get("request_id"))
         elif k == "result":
-            self.busy, short_, self.shortening = False, self.shortening, False
+            self.busy, short_, self.shortening = False, self.shortening, False; self.tools.clear()
             bad = o.get("is_error") and not self.stopped; why = str(o.get("result") or "")
             if short_:
                 if not self.shorter: self.tell("unshortened", why)
@@ -269,7 +289,7 @@ class Agent:
     def go_on(self):
         """What was written meanwhile goes to it now."""
         all_, self.later = self.later, []
-        for t, pictures in all_: self.say(t, pictures)
+        for one in all_: self.say(*one)
         if all_: self.tell("step", "")
 
     def ended(self, p, code, why):
@@ -280,6 +300,7 @@ class Agent:
             # a conversation that is not there any more: the next message begins a new one
             if "No conversation found" in why: self.s["session"] = None; save(self.s)
             self.tell("failed", short(why, 400) or f"Claude Code ended with code {code}.")
+        elif was: self.tell("over", None)
 
     def quit(self):
         if self.busy: self.ask("interrupt")
@@ -314,6 +335,9 @@ class Agent:
             if not self.next or self.busy: return
             if n <= LONG or not self.shorten(): return self.take()
             self.tell("shortening", n)
+        elif what == "cancel_async_message":
+            shown = self.unread.pop(a.get("message_uuid"), None)
+            if shown and a.get("cancelled"): self.tell("returned", shown)
         elif bad and what != "interrupt": self.tell("refused", r.get("error") or "")
 
     def take(self):
@@ -344,7 +368,7 @@ def on_card(o):
 
 
 def history(session):
-    """What was said before, from Claude Code's own record of the conversation, and how long it is by now."""
+    """What was said before, from Claude Code's own record of the conversation (whether by the person; None is a note), and how long it is by now."""
     if not session: return [], 0
     p, said, size = os.path.join(HOME, ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", HOME), session + ".jsonl"), [], 0
     try: lines = open(p, encoding="utf-8").readlines()
@@ -353,7 +377,7 @@ def history(session):
         try: o = json.loads(l)
         except ValueError: continue
         if o.get("isMeta") or o.get("isSidechain") or o.get("isCompactSummary"): continue
-        if o.get("subtype") == "compact_boundary": size = (o.get("compactMetadata") or {}).get("postTokens") or 0
+        if o.get("subtype") == "compact_boundary": size = (o.get("compactMetadata") or {}).get("postTokens") or 0; said.append((None, "The conversation was made shorter here."))
         # what was sent while it was at work
         a = o.get("attachment") or {}
         if a.get("type") == "queued_command": o = {"type": "user", "message": {"content": a.get("prompt")}}
@@ -364,8 +388,9 @@ def history(session):
         t = c if isinstance(c, str) else "\n".join(x["text"] for x in c or [] if x.get("type") == "text" and not x["text"].startswith("[Image"))
         t = t.strip().removeprefix(AGAIN).strip()
         t = re.sub(r"^" + re.escape(SEEN) + r"[^\n]*\n?", "", t).strip()
+        if t.startswith("[Request interrupted") and said[-1:] != [(None, "Stopped.")]: said.append((None, "Stopped."))
         if t and not t.startswith(("<command", "<local-command", "<system-reminder", "<task-notification", "<agent-message", "[Request interrupted", "/compact")): said.append((o["type"] == "user", t))
-    return said[-40:], size
+    return said, size
 
 
 @functools.lru_cache(128)
@@ -482,8 +507,8 @@ class Pane(Gtk.Window):
         # three dots while it thinks or works and writes nothing
         self.dots = Gtk.DrawingArea(width_request=58, height_request=34, halign=Gtk.Align.START, no_show_all=True); self.dots.get_accessible().set_name("Right Hand is working"); self.dots.get_accessible().set_role(Atk.Role.LABEL); self.dots.connect("draw", self.draw_dots)
         self.dots.connect("map", lambda w: GLib.timeout_add(70, lambda: w.get_mapped() and (w.queue_draw(), True)[1])); all_.pack_start(self.dots, False, False, 0)
-        self.end, adj = True, self.roll.get_vadjustment()
-        adj.connect("value-changed", lambda a: setattr(self, "end", a.get_value() + a.get_page_size() > a.get_upper() - 40)); self.talk.connect("size-allocate", lambda *_: self.end and GLib.idle_add(self.down))
+        self.end, self.keep, self.before, self.older, adj = True, None, [], None, self.roll.get_vadjustment()
+        adj.connect("value-changed", lambda a: setattr(self, "end", a.get_value() + a.get_page_size() > a.get_upper() - 6)); self.talk.connect("size-allocate", lambda *_: GLib.idle_add(self.hold) if self.keep is not None else self.end and GLib.idle_add(self.down))
         low = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12, margin_top=4); whole.pack_start(low, False, False, 0)
         line = Gtk.Box(spacing=6); low.pack_start(line, False, False, 0)
         self.now = self.label("", "small", ellipsize=Pango.EllipsizeMode.END); line.pack_start(self.now, True, True, 0)
@@ -499,6 +524,14 @@ class Pane(Gtk.Window):
         box = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, max_content_height=140, propagate_natural_height=True); box.get_style_context().add_class("write"); box.add(self.write)
         self.hint = self.label("Enter sends, Shift+Enter begins a new line", "small", halign=Gtk.Align.START, valign=Gtk.Align.START, margin_start=12, margin_top=5)
         self.write.get_buffer().connect("changed", lambda b: self.hint.set_visible(not b.get_char_count()))
+        # what is written and not sent yet outlives this program
+        self.unsaved = 0
+        try: self.write.get_buffer().set_text(open(UNSENT, encoding="utf-8").read())
+        except (OSError, ValueError): pass
+        self.write.get_buffer().connect("changed", lambda _: self.unsaved or setattr(self, "unsaved", GLib.timeout_add(400, self.keep_unsent)))
+        # files that are dropped on the pane, in the text box or beside it
+        self.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
+        for w in (self, self.write): w.drag_dest_add_uri_targets(); w.connect("drag-data-received", self.dropped)
         over = Gtk.Overlay(); over.add(box); over.add_overlay(self.hint); over.set_overlay_pass_through(self.hint, True); low.pack_start(over, False, False, 0)
         # the text box looks at the key first, so that Enter still ends a word of an input method (Japanese, say)
         self.write.connect("key-press-event", self.key)
@@ -607,15 +640,68 @@ class Pane(Gtk.Window):
 
     def paste(self, always):
         """A picture on the clipboard, or picture files copied in a file window, go along with the message. Where there are words as well, those are pasted, unless `always`."""
-        c = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD); found = []
-        for u in (c.wait_for_uris() or []) if c.wait_is_uris_available() else []:
-            try: f = Gio.File.new_for_uri(u).get_path(); f and found.append(GdkPixbuf.Pixbuf.new_from_file(f))
-            except GLib.Error: pass
+        c = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD); found, others = self.files((c.wait_for_uris() or []) if c.wait_is_uris_available() else [])
+        if others and not found and not c.wait_is_text_available(): self.name_files(others); return True
         if not found and c.wait_is_image_available() and (always or not c.wait_is_text_available()): i = c.wait_for_image(); i and found.append(i)
         if not found:
             if always: self.note("There is no picture on the clipboard.")
             return False
         self.pictures += found; self.show_along(); return True
+
+    def files(self, uris):
+        """The pictures among these files, and the paths of the others."""
+        found, others = [], []
+        for u in uris:
+            f = Gio.File.new_for_uri(u).get_path()
+            try: f and found.append(GdkPixbuf.Pixbuf.new_from_file(f))
+            except GLib.Error: others.append(f)
+        return found, others
+
+    def name_files(self, paths):
+        b = self.write.get_buffer(); at = b.get_iter_at_mark(b.get_insert()); gap = "" if at.starts_line() else " "
+        b.insert_at_cursor(gap + " ".join(f"`{p}`" for p in paths) + " ")
+
+    def dropped(self, w, context, _x, _y, data, _info, when):
+        uris = data.get_uris()
+        if not uris: return
+        w.stop_emission_by_name("drag-data-received"); found, others = self.files(uris); self.pictures += found; self.show_along(); others and self.name_files(others)
+        Gtk.drag_finish(context, True, False, when); self.write.grab_focus()
+
+    def keep_unsent(self):
+        self.unsaved = 0; b = self.write.get_buffer(); t = b.get_text(b.get_start_iter(), b.get_end_iter(), False)
+        try:
+            if not t: os.path.exists(UNSENT) and os.remove(UNSENT); return False
+            os.makedirs(CONF, mode=0o700, exist_ok=True)
+            with open(os.open(UNSENT + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f: f.write(t)
+            os.replace(UNSENT + ".new", UNSENT)
+        except OSError: pass
+        return False
+
+    def give_back(self, all_):
+        """What was not read goes back to where it was written, before what stands there by now."""
+        for *_, bubble in all_: bubble.destroy()
+        b = self.write.get_buffer(); t = [t for t, *_ in all_ if t]; now = b.get_text(b.get_start_iter(), b.get_end_iter(), False)
+        b.set_text("\n\n".join(t + ([now] if now.strip() else []))); self.quote = self.quote or next((q for _, q, *_ in all_ if q), "")
+        self.pictures = [p for _, _, ps, _ in all_ for p in ps] + self.pictures; self.show_along()
+
+    def hold(self):
+        """Older messages came in above: the person goes on seeing what they saw."""
+        if self.keep is not None: a = self.roll.get_vadjustment(); a.set_value(a.get_upper() - self.keep); self.keep = None
+        return False
+
+    def earlier(self):
+        """The 40 before those that are shown."""
+        a = self.roll.get_vadjustment(); self.end, self.keep = False, a.get_upper() - a.get_value(); more, self.before = self.before[-40:], self.before[:-40]; self.most += len(more)
+        for n, (mine, t) in enumerate(more): self.was(mine, t); self.talk.reorder_child(self.talk.get_children()[-1], n)
+        self.show_older()
+
+    def show_older(self):
+        if self.older: self.older.destroy(); self.older = None
+        if self.before: self.older = button("Earlier messages", self.earlier, "slim"); self.older.set_halign(Gtk.Align.CENTER); self.add(self.older); self.talk.reorder_child(self.older, 0)
+
+    def was(self, mine, t): self.note(t) if mine is None else self.says(t, mine)
+
+    most = 120   # so many are kept in the pane
 
     def down(self): a = self.roll.get_vadjustment(); a.set_value(a.get_upper()); return False
 
@@ -643,7 +729,7 @@ class Pane(Gtk.Window):
             for p in pictures: box.pack_start(self.small(p, 300, 200), False, False, 0)
             if text: box.pack_start(l, False, False, 0)
         box.set_halign(Gtk.Align.END if mine else Gtk.Align.START); box.get_style_context().add_class("mine" if mine else "theirs"); wrong and l.get_style_context().add_class("wrong"); self.add(box)
-        for old in self.talk.get_children()[:-120]: old.destroy()
+        for old in [c for c in self.talk.get_children() if c is not self.older][:-self.most]: old.destroy()
         return l
 
     def fill(self, l, text, plain=False):
@@ -737,18 +823,20 @@ class App:
     def __init__(self, bus):
         self.s, self.step, self.theirs, self.made = load(), "", False, made(hand)
         self.size, self.sending, self.era, self.kept, self.beats = 0, 0, 0, False, False
+        self.going, self.returned = [], []   # messages that are being made ready, and those that come back
         self.eyes = concurrent.futures.ThreadPoolExecutor(1)   # one after the other, so that messages keep their order
         self.agent, self.icon = Agent(self.s, self.heard), None
         self.icon = Icon(bus, self.click, lambda x, y: self.menu().popup_at_pointer(None))
         self.pane = Pane(self); self.wait = collections.OrderedDict()
         before, self.size = history(self.s["session"])
-        for mine, t in before: self.pane.says(t, mine)
+        self.pane.before = before[:-40]; self.pane.show_older()
+        for mine, t in before[-40:]: self.pane.was(mine, t)
         if not before: self.pane.says("Hello. Tell me what you would like to have done on this computer, in your own words.")
         # it comes with the computer from the first time on, and says so; what the person chose in the menu, or did to that entry, stands
         if "start" not in self.s:
             self.with_computer(True)
             if self.s.get("start"): self.pane.note("From now on I am here when the computer starts, as an icon only. The menu switches that off.")
-        GLib.timeout_add_seconds(30, self.rest); self.pane.refresh()
+        GLib.timeout_add_seconds(min(30, QUIET), self.rest); self.pane.refresh()
 
     def busy(self): return self.agent.busy or self.sending > 0
 
@@ -787,8 +875,9 @@ class App:
         if self.icon.state in ("done", "failed"): self.state("rests")
 
     def say(self, t, quote="", pictures=()):
-        if t == "/compact": return self.shorten()
+        if t.split(None, 1)[:1] == ["/compact"]: return self.shorten(t[8:].strip())
         self.pane.says(t, mine=True, quote=quote, pictures=pictures); self.pane.written(); self.step = ""
+        shown = (t, quote, pictures, self.pane.talk.get_children()[-1]); self.going.append(shown)
         if quote: t = "\n".join("> " + l for l in quote.split("\n")) + "\n\n" + t
         if self.theirs: self.theirs = False; t = AGAIN + "\n" + t
         self.sending += 1; era, look, me = self.era, self.s["screen"], self.pane.get_window() or None; me = me.get_xid() if me else 0
@@ -801,13 +890,20 @@ class App:
         def go(data, words):
             self.sending -= 1
             # stopped, or a new conversation, before it was sent
-            if era != self.era: return
-            if self.agent.say(words, data): self.state("waits" if self.wait else "works", self.step)
+            if era != self.era: return self.busy() or self.state("rests")
+            self.going.remove(shown)
+            if self.agent.say(words, data, shown): self.state("waits" if self.wait else "works", self.step)
+            else: self.give_back(shown, "It could not be sent. Your words are back in the box."); self.agent.busy or self.state("failed" if self.icon.state == "failed" else "rests")
         self.eyes.submit(work); self.state("waits" if self.wait else "works")
 
-    def shorten(self):
-        if self.busy(): return
-        if self.agent.shorten(): self.step = SHORTER; self.state("works", SHORTER)
+    def give_back(self, shown, why="What it had not read yet is back in the box."):
+        """Several come one after the other, and go back together."""
+        def all_(): gone, self.returned = self.returned, []; self.pane.give_back(gone); self.pane.note(why); return False
+        self.returned.append(shown); len(self.returned) == 1 and GLib.timeout_add(150, all_)
+
+    def shorten(self, about=""):
+        if self.busy(): return self.pane.note("It is made shorter between two jobs, not while I work.") if about else None
+        if self.agent.shorten(about): self.step = SHORTER; self.state("works", SHORTER)
         else: self.pane.note("There is no conversation yet that could be made shorter.")
 
     def your_turn(self):
@@ -816,11 +912,15 @@ class App:
         self.pane.refresh()
 
     def stop(self):
-        if self.sending: self.era += 1; self.sending or self.state("rests")
+        if self.sending:
+            self.era += 1; going, self.going = self.going, []
+            for shown in going: self.give_back(shown)
+            self.agent.busy or self.state("rests")
         if self.agent.busy: self.agent.stop()
 
     def heard(self, kind, v):
         p = self.pane
+        if self.step.startswith("Nothing heard"): self.step = ""
         if kind == "new": p.written()
         elif kind == "piece": p.piece(v)
         elif kind == "text":
@@ -835,6 +935,7 @@ class App:
             if a: p.usage = a; w = a.get("maxTokens") or 0; ws = self.s.get("windows") or {}; w and ws.get(self.s["model"]) != w and (self.s.__setitem__("windows", {**ws, self.s["model"]: w}), save(self.s))
             return p.refresh()
         elif kind == "shortened": self.step = ""; return self.state("rests")
+        elif kind == "returned": return self.give_back(v)
         elif kind == "permission": return self.permission(*v)
         elif kind == "withdrawn":
             self.wait.pop(v, None); box = p.asked.pop(v, None); box and box.destroy()
@@ -846,6 +947,7 @@ class App:
         elif kind in ("over", "failed"):
             self.step = ""; self.forget_questions(); p.written(); p.back()
             if kind == "failed": p.says(v or "Something went wrong, and no reason was given.", wrong=True)
+            elif self.agent.stopped and not self.theirs: p.note("Stopped.")
             seen = p.get_visible() and p.above()
             self.state("failed" if kind == "failed" else "rests" if seen or self.agent.stopped else "done")
             if not seen and not self.agent.stopped: self.news("Something went wrong" if kind == "failed" else "Done", v or p.text)
@@ -885,13 +987,15 @@ class App:
 
     def rest(self):
         if self.agent.p and not self.agent.busy and not self.wait and time.time() - self.agent.last > REST: self.agent.quit()
+        quiet = time.time() - self.agent.last
+        if self.agent.busy and not self.wait and not self.agent.tools and quiet > QUIET: self.step = f"Nothing heard for {round(quiet)} s. If that goes on, press Stop and send it again."; self.state("works", self.step)
         # an update has put another program in the place of this one: it begins anew with that, when nobody is looking and nothing is written
         b = self.pane.write.get_buffer()
         if made(hand) != self.made and not self.agent.p and not self.pane.get_visible() and not b.get_char_count(): self.pane.remember(); os.execv(hand, [hand, "righthand", "--quiet"])
         return True
 
     def new(self):
-        self.era += 1; self.agent.quit(); self.agent.next = None; self.s["session"] = None; save(self.s); self.theirs = False; self.forget_questions(); self.step, self.size, self.pane.usage = "", 0, None
+        self.era += 1; self.going.clear(); self.pane.before = []; self.pane.older = None; self.agent.quit(); self.agent.next = None; self.s["session"] = None; save(self.s); self.theirs = False; self.forget_questions(); self.step, self.size, self.pane.usage = "", 0, None
         for c in self.pane.talk.get_children(): c.destroy()
         self.pane.bubble = None; self.pane.says("A new conversation. What shall I do?"); self.state("rests")
 
@@ -949,7 +1053,7 @@ class App:
         except OSError as e: return self.pane.note(f"That could not be changed: {e.strerror}.")
         self.s["start"] = on; save(self.s)
 
-    def quit(self): self.pane.remember(); self.agent.quit(); GLib.timeout_add(300, Gtk.main_quit)
+    def quit(self): self.pane.remember(); self.pane.keep_unsent(); self.agent.quit(); GLib.timeout_add(300, Gtk.main_quit)
 
 
 def saved(p):

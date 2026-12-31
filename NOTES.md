@@ -81,6 +81,12 @@ Decided against:
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
 
+Done in 0.31.0:
+- [x] What the person sends while the agent works waits in Claude Code until it comes to that, also after an interruption: so Stop did not stop, it went on with the next message.
+      `cancel_async_message` (Claude Code's own, by the `uuid` a message was sent under; tried with 2.1.358) takes it back first, and it stands in the text box again (`Agent.stop`, `give_back`).
+- [x] What is written and not sent outlives a restart (`righthand.unsent`, for the person's eyes only, removed when the box is empty).
+- [x] A turn in which nothing is heard for 90 s, and no tool runs, says so; one that does not answer Stop within 6 s is ended, and the next message goes on with the same conversation.
+
 Done in 0.30.0:
 - [x] The pane was slow with long answers: each few letters laid out all of it anew, at 98 % of a processor, and 7,000 letters that came in 7 s were shown after 35 s. `piece` gathers them now (20 %,
       in time). The rest of the weight was Claude Code with all plugins of the person: 4.1 s of processor time and 320 MB at each start; with its own few tools 0.4 s and 79 MB (`Agent.command`).

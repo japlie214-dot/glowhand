@@ -2,7 +2,7 @@
 """Speaks as Claude Code does with a program (`-p --input-format stream-json`), for the tests. What it was started with and what it heard is in $FAKE_LOG."""
 import json, os, sys, threading, time, uuid
 log = open(os.path.join(os.environ["HOME"], "fake.log"), "a", buffering=1); a = sys.argv[1:]; log.write("START " + " ".join(a).replace("\n", " ") + "\n")
-s = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4()); gone = threading.Event(); answers = {}
+s = a[a.index("--resume") + 1] if "--resume" in a else str(uuid.uuid4()); gone = threading.Event(); answers = {}; at_work = threading.Lock(); waiting = {}
 # how long the conversation is outlives this program, as the real one reads it from its record
 held = os.path.join(os.environ["HOME"], "fake.size"); size = int(open(held).read()) if "--resume" in a and os.path.exists(held) else 30000
 def out(**o): print(json.dumps({**o, "session_id": s}), flush=True)
@@ -24,7 +24,7 @@ def turn(t):
     # words, and pictures with them
     if isinstance(t, list): t = "\n".join(c["text"] for c in t if c["type"] == "text")
     if t.startswith("(My screen"): t = t.split("\n", 1)[1]
-    if t == "/compact": time.sleep(float(os.environ.get("FAKE_SLOW") or 0.5)); size = 9000; log.write("SHORTER\n"); out(type="system", subtype="compact_boundary", compact_metadata={"post_tokens": 9000})
+    if t.startswith("/compact"): time.sleep(float(os.environ.get("FAKE_SLOW") or 0.5)); size = 9000; log.write("SHORTER\n"); out(type="system", subtype="compact_boundary", compact_metadata={"post_tokens": 9000})
     elif "long" in t: size = 150000; words("That was a lot to read.")
     elif "delete" in t:
         r = ask("Bash", {"command": "rm old.txt", "description": "Delete old.txt"}); words("Deleted." if r and r["behavior"] == "allow" else "Then I leave it.")
@@ -38,14 +38,22 @@ def turn(t):
         tool("mcp__hand__exec", {"command": "hand click", "description": "Pressing the button"}); time.sleep(0.4)
         out(type="user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": 'ERROR THEY_SPOKE: the person says: "not that one, the \\"blue\\" one"\nDiagnosis: they wrote it'}]}]})
         time.sleep(0.4); words("The blue one, then.")
+    elif "deaf" in t: time.sleep(600)
+    elif "hush" in t: time.sleep(5); words("Here I am.")
     elif "think" in t: time.sleep(3); words("I have thought about it.")
     elif "break" in t: out(type="result", subtype="error", is_error=True, result="The limit is reached until 3 pm."); return
     else: words("**Done.** Your list has `three` things:\n- milk\n- bread & butter\n- six eggs <fresh>")
     open(held, "w").write(str(size)); out(type="result", subtype="success", is_error=False, result="")
+def turns(k):
+    # what comes while it works waits, and is begun with as soon as that is over, also when it was interrupted
+    with at_work:
+        if k in waiting: turn(waiting.pop(k))
 for l in sys.stdin:
     log.write("HEARD " + l); o = json.loads(l)
-    if o["type"] == "user": threading.Thread(target=turn, args=(o["message"]["content"],), daemon=True).start()
+    if o["type"] == "user": k = o.get("uuid") or str(uuid.uuid4()); waiting[k] = o["message"]["content"]; threading.Thread(target=turns, args=(k,), daemon=True).start()
     elif o["type"] == "control_request" and o["request"]["subtype"] == "interrupt": gone.set()
+    elif o["type"] == "control_request" and o["request"]["subtype"] == "cancel_async_message":
+        k = o["request"]["message_uuid"]; out(type="control_response", response={"subtype": "success", "request_id": o["request_id"], "response": {"cancelled": waiting.pop(k, None) is not None, "message_uuid": k}})
     elif o["type"] == "control_request": out(type="control_response", response={"subtype": "success", "request_id": o["request_id"], "response": {"totalTokens": size, "maxTokens": 400000, "categories": [{"name": "System prompt", "tokens": 2600}, {"name": "Messages", "tokens": size - 2600}, {"name": "Free space", "tokens": 1}]} if o["request"]["subtype"] == "get_context_usage" else {}})
     elif o["type"] == "control_response": r = o["response"]; answers[r["request_id"]][1] = r["response"]; answers[r["request_id"]][0].set()
 log.write("END\n")
