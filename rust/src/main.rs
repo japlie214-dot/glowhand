@@ -2180,7 +2180,9 @@ fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
         // an app that reports nothing is asked once more only: most of them never will
         if !answered && seen.is_err() { break }
     }
+    let menu = s.open_menu(w);
     let Ok((ax, nodes)) = seen else {
+        if let Some(m) = menu { return Err(menu_open(w, m)) }
         // only an agent on MCP is warned: it can look first, a saved script cannot
         if std::env::var_os("HAND_MCP").is_some() {
             println!("WARNING this app's controls cannot be read, so a password box would not be noticed. Look with `shot`; if the text is going into one, stop and ask the user to type it.");
@@ -2194,7 +2196,18 @@ fn focused_field(s: &X, w: u32) -> R<Option<(A11y, a11y::Node, String)>> {
         found = Some(n);
         break;
     }
+    if let Some(m) = menu.filter(|&m| !found.as_ref().is_some_and(|n| stands_in(s, m, n))) { return Err(menu_open(w, m)) }
     Ok(found.and_then(|n| quietly(|| ax.field_text(n.obj)).map(|before| (ax, n, before))))
+}
+
+/// Whether a field stands in a menu itself, as a box to search in does.
+fn stands_in(s: &X, menu: u32, n: &a11y::Node) -> bool {
+    s.geometry(menu).is_ok_and(|m| n.rect.2 <= m.w && n.rect.3 <= m.h && m.has(n.rect.0 + n.rect.2 / 2, n.rect.1 + n.rect.3 / 2))
+}
+fn menu_open(w: u32, menu: u32) -> Fail {
+    Fail::new("MENU_OPEN", "a menu is open and has the keyboard, so letters would choose something in it and not go into a field; nothing was typed")
+        .next(format!("to write in a field: `key --id {w} --keys escape` closes the menu, then the same again"))
+        .next(format!("to choose in the menu: `tree --id {menu} --compact`, then `click --id {w} --match NAME`"))
 }
 
 /// Letters that go to a button press it as soon as there is a space or the end of a line among them. It has the cursor when a window in the page

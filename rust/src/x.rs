@@ -409,6 +409,12 @@ impl X {
         let pid = self.pid(w);
         self.is_popup(w) || self.popups().into_iter().any(|p| { let of = self.pid(p); (of == 0 && self.is_menu(p) || of != 0 && of == pid) && !self.is_notification(p) && !self.is_tooltip(p) })
     }
+    /// A menu of this window's program that is open and has the keyboard. The list under a field one writes in is none: that field goes on hearing the letters.
+    pub fn open_menu(&self, w: Window) -> Option<Window> {
+        if self.is_popup(w) || !self.stays_seized() { return None }
+        let list = |p: Window| self.atom("_NET_WM_WINDOW_TYPE_COMBO").is_ok_and(|t| self.prop32(p, "_NET_WM_WINDOW_TYPE").contains(&t));
+        self.menus_of(w).into_iter().find(|&p| self.is_menu(p) && !list(p) && self.on_show(p))
+    }
     /// Before keys or clicks are sent to a window: does another program get them? When it cannot be told whose hold it is, the window's
     /// own is assumed, as before.
     pub fn unseized(&self, w: Window) -> R<()> {

@@ -54,7 +54,6 @@ Ideas:
 - [ ] `hand demo`: its step "Open the demo shop" is marked as not done, though it was.
 - [ ] Recorder on a busy computer: the file manager did not say in time what was double-clicked, and the name was read off the picture ("words.tx!",
       marked weak). Asking once more after the click would have helped (`tests/record2.sh`, once in four runs, with the whole suite beside it).
-- [ ] `type` with a menu open sends the letters into the menu, and only says "not verified" (Mousepad, seen by the audit). It should stop before.
 - [ ] `page ADDRESS` in Firefox: it has no tabs out of sight, so it is refused there (`NO_HIDDEN_TAB`). Low priority (the user, 26 Dec 2026).
 - [ ] The recorder at double size (as on the person's screen): it looks at 340 by 140 dots round a click, which hold half as many words
       there, so "Water plants" is kept as "Water" (marked weak, with the point as a way out). `record.sh` and `record3.sh` fail in
@@ -80,6 +79,10 @@ Decided against:
 - The busy check for a page in Firefox: it would open a remote session for each key, which sites can notice.
 - Hearing apps that draw their own messages: the error of `wait --notification` says to look with `windows` and `shot`. Sandboxed apps
   are heard: a message through the desktop portal was tried on 25 Dec 2026.
+
+Done in 0.32.1:
+- [x] `type` and `edit` with a menu open are refused (`MENU_OPEN`, `X::open_menu`): the letters chose something in the menu. A box to search in that stands in the menu itself is still written in, by its
+      place (`open_menu.sh`, GTK 3 and 4; an app that tells no controls is refused as well).
 
 Done in 0.32.0:
 - [x] A press lands somewhere on a thing (`follow::spot_in`): spread like a hand's, up to a third of its size from the middle, on nothing else that lies in it. It holds for every way of naming one: controls, `--seen`,

@@ -26,3 +26,4 @@ unseen.rs: unseen
 demo.rs: demo
 term.rs: panes more long
 mcp.rs: more ported stop task
+menu3.py menu4.py: open_menu
