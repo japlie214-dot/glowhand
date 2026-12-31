@@ -36,6 +36,17 @@ if own_browser; then
   sleep 5; now=$($D tree --id "$W" --match Name --compact | grep -oE '="[^"]*"' | head -1)
   ok "web: no space and nothing after it was sent" '[ "$now" = "=\"gardens\"" ] || { echo "it holds $now"; false; }'
   again web; $D close --id "$W" >/dev/null 2>&1
+  # a window that opens, and hangs the page, just when the space after a word is on its way: each time a little later
+  cat > opens.html <<'E3'
+<!doctype html><meta charset=utf-8><title>opens web 0</title><body style="font:20px sans-serif;margin:30px"><label>Name <input id=n size=40></label>
+<dialog id=d><button id=y onclick="pressed++;d.close()">Subscribe</button> <button onclick="d.close()">No</button></dialog><script>
+let pressed=0,late=+location.hash.slice(1),opened=0;n.oninput=()=>{if(n.value=='sage'&&!opened){opened=1;setTimeout(()=>{d.showModal();const t=Date.now();while(Date.now()-t<600);setTimeout(()=>document.title='opens web '+pressed+' done',900)},late)}}</script>
+E3
+  hit=0; tries=0; for late in ${LATES:-0 5 10 15 20 25 30 35 40 50 60 70}; do
+    $D browser "file://$PWD/opens.html?$late#$late" >/dev/null 2>&1; W=$($D find --title "opens web 0" --timeout 45); $D click --id "$W" --match Name >/dev/null
+    $D type --id "$W" --text "sage in small pots" >/dev/null 2>&1; t=$($D find --title " done" --timeout 8 >/dev/null && $D windows | grep -oE "opens web [0-9]+ done" | head -1)
+    tries=$((tries+1)); [ "$t" = "opens web 0 done" ] || { hit=$((hit+1)); echo "$late ms: ${t:-never opened}"; }; $D key --id "$W" --keys ctrl+w >/dev/null 2>&1; sleep 0.3; done
+  ok "a window that opens while the space is on its way: its button is not pressed" '[ $hit = 0 ] || { echo "$hit of $tries"; false; }'
 else echo "SKIP  the web page (no Chromium-based browser is installed)"; fi
 $D end >/dev/null
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

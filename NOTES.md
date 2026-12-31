@@ -48,8 +48,6 @@ Last checks for 0.18.0: 45 unit tests and 244 suite checks passed (ten parts sid
 ## To do
 
 Ideas:
-- [ ] A window that opens over a page, and hangs it, between the last letter that arrived and the space after it (a few hundredths of a second) still gets that
-      space: once in four runs of the suite on a busy computer. Writing the space into the field itself, not as a key, would close that.
 - [ ] `hand draw`: a point given as x,y does not notice a page that is rolled with the keys; and it was not tried with several monitors.
 - [ ] Stay with the person (after that, in the pane): after a first draft the agent stays, and hears at the hand-back what they did in the windows of the job.
 - [ ] `hand demo`: its step "Open the demo shop" is marked as not done, though it was.
@@ -97,6 +95,8 @@ Done in 0.31.0:
 - [x] Words are typed, never pasted (`tests/keys.sh` counts both): `type` took 900 characters and no indented lines, `fill` 200, and only `paste` took a file, so agents pasted. Now `type` takes any length and `--file`,
       and `paste` types what is no table and has at most 10,000 characters (`--keys ctrl+v` pastes all the same). In a page in the background each letter is a key as well. Still pasted, and said so: several
       lines into something that is not known to take them, such as a terminal, where a line break would send.
+- [x] A space is held down until it stands in the field (150 ms at most). A button takes a space when it is let go; one that has opened under it meanwhile gets no release, and stays unpressed.
+      A GTK button takes it when it goes down already: there the check of the window before each letter has to do.
 - [x] A message written while Right Hand works is begun with right after the answer before it. The pane said "Ready" then, and had no Stop, until the first word came.
 
 Done in 0.30.0:

@@ -2035,7 +2035,17 @@ fn type_into(s: &X, w: u32, ax: &A11y, n: &a11y::Node, text: &str) -> R<(usize, 
         Err(match way { Some(d) => left(done, &o, secret).found(d), None => left(done, &o, secret) })
     };
     check(0)?;
-    let count = s.type_text(w, text, &|i| check(i + 1))?;
+    // a field that takes no spaces is not waited for each time
+    let missed = std::cell::Cell::new(0);
+    let landed = |waited: u128| -> Option<bool> {
+        if !echoes.get() || missed.get() > 1 || moved_to.borrow().is_some() || turn::theirs() { return None }
+        let stood = stood.borrow();
+        let now = quietly(|| ax.before_caret(n, 40));
+        let there = now.is_some() && now != Some(stood.clone()?);
+        if !there && waited >= X::HELD { missed.set(missed.get() + 1) }
+        Some(there)
+    };
+    let count = s.type_seen(w, text, &|i| check(i + 1), &landed)?;
     // a jump at the last characters is seen as well
     next.set(std::time::Instant::now());
     check(total)?;

@@ -579,22 +579,24 @@ impl X {
         Ok(())
     }
     /// `typed` is called after each character with its place in the text, and may hold the next one back, or end it.
-    pub fn type_text(&self, w: Window, text: &str, typed: &dyn Fn(usize) -> R<()>) -> R<usize> {
+    pub fn type_text(&self, w: Window, text: &str, typed: &dyn Fn(usize) -> R<()>) -> R<usize> { self.type_seen(w, text, typed, &|_| None) }
+    /// `landed`: whether the space that is down now stands in the field, asked with the milliseconds since it was pressed; nothing when that cannot be known.
+    pub fn type_seen(&self, w: Window, text: &str, typed: &dyn Fn(usize) -> R<()>, landed: &dyn Fn(u128) -> Option<bool>) -> R<usize> {
         self.check_keyboard()?;
         let caps = self.caps_off()?;
         if caps { held::set(Held::CapsOff, true); }
-        let r = self.type_chars(w, text, typed);
+        let r = self.type_chars(w, text, typed, landed);
         if caps { self.tap_caps()?; held::set(Held::CapsOff, false); }
         r
     }
     /// Characters not on the layout each get their own free keycode for the whole text: a key that changes
     /// meaning while its events are still queued is how toolkits end up typing the wrong character.
-    fn type_chars(&self, w: Window, text: &str, typed: &dyn Fn(usize) -> R<()>) -> R<usize> {
+    fn type_chars(&self, w: Window, text: &str, typed: &dyn Fn(usize) -> R<()>, landed: &dyn Fn(u128) -> Option<bool>) -> R<usize> {
         let (map, group) = (self.keymap()?, self.group()?);
         let spares: Vec<u8> = map.2.chunks(map.1 as usize).enumerate().rev()
             .filter(|(_, k)| k.iter().all(|&s| s == 0)).map(|(i, _)| map.0 + i as u8).collect();
         let mut used = std::collections::HashMap::new();
-        let r = self.type_each(w, text, &map, group, &spares, &mut used, typed);
+        let r = self.type_each(w, text, &map, group, &spares, &mut used, typed, landed);
         let back = self.restore_spares(&mut used);
         r.and_then(|n| back.map(|_| n))
     }
@@ -609,7 +611,7 @@ impl X {
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
-    fn type_each(&self, w: Window, text: &str, map: &(u8, u8, Vec<u32>), group: u8, spares: &[u8], used: &mut std::collections::HashMap<u32, u8>, typed: &dyn Fn(usize) -> R<()>) -> R<usize> {
+    fn type_each(&self, w: Window, text: &str, map: &(u8, u8, Vec<u32>), group: u8, spares: &[u8], used: &mut std::collections::HashMap<u32, u8>, typed: &dyn Fn(usize) -> R<()>, landed: &dyn Fn(u128) -> Option<bool>) -> R<usize> {
         let shift = Self::lookup(map, 0xffe1, group).map(|k| k.0).unwrap_or(50);
         let total = text.chars().count();
         let pace = crate::follow::letter_ms(total);
@@ -650,13 +652,39 @@ impl X {
             // a line break with shift is one everywhere, and sends nothing
             let shifted = shifted || ch == '\n';
             if shifted { self.fake(KEY_PRESS_EVENT, shift, 0, 0)?; }
-            self.fake(KEY_PRESS_EVENT, code, 0, 0)?; self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
+            self.fake(KEY_PRESS_EVENT, code, 0, 0)?;
+            let down = Instant::now();
+            if ch == ' ' { self.let_go_seen(code, landed)?; } else { self.fake(KEY_RELEASE_EVENT, code, 0, 0)?; }
             if shifted { self.fake(KEY_RELEASE_EVENT, shift, 0, 0)?; }
-            sleep(pace);
+            sleep(pace.saturating_sub(down.elapsed().as_millis() as u64));
             typed(n)?;
         }
         Ok(total)
     }
+
+    /// A button is pressed by the space that is let go over it, in a page as in most apps, and a window can open under a space that is on its way. So the key stays
+    /// down until the space stands in the field. If it does not, the key comes up where no app hears it, and a button that took it stays unpressed.
+    fn let_go_seen(&self, code: u8, landed: &dyn Fn(u128) -> Option<bool>) -> R<()> {
+        let down = Instant::now();
+        loop {
+            let waited = down.elapsed().as_millis();
+            if landed(waited).unwrap_or(true) { return self.fake(KEY_RELEASE_EVENT, code, 0, 0) }
+            if waited >= Self::HELD { break }
+            sleep(4);
+        }
+        let doing = "letting go of a key";
+        let had = x(x(self.c.get_input_focus(), doing)?.reply(), doing)?;
+        let aside = x(self.c.generate_id(), doing)?;
+        x(self.c.create_window(0, aside, self.root, -9, -9, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new().override_redirect(1)), doing)?;
+        x(self.c.map_window(aside), doing)?;
+        x(self.c.set_input_focus(InputFocus::POINTER_ROOT, aside, x11rb::CURRENT_TIME), doing)?;
+        let r = self.fake(KEY_RELEASE_EVENT, code, 0, 0);
+        x(self.c.set_input_focus(had.revert_to, had.focus, x11rb::CURRENT_TIME), doing)?;
+        x(self.c.destroy_window(aside), doing)?; x(self.c.flush(), doing)?;
+        r
+    }
+    /// So long, in milliseconds, a space is held at most: a key that is down longer begins to repeat.
+    pub const HELD: u128 = 150;
 
     // ----- clipboard -----
     fn helper_window(&self) -> R<Window> {
