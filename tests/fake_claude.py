@@ -24,7 +24,7 @@ def turn(t):
     # words, and pictures with them
     if isinstance(t, list): t = "\n".join(c["text"] for c in t if c["type"] == "text")
     if t.startswith("(My screen"): t = t.split("\n", 1)[1]
-    if t == "/compact": time.sleep(float(os.environ.get("FAKE_SLOW") or 0.5)); size = 9000; out(type="system", subtype="compact_boundary", compact_metadata={"post_tokens": 9000})
+    if t == "/compact": time.sleep(float(os.environ.get("FAKE_SLOW") or 0.5)); size = 9000; log.write("SHORTER\n"); out(type="system", subtype="compact_boundary", compact_metadata={"post_tokens": 9000})
     elif "long" in t: size = 150000; words("That was a lot to read.")
     elif "delete" in t:
         r = ask("Bash", {"command": "rm old.txt", "description": "Delete old.txt"}); words("Deleted." if r and r["behavior"] == "allow" else "Then I leave it.")

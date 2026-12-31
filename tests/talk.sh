@@ -89,13 +89,19 @@ ok "how full it is can be read"                  'says "150k of 400k"'
 $D click --id "$W" --match Compact >/dev/null
 ok "a button makes it shorter"                   'says "The conversation was made shorter" && says "9k of 400k" && says Ready && grep -q "\"/compact\"" "$log"'
 # a new conversation while the old one is being made shorter
-kill $side; sleep 0.5; export FAKE_SLOW=5; side=$(kick | grep -oE "process [0-9]+" | cut -d" " -f2); W=$($D find --title "Right Hand" --timeout 10); say "a long read"; says "150k of 400k" >/dev/null; says Ready >/dev/null
+kill $side; sleep 0.5; export FAKE_SLOW=8; side=$(kick | grep -oE "process [0-9]+" | cut -d" " -f2); W=$($D find --title "Right Hand" --timeout 10); say "a long read"; says "150k of 400k" >/dev/null; says Ready >/dev/null
 old=$(grep -o '"session": "[^"]*"' "$conf"); $D click --id "$W" --match Compact >/dev/null; sleep 1; menu "New conversation"; sleep 0.3; say "What is on my list?"
 ok "a new conversation begins at once while the old one is made shorter"  'T=10 until_ "rows | grep -q \"bread & butter\"" && says "A new conversation"'
-sleep 4.5
+sleep 7.5
 ok "and nothing of the old one comes into it"    'new=$(grep -o "\"session\": \"[^\"]*\"" "$conf"); [ -n "$new" ] && [ "$new" != "$old" ] && ! rows | grep -q "made shorter" || { echo "$old $new"; rows; false; }'
-say "a long read"; says "150k of 400k" >/dev/null; says Ready >/dev/null; $D click --id "$W" --match Compact >/dev/null; sleep 0.6; say "What did we buy?"
-ok "what is written meanwhile waits for it"      '[ -z "$(heard "What did we buy")" ] && T=40 until_ "[ -n \"\$(heard \"What did we buy\")\" ]"'
+# once without and once with a picture of the screen, which takes a moment to be made
+for with in 0 1; do
+  $D click --id "$W" --match "Show my screen" >/dev/null; [ "$(grep -o '"screen": [a-z]*' "$conf")" = "\"screen\": $([ $with = 1 ] && echo true || echo false)" ] || $D click --id "$W" --match "Show my screen" >/dev/null
+  say "a long read"; says "150k of 400k" >/dev/null; says Ready >/dev/null; n=$(wc -l < "$log"); $D click --id "$W" --match Compact >/dev/null; sleep 0.4; say "What did we buy, $with?"; typed=$(tail -n +$((n+1)) "$log" | grep -c ^SHORTER)
+  T=60 until_ "[ -n \"\$(heard \"What did we buy, $with\")\" ]"; tail -n +$((n+1)) "$log" | grep -oE "^SHORTER|What did we buy, $with" | tr '\n' ' ' > order
+  ok "what is written meanwhile waits for it$([ $with = 1 ] && echo ", also with a picture")"  '[ $typed = 0 ] && [ "$(cat order)" = "SHORTER What did we buy, $with " ] && [[ "$(heard "What did we buy, $with")" == $with* ]] || { echo "ended before it was typed: $typed; order: $(cat order)"; false; }'
+  says Ready >/dev/null; sleep 0.5
+done
 # after a restart
 session=$(grep -o '"session": "[^"]*"' "$conf" | cut -d'"' -f4); kill $side; sleep 0.5; rec=$HOME/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$HOME"); mkdir -p "$rec"
 /usr/bin/python3 - "$rec/$session.jsonl" <<'P'
