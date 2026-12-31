@@ -20,7 +20,7 @@ for v in 3 4; do
   { $D edit --id "$W" --words "On Monday we" --text "On Tuesday we"; $D edit --id "$W" --words Monday --nth 1 --text Sunday; $D edit --id "$W" --after "Bees" --text " and wax"
     $D edit --id "$W" --words ", on Friday we rest" --text ""; $D edit --id "$W" --before "see you" --text "we "; } > out 2>&1
   want=$'Dear Rosa,\nwe see you on Sunday at ten.\nOn Tuesday we meet.\nBees and wax'
-  ok "gtk$v: in a text of several lines, put in and taken out too" '[ "$(now text)" = "$want" ] || { cat out kit.json; false; }'
+  ok "gtk$v: in a text of several lines, put in and taken out too" '[ "$(now text)" = "$want" ] && grep -q "on Friday we rest. taken out" out && grep -q "and wax. put in" out || { cat out kit.json; false; }'
   out=$($D select --id "$W" --words "Sunday at" 2>&1; $D key --id "$W" --keys ctrl+c 2>&1)
   ok "gtk$v: words are marked by themselves, to be copied"         '[ "$(timeout 3 xclip -selection clipboard -o)" = "Sunday at" ] || { echo "$out"; false; }'
   out=$($D select --id "$W" --from "Rosa" --till "Tuesday" 2>&1; $D key --id "$W" --keys ctrl+c 2>&1); want=$'Rosa,\nwe see you on Sunday at ten.\nOn Tuesday'

@@ -85,6 +85,7 @@ Done in 0.32.1:
       place (`open_menu.sh`, GTK 3 and 4; an app that tells no controls is refused as well).
 - [x] Right Hand asks only before something is changed: a line for the shell that does nothing but look goes through (`only_looks` in `righthand.py`). It names what is known to look; all else is asked
       about, so a new option asks until it is put on the list. `looks.py` has the lines that must not get through; 35,000 more, made by chance, were run in bash with stand-ins, and none did more than look.
+- [x] What `edit` and `fill` say of a change is in words: `"Dear" taken out`, `" and wax" put in` (it was `-"Dear"`).
 
 Done in 0.32.0:
 - [x] A press lands somewhere on a thing (`follow::spot_in`): spread like a hand's, up to a third of its size from the middle, on nothing else that lies in it. It holds for every way of naming one: controls, `--seen`,

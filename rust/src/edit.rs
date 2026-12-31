@@ -388,7 +388,7 @@ pub fn edit(s: &X, w: u32, a: &Args) -> R<()> {
 }
 /// The changes in words.
 pub fn said(text: &str, all: &[Change]) -> String {
-    let list: Vec<String> = all.iter().map(|c| { let old = brief::text(&cut(text, c.at, c.gone), 40, None); match (c.gone, c.new.is_empty()) { (0, _) => format!("+{:?}", brief::text(&c.new, 40, None)), (_, true) => format!("-{old:?}"), _ => format!("{old:?} -> {:?}", brief::text(&c.new, 40, None)) } }).collect();
+    let list: Vec<String> = all.iter().map(|c| { let old = brief::text(&cut(text, c.at, c.gone), 40, None); match (c.gone, c.new.is_empty()) { (0, _) => format!("{:?} put in", brief::text(&c.new, 40, None)), (_, true) => format!("{old:?} taken out"), _ => format!("{old:?} -> {:?}", brief::text(&c.new, 40, None)) } }).collect();
     brief::list(&list, 6, ", ")
 }
 
