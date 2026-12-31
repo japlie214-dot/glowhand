@@ -1,0 +1,26 @@
+# Which parts of the suite try which source, for `tests/virtual.sh --changed`. What is not named here is used by everything: a change in it runs the whole suite.
+righthand.py righthand.rs fake_claude.py: righthand pane talk unsent
+ask.rs: ask form pane
+turn.rs: turns theirs theirs_web place whose
+place.rs: place turns theirs
+noticed.rs: noticed whose slowlist cutshort
+said.rs: said theirs
+film.rs: film filmed ready
+draw.rs: drawn
+diary.rs: diary
+sign.rs farewell.rs: signs ownsigns film
+vault.rs: vault guarded
+sound.rs: sound
+record.rs draft.rs: record record2 record3 record4 runs
+tasks.rs task_window.py: task runs righthand
+timer.rs: timer
+notices.rs: notices
+look.rs spot.rs spots.rs ocr.rs: look blind jump
+page.rs visit.rs: page address firefox
+sheets.rs: tables
+menu.rs: menus
+follow.rs: follow framed
+unseen.rs: unseen
+demo.rs: demo
+term.rs: panes more long
+mcp.rs: more ported stop task

@@ -1,19 +1,37 @@
 #!/bin/bash
 # Run the tests (or any command) on a private, invisible X screen with its own D-Bus, window manager and
 # accessibility bus. Your own screen, pointer and clipboard are not touched.
-# usage: tests/virtual.sh [command...]     default: the whole suite, its parts side by side
+# usage: tests/virtual.sh [command...]           default: the whole suite, its parts side by side
+#        tests/virtual.sh --changed [COMMIT]     only the parts that try what differs from COMMIT (default: the last one); the whole suite is for a release
 # Needs: xvfb dbus-x11 xfwm4 xfce4-panel at-spi2-core
 here=$(dirname "$(readlink -f "$0")")
-if [ $# = 0 ]; then   # every part of the suite, each on its own screen, at the same time
+if [ $# = 0 ] || [ "$1" = --changed ]; then   # every part of the suite, each on its own screen, at the same time
+  parts="real guarded stop ask form jump seized signs film theirs theirs_web turns place said noticed whose demo lateguest slowlist diary ready filmed ownsigns drawn vault shifty pushy sound more run forms record3 record blind terrain lazy choices follow framed framed4 task runs ported busy record2 record4 look firefox unseen slow notices page lists padded address long away tables hidden timer double hangs menus righthand pane panes talk unsent cutshort"
+  if [ $# != 0 ]; then
+    some= whole=; cd "$here/.." || exit 1
+    for f in $(git diff --name-only "${2:-HEAD}" --; git ls-files -o --exclude-standard); do
+      case $f in
+        *.md|skills/*/bin/*|rust/Cargo.*|.claude-plugin/*|tests/parts) continue;;
+        tests/*.sh) n=$(basename "$f" .sh); [[ " $parts " == *" $n "* ]] || { [ "$n" = virtual ] || whole="$whole $f"; n=; };;
+        rust/src/*|tests/*.py) n=$(sed -n '/^#/d; s/: / : /p' "$here/parts" | awk -v f="$(basename "$f")" '{h=0; for(i=1;$i!=":";i++) if($i==f) h=1; if(h) {for(i++;i<=NF;i++) printf "%s ", $i}}'); [ -n "$n" ] || whole="$whole $f";;
+        *) n=; whole="$whole $f";;
+      esac; some="$some $n"
+    done
+    if [ -n "$whole" ]; then echo "The whole suite, as everything uses:$whole"
+    else parts=$(printf '%s\n' $some | sort -u); [ -n "$parts" ] || { echo "Nothing differs that a test looks at."; exit 0; }; echo "Only what tries the changes:" $parts; fi
+  fi
   out=$(mktemp -d)
   # a few at a time, the longest first: with all at once the pretend person's clicks come too late and tests fail for no fault.
   # The varied part gets a screen of a size picked at random as well
   size=$(shuf -n1 -e 1024x768 1280x800 1366x768 1600x900 1920x1080 2560x1440 2880x1800); some=$(($(nproc) * 2 / 3)); [ $some -ge 2 ] || some=2
-  printf '%s\n' real guarded stop ask form jump seized signs film theirs theirs_web turns place said noticed whose demo lateguest slowlist diary ready filmed ownsigns drawn vault shifty pushy sound more run forms record3 record blind terrain lazy choices follow framed framed4 task runs ported busy record2 record4 look firefox unseen slow notices page lists padded address long away tables hidden timer double hangs menus righthand pane panes talk unsent cutshort |
+  printf '%s\n' $parts |
     xargs -P "${HAND_JOBS:-$some}" -I{} bash -c 'd=${HAND_SCREEN:-2880x1800}; [ {} = terrain ] && d='"$size"'; s=$SECONDS; HAND_SCREEN=$d timeout -k 15 "${HAND_LIMIT:-600}" "$0" "$1/{}.sh" > "$2/{}"; [ -z "$HAND_TIMES" ] || echo "{} $((SECONDS-s)) s" >&2' "$0" "$here" "$out"
   # a part that did not get to its end counts as failed. One that hangs is stopped after ten minutes (HAND_LIMIT, in seconds);
   # the longest takes about two
   for f in "$out"/*; do grep -q 'passed, .* failed' "$f" || printf 'FAIL  the part "%s" did not run to its end\n0 passed, 1 failed\n' "$(basename "$f")" >> "$f"; done
+  # one that failed beside the others is tried again by itself. It counts as failed all the same: whoever reads this decides
+  bad=$(grep -l '^FAIL' "$out"/*); if [ -n "$bad" ] && [ "$(wc -w <<< "$bad")" -le 6 ]; then
+    for f in $bad; do n=$(basename "$f"); again=$(timeout -k 15 "${HAND_LIMIT:-600}" "$0" "$here/$n.sh" | grep -a 'passed, .* failed' | tail -1); echo "AGAIN $n, by itself: ${again:-did not run to its end}"; done; fi
   grep -ahE '^(PASS|FAIL|SKIP)|ERROR' "$out"/*
   # what a failing part said besides, which tells why
   for f in $(grep -l '^FAIL' "$out"/*); do echo "--- $(basename "$f") said:"; grep -avE '^(PASS|SKIP)' "$f" | head -40; done
