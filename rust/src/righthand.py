@@ -1,6 +1,6 @@
 """Right Hand: the person's assistant in the notification area. An icon that shows its state, and a small pane to talk in. The agent is Claude Code, which runs in the
 background and goes on when the pane is closed; its hands are glowhand's."""
-import base64, collections, concurrent.futures, functools, html, json, math, os, re, signal, subprocess, sys, threading, time, uuid
+import base64, collections, concurrent.futures, functools, html, json, math, os, re, shlex, signal, subprocess, sys, threading, time, uuid
 hand = sys.argv[1]
 try:
     import gi
@@ -38,6 +38,7 @@ TOOLS = "Bash,Read,Edit,Write,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,TaskS
 HOW = """You are the agent behind Right Hand, a small pane on the person's desktop, and nothing else: no coding session, no repository. Your hands are the tool `hand` (glowhand).
 - With a message may come a picture of the person's screen at the moment they sent it, without your pane. "This", "here" and "it" are often what is on it. It is made smaller and grows old: before you click, look with `hand`.
 - Lines that begin with > are words of this conversation that the person answers.
+- Where the person wants to be asked, each call that changes something asks them, and one that only looks (`hand windows`, `tree`, `text`, `look`, `shot`, `find`, `wait`, `page`, with nothing else in it) does not. So look first, by itself, and then do the whole step in one call.
 - Your pane goes away by itself while you are in control of their screen, and comes back when you let go. Leave it alone, and say nothing about it.
 - After THEIR_TURN glowhand tells what the person did meanwhile. That is what they want now: go on from there, and never call it a mistake or ask who did it."""
 COLOURS = {"rests": (0.62, 0.66, 0.72), "works": (0.23, 0.62, 1.0), "waits": (1.0, 0.70, 0.20), "done": (0.25, 0.78, 0.45), "failed": (1.0, 0.42, 0.42)}
@@ -147,6 +148,56 @@ def made(p):
 
 
 def short(t, n): t = " ".join(str(t).split()); return t if len(t) <= n else t[:n - 1] + "…"
+
+
+# Commands of `hand` that only look, with the options that keep them so: those with a value, and those that stand alone. Whatever is not named here is asked about.
+LOOKS = {"windows": ("", ""), "find": ("app title timeout not", "dialog"), "tree": ("id title match max", "full compact changes"), "text": ("id title region match lang max", ""),
+         "look": ("id title match max", "marks plain changes full"), "shot": ("id title region max-width without", "pointer"), "wait": ("id title text gone timeout notification app", "closed"),
+         "shortcuts": ("id title match max", ""), "apps": ("match", ""), "panes": ("pane lines timeout", "new"), "page": ("tab port max match", "full numbered changes"), "end": ("", "")}
+# What only passes on or shortens what it is given: the words that may follow, and none of them is a file.
+PASSES = {"grep": r"-[ivcnEFowx]+|-[ABCm]\d+", "head": r"-n|-?\d+|-n\d+", "tail": r"-n|-?\d+|-n\d+", "wc": r"-[lwc]+", "sort": r"-[nrufV]+", "uniq": r"-[cdu]+", "cut": r"-[cf][\d,-]+|-d.", "sleep": r"\d+(\.\d+)?", "true": r"(?!)"}
+
+def only_looks(line):
+    """Whether a line for the shell does nothing but look at the screen. A shell can do anything, so what is not understood for certain is not: then the person is asked, as before."""
+    if len(line) > 4000 or re.search(r"[`#{}\\\0\r]", line): return False
+    known = set()
+    # the id of a window, kept in a name for the commands after it: only at the front, where no quotes can be open
+    while m := re.match(r"""\s*([A-Z]\d?)="?\$\((hand find (?:[^()$"'<>|&;\n]|"[^"$]*"|'[^']*')*)\)"?[ \t]*(;|&&|\n)""", line):
+        if not only_looks(m[2]): return False
+        known.add(m[1]); line = line[m.end():]
+    if known: line = re.sub(r"\$(" + "|".join(known) + r")(?!\w)", "0", line)
+    if "$" in line: return False
+    s = shlex.shlex(line, posix=True, punctuation_chars="();<>|&\n"); s.whitespace, s.whitespace_split, s.commenters = " \t", True, ""
+    try: words = list(s)
+    except ValueError: return False
+    parts, now, piped, i = [], [], False, 0
+    while i < len(words):
+        w = words[i]
+        # what goes wrong is shown among the rest, or thrown away
+        if w == "2" and words[i + 1:i + 3] in ([">&", "1"], [">", "/dev/null"]) and now: i += 3; continue
+        if w and set(w) <= set("();<>|&\n"):
+            if w.strip("\n") not in ("", ";", "&&", "||", "|"): return False
+            parts.append((now, piped)); now, piped = [], w.strip("\n") == "|"
+        else: now.append(w)
+        i += 1
+    parts.append((now, piped))
+    return any(p for p, _ in parts) and all(not p or looks(p, piped) for p, piped in parts)
+
+def looks(p, piped):
+    if p[0] == "echo": return True
+    if p[0] in PASSES:
+        if not piped and p[0] not in ("sleep", "true"): return False
+        rest = [w for w in p[1:] if not re.fullmatch(PASSES[p[0]], w)]
+        # the one word that grep looks for
+        return len(rest) == (p[0] == "grep") and not any(w.startswith("-") for w in rest)
+    if p[0] != "hand" or len(p) < 2 or p[1] not in LOOKS: return False
+    (valued, alone), i = map(str.split, LOOKS[p[1]]), 2
+    while i < len(p):
+        k = p[i][2:] if p[i].startswith("--") else None
+        if k in alone: i += 1
+        elif k in valued and i + 1 < len(p) and not re.search(r"[*?\[]", p[i + 1]): i += 2
+        else: return False
+    return True
 
 
 def doing(tool, i):
@@ -980,6 +1031,8 @@ class App:
 
     def permission(self, request, r):
         tool, i = r.get("tool_name", ""), r.get("input") or {}
+        # looking changes nothing, and a question at each look teaches the person to say yes without reading
+        if tool == "mcp__hand__exec" and set(i) <= {"command", "description", "next", "timeout"} and isinstance(i.get("command"), str) and only_looks(i["command"]): return self.agent.answer(request, True, i)
         def answer(yes, value=None, why=""):
             self.wait.pop(request, None); self.agent.answer(request, yes, value, why); self.state("waits" if self.wait else "works", self.step)
         self.wait[request] = True

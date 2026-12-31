@@ -83,6 +83,8 @@ Decided against:
 Done in 0.32.1:
 - [x] `type` and `edit` with a menu open are refused (`MENU_OPEN`, `X::open_menu`): the letters chose something in the menu. A box to search in that stands in the menu itself is still written in, by its
       place (`open_menu.sh`, GTK 3 and 4; an app that tells no controls is refused as well).
+- [x] Right Hand asks only before something is changed: a line for the shell that does nothing but look goes through (`only_looks` in `righthand.py`). It names what is known to look; all else is asked
+      about, so a new option asks until it is put on the list. `looks.py` has the lines that must not get through; 35,000 more, made by chance, were run in bash with stand-ins, and none did more than look.
 
 Done in 0.32.0:
 - [x] A press lands somewhere on a thing (`follow::spot_in`): spread like a hand's, up to a third of its size from the middle, on nothing else that lies in it. It holds for every way of naming one: controls, `--seen`,
@@ -141,7 +143,6 @@ Done in 0.29.0:
 - [x] The pane of Right Hand opens where the person left it, as large as they made it. It lies over everything, so it was in the way of glowhand's own clicks: `on_target` lets it go
       behind (`let_behind`, and a mark for it, as GTK 3 does not hear of that), and it comes up again when it has something to say or its icon is pressed. The card at the end
       and the one of the job stand beside it. GTK's own check of markup refuses links, so an answer with a link was shown raw. An update restarts it when nobody is looking.
-- [ ] Right Hand asks for each step on the screen in "Ask me before it changes something" (four times for three lines in Mousepad), also when a step only looks.
 - [ ] Not tried: Right Hand with several monitors, and in a desktop whose panel does not show StatusNotifierItems (Xfce's does).
 
 Done in 0.28.0:

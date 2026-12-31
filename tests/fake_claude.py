@@ -31,6 +31,10 @@ def turn(t):
     elif "long" in t: size = 150000; words("That was a lot to read.")
     elif "delete" in t:
         r = ask("Bash", {"command": "rm old.txt", "description": "Delete old.txt"}); words("Deleted." if r and r["behavior"] == "allow" else "Then I leave it.")
+    elif "peek" in t:
+        r = ask("mcp__hand__exec", {"command": "hand windows; hand tree --id 5 | head -3", "description": "Looking at the screen"}); words("I looked." if r and r["behavior"] == "allow" else "I may not look.")
+    elif "press" in t:
+        r = ask("mcp__hand__exec", {"command": "hand windows; hand click --id 5 --match Save", "description": "Pressing Save"}); words("Pressed." if r and r["behavior"] == "allow" else "Then I do not press.")
     elif "which" in t:
         r = ask("AskUserQuestion", {"questions": [{"question": "Which Budi?", "options": [{"label": "Budi Santoso", "description": "from work"}, {"label": "Budi Hartono", "description": "from the club"}]}]}); words("You said " + json.dumps(r["updatedInput"]["answers"]) if r else "")
     elif "table" in t: words("| Bird | Weight |\n|---|---|\n| House sparrow | about 30 g |\n\nThis is *simple*. See https://example.org/a_b?x=1&y=2.")

@@ -92,7 +92,7 @@ change a number or write to it on the card while it works.
 `hand righthand` opens it, and from then on it is there when the computer starts, as an icon only (its menu switches that off, and your choice stays).
 
 - **The icon** shows by its shape and colour whether it rests, works, waits for you, is done or got stuck. A click opens or closes a small pane to talk in.
-- **It asks before it changes something.** Only your own mouse can answer: a click that comes from a program, this one included, does nothing. The menu has two
+- **It asks before it changes something.** Looking changes nothing, so for that it does not ask. Only your own mouse can answer: a click that comes from a program, this one included, does nothing. The menu has two
   freer ways, which only your own mouse can choose too.
 - **Your turn** makes it stop where it is, and **Go on** has it look first at what you did. **Stop** ends the job; what you sent meanwhile and it had not read yet is back in the box. With the pane closed it works on.
 - **It sees what you see.** With each message goes a picture of your screen, without the pane, and passwords painted over ("Send my screen" switches that off). Ctrl+V or Alt+V adds a picture

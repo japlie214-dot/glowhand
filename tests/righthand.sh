@@ -41,6 +41,11 @@ they to "$(at "$W" Yes)" click
 ok "the person can"                              'says "Deleted." && says "You: Yes"'
 say "delete old.txt"; says "May I? Delete old.txt" >/dev/null; until_ '[ -n "$(at "$W" No)" ]'; they to "$(at "$W" No)" click
 ok "a no is a no"                                'says "Then I leave it."'
+say "peek at it"
+ok "one that only looks does not ask"            'says "I looked." && ! says "May I? Looking"'
+say "press it"
+ok "one that looks and presses does"             'says "May I? Pressing Save" && until_ "[ -n \"\$(at $W No)\" ]"'
+they to "$(at "$W" No)" click; says "Then I do not press." >/dev/null
 say "which Budi"; says "Which Budi?" >/dev/null; they to "$(at "$W" "Budi Hartono")" click
 ok "a question with answers to choose from"      'says "You said" && grep control_response "$log" | grep -q "Which Budi?.*Budi Hartono"'
 say "slow work"
