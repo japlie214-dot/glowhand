@@ -88,6 +88,9 @@ Done in 0.31.0:
 - [x] A turn in which nothing is heard for 90 s, and no tool runs, says so; one that does not answer Stop within 6 s is ended, and the next message goes on with the same conversation.
 - [x] A screen that could not be looked through for passwords in time went along with a message all the same, with a note that only the agent saw. Now the message goes without it, and the pane says so.
       `shot --without` refuses a window that is not there.
+- [x] Terminals in tmux (`term.rs`): `send` waits for the prompt of a shell that is still starting, and after Enter says what the command wrote and whether it is over. Whether a shell is at its
+      prompt is read from `/proc` (its process group is in front of the terminal), not guessed by time. How far a pane was read is kept as numbers, never its text. When tmux has dropped lines and
+      they repeat, some are shown twice rather than new ones not at all. A line that just fills the width runs into the next one, as tmux takes it for wrapped.
 
 Done in 0.30.0:
 - [x] The pane was slow with long answers: each few letters laid out all of it anew, at 98 % of a processor, and 7,000 letters that came in 7 s were shown after 35 s. `piece` gathers them now (20 %,

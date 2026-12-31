@@ -118,7 +118,9 @@ pub const HELP: &str = "glowhand: see and operate an Xfce/X11 desktop. Coordinat
                                        write what that app plays to a file (without --app: all that is heard), for a program
                                        that can hear; --timeout waits until it plays. Never the microphone
   panes   [--pane %N] [--lines N]      tmux panes, or what one shows
-  send    --pane %N (--text T | --keys K)     type into a tmux pane without taking the focus
+  panes   --pane %N --new [--timeout N]     only what it wrote since you last looked; --timeout waits until the command is over
+  send    --pane %N [--text T] [--keys K] [--timeout N]     type into a tmux pane without taking the focus; after enter it shows
+                                       what the command wrote, and whether it still runs
   page    [--tab N] [--full] [--max N]   read a Chromium page as Markdown through its DevTools port (--port 9222)
   page    ADDRESS [...]                the same of an address, out of sight: no tab opens, the person's screen stays as it is
   page ... --numbered                  with numbers before the lines, to point at one; or
@@ -171,7 +173,7 @@ A window may be given as --title TEXT instead of --id: part of its title, or its
 const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("begin", &["job"]), ("launch", &[]), ("end", &[]), ("windows", &[]), ("find", &["app", "title", "timeout", "dialog", "not"]), ("shortcuts", &["id", "title", "match", "max"]), ("hover", &["id", "title", "x", "y", "match", "role", "index", "nth", "timeout", "at", "seen", "pic"]),
     ("fill", &["id", "title", "field", "press"]), ("notes", &["id", "title", "app", "add", "forget"]), ("look", &["id", "title", "match", "max", "marks", "out", "plain", "name", "changes", "full"]), ("tree", &["id", "title", "match", "max", "full", "compact", "changes"]), ("press", &["id", "title", "match", "role", "action", "index", "nth", "timeout"]),
     ("wait", &["id", "title", "text", "gone", "timeout", "closed", "notification", "app"]), ("set", &["id", "title", "match", "role", "value", "index", "nth", "timeout"]),
-    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer", "without"]), ("film", &["out", "wide"]), ("draw", &["id", "title", "mark", "shape", "timeout", "wait", "clear"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines"]), ("send", &["pane", "text", "keys"]),
+    ("shot", &["id", "title", "out", "max-width", "region", "mark", "show", "pointer", "without"]), ("film", &["out", "wide"]), ("draw", &["id", "title", "mark", "shape", "timeout", "wait", "clear"]), ("text", &["id", "title", "region", "match", "lang", "max"]), ("apps", &["match"]), ("ask", &["text", "choice", "many", "timeout"]), ("sound", &["record", "app", "id", "title", "timeout", "out"]), ("panes", &["pane", "lines", "new", "timeout"]), ("send", &["pane", "text", "keys", "timeout"]),
     ("page", &["open", "port", "tab", "check", "max", "full", "numbered", "changes", "match", "timeout", "every", "into", "nth", "type", "keys"]), ("type", &["id", "title", "text", "direct", "match"]),
     ("paste", &["id", "title", "text", "file", "keys", "direct"]), ("key", &["id", "title", "keys", "hold", "ask"]),
     ("click", &["id", "title", "x", "y", "button", "double", "match", "role", "index", "direct", "mod", "triple", "nth", "timeout", "want", "hold", "until", "ocr", "at", "seen", "cell", "pic", "like", "beside", "near", "ask"]), ("drag", &["id", "title", "seen", "pic", "x", "y", "x2", "y2", "button", "at", "by"]),
@@ -180,7 +182,7 @@ const COMMANDS: &[(&str, &[&str])] = &[("doctor", &["json"]), ("demo", &[]), ("b
     ("maximize", &["id", "title"]), ("unmaximize", &["id", "title"]), ("fullscreen", &["id", "title", "off"]), ("minimize", &["id", "title"]), ("close", &["id", "title"]), ("workspace", &["to"])];
 
 /// Options that stand alone, without a value.
-const FLAGS: &[&str] = &["many", "wait", "clear", "double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check", "wide", "numbered"];
+const FLAGS: &[&str] = &["many", "new", "wait", "clear", "double", "compact", "changes", "sideways", "direct", "json", "triple", "show", "full", "off", "pointer", "closed", "marks", "plain", "dialog", "check", "wide", "numbered"];
 
 /// The line that was probably meant when words stand without an option: all of them as one text, under the option such words
 /// are for. Only a line that is accepted is given, so it is tried here first.
@@ -2697,7 +2699,7 @@ fn dispatch(a: &Args) -> R<()> {
                 else { sound::Whose::All };
             return sound::record(&whose, seconds as u64, if a.get("timeout").is_some() { a.num("timeout")?.clamp(1, 3600) as u64 } else { 0 }, a.get("out"));
         }
-        "panes" => return term::panes(a.get("pane"), if a.get("lines").is_some() { a.num("lines")? } else { 0 }),
+        "panes" => return term::panes(a.get("pane"), if a.get("lines").is_some() { a.num("lines")? } else { 0 }, a.get("new").is_some(), if a.get("timeout").is_some() { Some(a.num("timeout")?.clamp(1, 3600) as u64) } else { None }),
         "page" => {
             let port = if a.get("port").is_some() { u16::try_from(a.num("port")?).unwrap_or(0) } else { page::default_port() };
             let tab = if a.get("tab").is_some() { Some(a.num("tab")?.max(0) as usize) } else { None };
@@ -2731,7 +2733,7 @@ fn dispatch(a: &Args) -> R<()> {
         "send" => {
             let pane = a.need("pane")?;
             X::open()?; glow::acquire()?;
-            let r = term::send(pane, a.get("text"), a.get("keys"));
+            let r = term::send(pane, a.get("text"), a.get("keys"), if a.get("timeout").is_some() { Some(a.num("timeout")?.clamp(1, 3600) as u64) } else { None });
             let _ = glow::stamp("until", glow::LINGER);
             return r;
         }
