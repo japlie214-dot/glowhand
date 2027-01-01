@@ -6,7 +6,7 @@ A Claude Code skill that lets an agent see and operate an Xfce/X11 desktop. A bl
 shows when the agent is in control. One native program written in Rust; no Python or Rust needed to use it.
 
 ## Install
-    claude plugin marketplace add <your-github-user>/glowhand
+    claude plugin marketplace add japlie214-dot/glowhand
     claude plugin install glowhand@glowhand
 
 Then ask your agent: *Show me what you can do.* It fills in an order in a made-up shop on your own computer (`hand demo`), and you can take the mouse,
