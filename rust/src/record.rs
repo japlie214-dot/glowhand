@@ -24,7 +24,6 @@ const RED: (f64, f64, f64) = (0.78, 0.13, 0.13);
 const PRIVATE: &[&str] = &["keepass", "bitwarden", "1password", "seahorse", "pinentry", "polkit", "gcr-prompter", "kwallet", "authenticat", "lock screen", "password"];
 /// Parts of the desktop itself: what they lead to is recorded, not how.
 const DESKTOP: &[&str] = &["xfce4-panel", "xfdesktop", "xfce4-appfinder", "whiskermenu", "wrapper-2.0", "wrapper-1.0", "xfce4-notifyd", "plank", "rofi", "ulauncher", "tint2"];
-const SECRETS: &[&str] = &["password", "passphrase", "passcode", "pin", "otp", "cvv", "cvc", "secret", "token", "card number", "kata sandi", "sandi"];
 const PRESSABLE: &[&str] = &["push button", "button", "toggle button", "check box", "radio button", "menu", "menu item", "check menu item", "radio menu item", "page tab", "combo box", "link", "list item", "tree item",
     "table cell", "icon", "slider", "spin button", "switch", "table column header", "column header", "split button", "scroll bar", "text", "entry", "password text", "terminal", "tab", "option", "label"];
 
@@ -729,8 +728,7 @@ impl Watcher {
         let focus = self.focused(&w, count);
         if sym == 0x20 && focus.as_ref().is_some_and(|f| f.role.contains("button") || f.role.contains("check")) { return keep(self, "space".into()) }
         let mut step = focus.filter(|f| draft::textual(&f.role)).unwrap_or_default();
-        let label = step.name.to_lowercase();
-        let secret = step.role == "password text" || label.split(|c: char| !c.is_alphanumeric()).any(|v| SECRETS.contains(&v)) || SECRETS.iter().any(|v| v.contains(' ') && label.contains(v));
+        let secret = step.role == "password text" || crate::fill::names_secret(&step.name);
         step.kind = if secret { "secret" } else { "type" }.into();
         if secret { step.name.clear(); step.role.clear(); step.words.clear(); }
         step.win = w.id;

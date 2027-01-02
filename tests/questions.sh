@@ -30,7 +30,9 @@ out=$($D ask --text "One?" --choice a --choice b --text "Two?" 2>&1); code=$?;  
 out=$($D ask $(for i in 1 2 3 4 5 6 7; do echo "--text Q$i --choice a --choice b"; done) 2>&1); code=$?; ok "nor seven" 'none && says TOO_MANY_QUESTIONS'
 out=$($D ask --text "Type your bank password and card number" --write 2>&1); code=$?;    ok "a password is not asked for"       'none_shown && says SECRET_ASKED "Nothing was asked"'
 out=$($D ask --text "Who?" --write --text "And your PIN?" --write 2>&1); code=$?;         ok "nor as one of several"             'none_shown && says SECRET_ASKED'
+out=$($D ask --text "Enter the code we sent you by SMS" --write 2>&1); code=$?;         ok "nor the code of a message"         'none_shown && says SECRET_ASKED'
 out=$($D ask --text "Who?" --write --many 2>&1); code=$?;                                 ok "no boxes to tick without answers"  'none && says MISSING_OPTION'
+asks $D ask --text "Which discount code do you want to use?" --write; xdotool key Escape; got; ok "a code for a discount is asked for" '! says SECRET_ASKED && says DECLINED'
 Q=; asks $D ask --text "Where is your password kept?" --choice "In the browser" --choice "In my head"; n=${#rows[@]}; row 2; got; ok "about one can be asked, without a field to write it in" '[ $n = 2 ] && says "ANSWER B"'
 out=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | $D mcp | head -1); ok "the tool itself says where questions go, for a guide read long ago" 'says "with \`hand ask\`"'
 $D end >/dev/null; echo "$pass passed, $fail failed"; [ $fail = 0 ]

@@ -378,19 +378,47 @@ pub fn hidden_box() -> Fail { Fail::new("PASSWORD_FIELD", "the field does not sh
 
 /// Whatever the app says a field is, its name may tell that it is not ours to write.
 pub fn refuse_secret(name: &str) -> R<()> {
+    if !names_secret(name) { return Ok(()) }
+    Err(Fail::new("PASSWORD_FIELD", "this tool does not write passwords, card numbers or one-time codes").next("ask the user to type it"))
+}
+
+/// Whether a name or a sentence is about a password, a card number or a one-time code. The one place that knows such words.
+pub fn names_secret(text: &str) -> bool {
     // "Card-number", "card_number" and "CardNumber" are one name; the short ones only count as a word of their own
     let mut spaced = String::new();
     let mut last = ' ';
-    for c in name.chars() { if c.is_uppercase() && last.is_lowercase() { spaced.push(' ') } spaced.push(if c.is_alphanumeric() { c } else { ' ' }); last = c; }
+    for c in text.chars() { if c.is_uppercase() && last.is_lowercase() { spaced.push(' ') } spaced.push(if c.is_alphanumeric() { c } else { ' ' }); last = c; }
     let spaced = spaced.to_lowercase();
-    let joined: String = spaced.split_whitespace().collect();
+    let words: Vec<&str> = spaced.split_whitespace().collect();
+    let joined = words.concat();
     // a season pass is none
-    let alone = joined == "pass";
-    if alone || spaced.split_whitespace().any(|t| ["pin", "passwd", "pwd", "cvv", "cvc", "csc", "secret", "token", "otp", "iban"].contains(&t))
-        || ["password", "passwort", "passcode", "passphrase", "cardnumber", "cardno", "creditcard", "debitcard", "securitycode", "accountnumber", "apikey", "katasandi", "onetimecode", "onetimepass", "verificationcode", "kodeverifikasi"].iter().any(|p| joined.contains(p)) {
-        return Err(Fail::new("PASSWORD_FIELD", "this tool does not write passwords or card numbers").next("ask the user to type it"));
-    }
-    Ok(())
+    joined == "pass" || words.iter().any(|t| ["pin", "passwd", "pwd", "cvv", "cvc", "csc", "secret", "token", "otp", "totp", "iban", "sandi", "senha"].contains(t))
+        || ["password", "passwort", "kennwort", "passcode", "passphrase", "seedphrase", "recoveryphrase", "contraseña", "motdepasse", "wachtwoord", "cardnumber", "cardno", "creditcard", "debitcard", "accountnumber", "apikey", "onetimepass",
+            "einmalcode", "sicherheitscode", "bestätigungscode", "пароль", "密码", "パスワード", "暗証番号", "認証コード", "验证码", "비밀번호"].iter().any(|p| joined.contains(p))
+        || (0..words.len()).any(|i| one_time(&words, i) || on_a_card(&words, i))
+}
+
+/// A code is told by how it is described, as nobody can list its names: where it came from, or what it opens.
+fn one_time(words: &[&str], i: usize) -> bool {
+    if !["code", "codes", "kode", "código", "codigo", "codice"].contains(&words[i]) { return false }
+    let before = i.checked_sub(1).map_or("", |b| words[b]);
+    if ["zip", "postal", "post", "source", "country", "area", "error", "exit", "status", "promo", "discount", "coupon", "voucher", "qr", "bar", "product", "color", "colour", "booking", "language", "course"].contains(&before) { return false }
+    let two = i.checked_sub(2).map_or(String::new(), |b| words[b].to_string() + before);
+    let after = &words[i + 1..words.len().min(i + 9)];
+    // "código de verificación", "kode masuk"
+    let next = after.iter().find(|w| !["de", "di", "du", "da", "d"].contains(w)).copied().unwrap_or_default();
+    words.iter().any(|w| ["sms", "texted", "2fa", "mfa", "tfa", "authenticator", "digit", "digits"].contains(w))
+        || ["login", "security", "access", "auth", "authentication", "authorization", "authorisation", "confirmation", "verification", "unlock", "backup", "recovery", "reset", "bank", "email", "mail", "temporary"].contains(&before)
+        || ["signin", "login", "onetime", "twofactor", "twostep"].contains(&two.as_str())
+        || ["verif", "vérif", "segur", "sécur", "sicur", "keamanan", "confirm", "conferm", "konfirmasi", "acces", "akses", "accès", "masuk", "cadangan"].iter().any(|s| next.starts_with(s))
+        || after.iter().any(|w| ["sent", "received", "emailed", "mailed", "dikirim", "diterima"].contains(w))
+        || after.windows(2).enumerate().any(|(k, w)| ["from", "by", "via"].contains(&w[0]) && after[k + 1..].iter().take(3).any(|w| ["email", "mail", "text", "message", "phone", "inbox", "bank"].contains(w)))
+}
+
+/// "the long number on your card"
+fn on_a_card(words: &[&str], i: usize) -> bool {
+    words[i] == "number" && !i.checked_sub(1).is_some_and(|b| ["phone", "telephone", "mobile", "house", "street", "fax"].contains(&words[b]))
+        && words.get(i + 1).is_some_and(|w| ["on", "from", "of"].contains(w)) && words[i + 1..].iter().take(7).any(|w| *w == "card")
 }
 
 /// The small square or circle in front of the words of a check box.
@@ -528,6 +556,14 @@ mod tests {
     fn secrets_are_known_however_they_are_written() {
         for n in ["Card number", "Card-number", "card_number", "CardNumber", "Credit card no.", "PIN", "Your PIN:", "New Password", "API key", "CVV2 / CVC", "One-time code", "Verification code", "Pass", "pass:", "pwd"] { assert!(refuse_secret(n).is_err(), "{n}") }
         for n in ["Name", "Season pass", "Passenger", "Pinned", "Postcard text", "Spinning", "Opinion", "Number of cards"] { assert!(refuse_secret(n).is_ok(), "{n}") }
+    }
+    #[test]
+    fn a_one_time_code_is_known_by_how_it_is_described() {
+        for t in ["Enter the code we sent you by SMS", "Your login code from the email", "Your 2FA code", "SMS code", "What is the 6-digit code?", "The code you received", "The code from the text message", "Sign-in code", "Backup codes",
+            "Which code does your authenticator app show?", "The code from your bank", "Email code", "Two-factor code", "Kode yang dikirim ke HP", "Kode masuk", "Código de verificación", "Code de sécurité", "Sicherheitscode",
+            "The long number on the front of your card", "Security code"] { assert!(names_secret(t), "{t}") }
+        for t in ["Postal code", "Your zip code and email", "The discount code we sent you by email", "Which source code did you get from the bank?", "Error code", "Country code", "Which code shall I review first?", "What should the code do?",
+            "Name, email and course code", "Phone number on the card", "Number of the house", "What shall the message say?", "A code name for the project"] { assert!(!names_secret(t), "{t}") }
     }
     #[test]
     fn a_label_has_the_box_beside_it_or_else_below() {
