@@ -389,14 +389,24 @@ pub fn names_secret(text: &str) -> bool {
     let mut last = ' ';
     for c in text.chars() { if c.is_uppercase() && last.is_lowercase() { spaced.push(' ') } spaced.push(if c.is_alphanumeric() { c } else { ' ' }); last = c; }
     let spaced = spaced.to_lowercase();
-    let words: Vec<&str> = spaced.split_whitespace().collect();
+    // "smscode" is "sms code"; a postcode or barcode stays one word
+    let words: Vec<&str> = spaced.split_whitespace().flat_map(|w| match w.strip_suffix("codes").or(w.strip_suffix("code")) {
+        Some(what) if OPENED.contains(&what) || BROUGHT.contains(&what) || ["pin", "otp", "totp"].contains(&what) => vec![what, "code"],
+        _ => vec![w],
+    }).collect();
     let joined = words.concat();
     // a season pass is none
     joined == "pass" || words.iter().any(|t| ["pin", "passwd", "pwd", "cvv", "cvc", "csc", "secret", "token", "otp", "totp", "iban", "sandi", "senha"].contains(t))
-        || ["password", "passwort", "kennwort", "passcode", "passphrase", "seedphrase", "recoveryphrase", "contraseña", "motdepasse", "wachtwoord", "cardnumber", "cardno", "creditcard", "debitcard", "accountnumber", "apikey", "onetimepass",
+        || ["password", "passwort", "kennwort", "passcode", "passphrase", "seedphrase", "recoveryphrase", "contraseña", "motdepasse", "wachtwoord", "cardnumber", "cardno", "creditcard", "debitcard", "accountnumber", "apikey", "onetimepass", "securitycode", "katasandi",
             "einmalcode", "sicherheitscode", "bestätigungscode", "пароль", "密码", "パスワード", "暗証番号", "認証コード", "验证码", "비밀번호"].iter().any(|p| joined.contains(p))
         || (0..words.len()).any(|i| one_time(&words, i) || on_a_card(&words, i))
 }
+
+/// What a one-time code opens, or what it is for.
+const OPENED: &[&str] = &["login", "signin", "security", "access", "auth", "authentication", "authorization", "authorisation", "confirmation", "verification", "unlock", "backup", "recovery", "reset", "bank", "email", "mail", "temporary",
+    "onetime", "twofactor", "twostep"];
+/// What brings it.
+const BROUGHT: &[&str] = &["sms", "texted", "2fa", "mfa", "tfa", "authenticator"];
 
 /// A code is told by how it is described, as nobody can list its names: where it came from, or what it opens.
 fn one_time(words: &[&str], i: usize) -> bool {
@@ -407,8 +417,8 @@ fn one_time(words: &[&str], i: usize) -> bool {
     let after = &words[i + 1..words.len().min(i + 9)];
     // "código de verificación", "kode masuk"
     let next = after.iter().find(|w| !["de", "di", "du", "da", "d"].contains(w)).copied().unwrap_or_default();
-    words.iter().any(|w| ["sms", "texted", "2fa", "mfa", "tfa", "authenticator", "digit", "digits"].contains(w))
-        || ["login", "security", "access", "auth", "authentication", "authorization", "authorisation", "confirmation", "verification", "unlock", "backup", "recovery", "reset", "bank", "email", "mail", "temporary"].contains(&before)
+    words.iter().any(|w| BROUGHT.contains(w) || ["digit", "digits"].contains(w))
+        || OPENED.contains(&before)
         || ["signin", "login", "onetime", "twofactor", "twostep"].contains(&two.as_str())
         || ["verif", "vérif", "segur", "sécur", "sicur", "keamanan", "confirm", "conferm", "konfirmasi", "acces", "akses", "accès", "masuk", "cadangan"].iter().any(|s| next.starts_with(s))
         || after.iter().any(|w| ["sent", "received", "emailed", "mailed", "dikirim", "diterima"].contains(w))
@@ -564,6 +574,14 @@ mod tests {
             "The long number on the front of your card", "Security code"] { assert!(names_secret(t), "{t}") }
         for t in ["Postal code", "Your zip code and email", "The discount code we sent you by email", "Which source code did you get from the bank?", "Error code", "Country code", "Which code shall I review first?", "What should the code do?",
             "Name, email and course code", "Phone number on the card", "Number of the house", "What shall the message say?", "A code name for the project"] { assert!(!names_secret(t), "{t}") }
+    }
+    #[test]
+    fn a_secret_is_known_by_its_name_however_it_is_written() {
+        // all that fields and recordings refused before there was one list, and codes run together
+        for t in ["pin", "passwd", "pwd", "cvv", "cvc", "csc", "secret", "token", "otp", "iban", "pass", "password", "passwort", "passcode", "passphrase", "cardnumber", "cardno", "creditcard", "debitcard", "securitycode", "accountnumber", "apikey",
+            "katasandi", "sandi", "card number", "kata sandi", "Kata Sandi", "SecurityCode", "security_code", "newpassword2", "mycardnumber", "cardsecuritycode",
+            "smscode", "SMSCode", "logincode", "verificationcode", "onetimecode", "2facode", "otpcode", "backupcodes", "emailcode"] { assert!(names_secret(t), "{t}") }
+        for t in ["postcode", "zipcode", "barcode", "qrcode", "discountcode", "countrycode", "sourcecode", "errorcode", "codes", "encode", "season pass", "shopping"] { assert!(!names_secret(t), "{t}") }
     }
     #[test]
     fn a_label_has_the_box_beside_it_or_else_below() {
